@@ -167,7 +167,7 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 | Integritet podataka | Transakcije i ograničenja u bazi | Radnje koje mijenjaju više zapisa izvode se u jednoj transakciji; pravila koja se moraju poštovati i pri istodobnom radu provode se ograničenjima u bazi. | transaction.atomic u metodama ReservationService; ograničenje isključivanja za rezervacije (ADR-03); ograničenja u modelima (npr. tvrtka prema ulozi korisnika, cijena i kapacitet plovila), koja se provjeravaju i u serijalizatorima kako bi neispravan unos vratio 400, a ne 500.
 | Integritet podataka | Upravljanje stanjem rezervacije	| Status rezervacije mijenja se isključivo metodama domenskog razreda pozvanima iz servisa; pogledi i serijalizatori ne postavljaju status izravno. | Reservation.confirm(), reject(), cancel(), recordPickup(), recordReturn(); status samo za čitanje u serijalizatorima.
 | Integritet podataka | Deaktivacija umjesto brisanja | Tvrtke, plovila, usluge i korisnici se deaktiviraju, a ne brišu, kako bi povijest rezervacija i statistika ostale potpune. Kategorije i luke se ne deaktiviraju, ali se ne mogu obrisati dok ih koristi neko plovilo. | Polje is_active i filtriranje aktivnih zapisa u javnoj pretrazi; strani ključevi s on_delete=PROTECT (F-15, UC-15).
-| Obrada pogrešaka | Jedinstveno preslikavanje iznimki u HTTP odgovore | Domenske iznimke preslikavaju se na jednom mjestu u odgovarajuće statuse (400, 401, 403, 404, 409, 500) i jedinstveni JSON oblik s kodom, porukom i pogreškama po poljima; korisniku se ne prikazuju tehnički detalji. | Prilagođeni DRF exception handler (`config.api.exception_handler`, format u 4.9); zajednički modul klijenta za obradu odgovora i prikaz poruka.
+| Obrada pogrešaka | Jedinstveno preslikavanje iznimki u HTTP odgovore | Domenske iznimke preslikavaju se na jednom mjestu u odgovarajuće statuse (400, 401, 403, 404, 409, 500) i jedinstveni JSON oblik s kodom, porukom i pogreškama po poljima, uz dodatna polja domenske greške gdje su klijentu potrebna; korisniku se ne prikazuju tehnički detalji. | Prilagođeni DRF exception handler (`config.api.exception_handler`, format u 4.9) i zajednički razred domenske greške `config.api.DomainError`; zajednički modul klijenta za obradu odgovora i prikaz poruka.
 | Integracija vanjskih servisa | Ograničeno čekanje i postupna degradacija | Pozivi vremenske prognoze i kartografskih pločica imaju vremensko ograničenje; nedostupnost servisa prikazuje se kao obavijest, a ostatak stranice radi normalno. | weather aplikacija (timeout, privremena pohrana); komponente karte i prognoze u Reactu (NF-06, ADR-05).
 | Obavijesti | Slanje nakon potvrde transakcije	| E-pošta se šalje tek nakon uspješne pohrane promjene; neuspjeh slanja se bilježi, ali ne poništava rezervaciju. | transaction.on_commit u ReservationService; implementacija sučelja ReservationNotifier.
 | Upravljanje ovisnostima | Injektiranje ovisnosti | Servis koji provodi poslovnu logiku ne stvara sam konkretne implementacije pohrane i slanja e-pošte, nego ih prima izvana, pa se u testovima mogu zamijeniti | ReservationService prima implementacije sučelja ReservationRepository, FleetCatalog i ReservationNotifier.
@@ -487,7 +487,7 @@ Sve greške API-ja imaju isti oblik, pa ih klijent obrađuje na jednom mjestu:
 }
 ```
 
-Prema kodu `price_changed` obrazac zahtjeva prikazuje novi iznos i nudi njegovu potvrdu ili odabir drugog termina. Zajednička obrada grešaka (`config.api.exception_handler`) i klijentski `ApiError` (`frontend/src/api/client.ts`) zasad prenose samo `detail`, `code` i `errors`, pa ih uz rezervacije treba proširiti da prenose i dodatna polja.
+Prema kodu `price_changed` obrazac zahtjeva prikazuje novi iznos i nudi njegovu potvrdu ili odabir drugog termina. Domenska greška na poslužitelju je `config.api.DomainError` (zadano 409): uz poruku i kod prima dodatna polja, npr. `raise DomainError('Cijena se promijenila. Provjerite novi iznos.', 'price_changed', new_total=total)`. Dodatno polje ne smije se zvati `detail`, `code` ni `errors`, a `Decimal` se šalje kao tekst. Klijentski `ApiError` (`frontend/src/api/client.ts`) dodatna polja čuva u `data`, npr. `error.data.new_total`.
 
 | Status | `code` | Značenje i reakcija klijenta |
 | --- | --- | --- |
@@ -496,7 +496,7 @@ Prema kodu `price_changed` obrazac zahtjeva prikazuje novi iznos i nudi njegovu 
 | 403 | `permission_denied` | Korisnik je prijavljen, ali nema ovlast za radnju. |
 | 404 | `not_found` | Objekt ne postoji ili pripada drugoj tvrtki (poglavlje 4.6). |
 | 405 | `method_not_allowed` | Metoda nije podržana na tom endpointu. |
-| 409 | prema domenskoj iznimci | Sukob s postojećim stanjem, npr. preklapanje termina (uvodi se s rezervacijama). |
+| 409 | prema domenskoj iznimci | Sukob s postojećim stanjem (`DomainError`), npr. promijenjena cijena (`price_changed`) ili preklapanje termina (uvodi se s rezervacijama). |
 | 500 | – | Neočekivana greška poslužitelja; odgovor ne sadrži tehničke detalje. |
 
 DRF uz prijavu sesijom po zadanom vraća 403 i kada korisnik nije prijavljen. Razred `config.authentication.SessionAuthentication` zato vraća 401, kako bi klijent razlikovao „prijavi se” od „nemaš ovlast”.

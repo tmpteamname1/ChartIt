@@ -1,4 +1,5 @@
 import tempfile
+from decimal import Decimal
 from io import StringIO
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from rest_framework.response import Response
 from storages.backends.s3 import S3Storage
 
 import config.urls
-from config.api import DefaultPagination
+from config.api import DefaultPagination, DomainError
 from config.storage import media_storage
 from config.validators import IMAGE_VALIDATORS, MAX_IMAGE_SIZE_MB
 
@@ -74,6 +75,24 @@ class _NonFieldError(views.APIView):
         raise serializers.ValidationError('Termin je zauzet.')
 
 
+class _PriceChanged(views.APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        raise DomainError(
+            'Cijena se promijenila. Provjerite novi iznos.',
+            'price_changed',
+            new_total=Decimal('1340.00'),
+        )
+
+
+class _DomainErrorWithoutExtras(views.APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        raise DomainError('Termin je zauzet.', 'period_unavailable')
+
+
 # No permission_classes: relies on the project default (IsAuthenticated).
 class _LoginRequired(views.APIView):
     def get(self, request):
@@ -93,6 +112,8 @@ class _AdminOnly(views.APIView):
 urlpatterns = [
     path('api/test/users/', _UserList.as_view()),
     path('api/test/non-field-error/', _NonFieldError.as_view()),
+    path('api/test/price-changed/', _PriceChanged.as_view()),
+    path('api/test/domain-error/', _DomainErrorWithoutExtras.as_view()),
     path('api/test/login-required/', _LoginRequired.as_view()),
     path('api/test/admin-only/', _AdminOnly.as_view()),
     *config.urls.urlpatterns,
@@ -165,6 +186,34 @@ class ErrorFormatTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()['code'], 'not_found')
+
+    def test_domain_error_returns_extra_fields_next_to_standard_ones(self):
+        response = self.client.post('/api/test/price-changed/')
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json(),
+            {
+                'detail': 'Cijena se promijenila. Provjerite novi iznos.',
+                'code': 'price_changed',
+                'errors': None,
+                'new_total': '1340.00',
+            },
+        )
+
+    def test_domain_error_without_extra_fields_keeps_the_standard_shape(self):
+        response = self.client.post('/api/test/domain-error/')
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json(),
+            {'detail': 'Termin je zauzet.', 'code': 'period_unavailable', 'errors': None},
+        )
+
+    def test_extra_field_cannot_replace_a_standard_field(self):
+        for field in ['detail', 'code', 'errors']:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                DomainError('Greška.', 'some_code', **{field: 'x'})
 
 
 @override_settings(ROOT_URLCONF='config.tests')
