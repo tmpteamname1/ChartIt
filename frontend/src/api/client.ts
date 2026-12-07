@@ -1,10 +1,12 @@
 // Relative URLs: the Vite proxy (dev) and Django (production) serve /api on the same origin.
 
-// Error body of every API endpoint (docs chapter 4.9).
+// Error body of every API endpoint (docs chapter 4.9). A domain error may add extra fields,
+// each tied to one code (e.g. new_total with price_changed).
 interface ApiErrorBody {
   detail: string
   code: string
   errors: Record<string, string[]> | null
+  [extra: string]: unknown
 }
 
 export class ApiError extends Error {
@@ -13,17 +15,21 @@ export class ApiError extends Error {
   readonly code: string
   // Per-field messages, only for validation errors.
   readonly errors: Record<string, string[]> | null
+  // Extra fields of a domain error, e.g. { new_total: '1340.00' } for price_changed.
+  readonly data: Record<string, unknown>
 
   constructor(
     status: number,
     message: string,
     code = 'error',
     errors: Record<string, string[]> | null = null,
+    data: Record<string, unknown> = {},
   ) {
     super(message)
     this.status = status
     this.code = code
     this.errors = errors
+    this.data = data
   }
 }
 
@@ -59,12 +65,14 @@ async function request(method: string, path: string, init: RequestInit): Promise
   const response = await fetch(path, { ...init, method })
   if (response.status === 401) onUnauthorized?.()
   if (!response.ok) {
-    const body = await readErrorBody(response)
+    const body: Partial<ApiErrorBody> = (await readErrorBody(response)) ?? {}
+    const { detail, code, errors, ...data } = body
     throw new ApiError(
       response.status,
-      body?.detail ?? `${method} ${path} failed with ${response.status}`,
-      body?.code,
-      body?.errors ?? null,
+      detail ?? `${method} ${path} failed with ${response.status}`,
+      code,
+      errors ?? null,
+      data,
     )
   }
   return response
