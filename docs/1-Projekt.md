@@ -21,7 +21,10 @@ Očekivana korist je pregledniji i pouzdaniji rad s rezervacijama: jednoznačna 
 
 ## 1.3 Granice projekta
 
-**Uključeno:**
+**Prva predaja (20. 11. 2026.).** Korisnik se mogao prijaviti Googleom. Javni API iz baze je vraćao katalog i detalje plovila, a vlasnik je preko zaštićenog API-ja mogao pročitati popis i detalje plovila svoje tvrtke. Pretraga, popis flote i obrazac za novo plovilo u pregledniku koristili su probne podatke. Slanje zahtjeva za rezervaciju predviđeno je za kasniju iteraciju. [Rezultati prve predaje](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta)
+
+**Dogovoreni opseg cijelog projekta**
+
 - Platforma za više charter tvrtki u zajedničkoj bazi podataka, uz strogo odvajanje podataka: vlasnici i djelatnici vide i mijenjaju samo podatke svoje tvrtke.
 - Unos i održavanje podataka o plovilima (naziv, tip, proizvođač i model, godina proizvodnje, kapacitet, broj kabina i ležajeva, osnovna oprema, matična luka, fotografije, cijena najma) i njihovo razvrstavanje u kategorije (jedrilice, motorni brodovi, katamarani i druga plovila).
 - Pretraživanje i pregled plovila svih tvrtki prema terminu, lokaciji polaska, vrsti plovila, broju osoba, tvrtki i drugim osnovnim kriterijima, bez prijave.
@@ -41,7 +44,8 @@ Očekivana korist je pregledniji i pouzdaniji rad s rezervacijama: jednoznačna 
 - Napredne mogućnosti poput dinamičkog određivanja cijena, preporuka plovila ili predviđanja potražnje: prelaze opseg prve inačice.
 - Upravljanje plovidbenom dokumentacijom, osiguranjem i kadrovskim rasporedom skipera: sustav samo omogućuje odabir skipera kao dodatne usluge.
 
-**Vanjske ovisnosti:**
+**Vanjske ovisnosti predviđene za cijeli projekt**
+
 - Vanjski OAuth pružatelj (Google) za prijavu i registraciju korisnika; bez njega se korisnici ne mogu prijaviti.
 - Meteorološki servis (API) za podatke o temperaturi, vjetru i vremenskim uvjetima za mjesto i termin najma.
 - Kartografski servis za prikaz položaja matične luke i lokacije preuzimanja plovila.

@@ -1,4 +1,7 @@
 # 4. Arhitektura i oblikovanje
+
+Dijagrami, odluke i mapa stranica opisuju dogovoreno oblikovanje sustava. Presjek ostvarenih funkcionalnosti prve predaje odnosi se na reviziju `9e6aea3` od 20. 11. 2026. [Rezultati prve predaje](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta)
+
 ## 4.1 Ključne arhitekturne odluke
 
 | Odluka | Razmatrana alternativa | Projektno specifično obrazloženje i kompromis |
@@ -20,7 +23,7 @@
 
 **PlantUML izvor:** [izvor](./puml/4-1-chartit-system-CMP.puml)
 
-Poslužiteljske komponente ostvaruju se kao Django aplikacije: `accounts` (autentifikacija, korisnici i kontrola pristupa), `companies` (tvrtke), `fleet` (flota, kategorije i luke) i `reservations` (rezervacije), uz zajednički kod API-ja u `config`. Usluge obavijesti, statistike i vremenske prognoze dodat će se kao zasebne aplikacije kada se budu ostvarivale (ADR-01). Klijentski dijelovi su skupine ruta React aplikacije (4.8), a svi pozivi API-ja nalaze se u modulima `frontend/src/api/`.
+Prva predaja sadržavala je Django aplikacije `accounts` za prijavu i ovlasti, `companies` za podatke o tvrtkama, `fleet` za javni katalog i čitanje flote vlasnika te zajednički kod API-ja u `config`. Aplikacija `reservations` sadržavala je kostur i migraciju koja uključuje proširenje `btree_gist`. Usluge rezervacija, obavijesti, statistike i prognoze pripadaju planiranom oblikovanju. Klijentski dio organiziran je prema skupinama ruta, a moduli u `frontend/src/api/` u prvoj su predaji za javnu pretragu i ekran flote vraćali probne podatke. [Mapa stranica](#48-mapa-stranica-i-ruta-klijentske-aplikacije)
 
 | Komponenta | Odgovornost | Razlog za ovu granicu |
 | --- | --- | --- |
@@ -35,10 +38,10 @@ Poslužiteljske komponente ostvaruju se kao Django aplikacije: `accounts` (auten
 | Statistika i izvještaj | Komponenta preko koje se računa, prikazuje i izvozi statistika. F-15| Agregacija i izvoz podataka odvojeni su od operativne obrade rezervacija. |
 | Autentifikacija i korisnici | Komponenta koja je u komunikaciji s OAuth poslužiteljem. Prijava, odjava i stvaranje korisnika (django-allauth, ADR-06). F-18 | Identitet i uloge korisnika odvojeni su od komunikacije s vanjskim OAuth pružateljem i od poslovnih podataka. |
 | Usluga rezervacija | Komponenta za stvaranje zahtjeva za rezervacije. Također vraća informacije o rezervacijama. F-03, F-04, F-05, F-06, F-11, F-12, F-13, F-14 | Pravila zauzetosti, izračuna cijene i promjena statusa rezervacije odvojena su od održavanja ponude. |
-| Kontrola pristupa  | Komponenta za provjeru uloge i pripadnosti tvrtki. F-22, NF-02| Provjera uloga i pripadnosti tvrtki izdvojena je kako bi se jednako primjenjivala na sve zahtjeve. |
+| Kontrola pristupa | Komponenta za provjeru uloge i pripadnosti tvrtki. NF-02 | Provjera uloga i pripadnosti tvrtki izdvojena je kako bi se jednako primjenjivala na sve zahtjeve. |
 | Upravljanje flotom | Plovila, cijene usluga, fotografije, razdoblja zauzetosti. F-01, F-02, F-08, F-09, F-10, F-23| Ponuda plovila, cijena, dodatnih usluga i razdoblja nedostupnosti odvojena je od procesa rezerviranja. |
 | Usluga obavijesti | Komunikacija s vanjskim servisom za slanje elektroničke pošte. F-07| Slanje e-pošte odvojeno je od obrade rezervacija kako zastoj vanjskog poslužitelja ne bi utjecao na rezervaciju. |
-| Django admin (alat tima) | Ugrađeno Django sučelje za pregled i ispravak podataka u bazi, dostupno na `/admin/` samo računima osoblja (`is_staff`, stvaraju se naredbom `createsuperuser`). Nije uloga u aplikaciji i nije dio korisničkog sučelja. Dok ekrani administracije platforme ne postoje, tim kroz njega unosi tvrtke, kategorije i luke. | Održavanje podataka odvojeno je od administracije platforme, koja se obavlja u React aplikaciji uz ulogu ADMINISTRATOR (poglavlje 6). |
+| Django admin (alat tima) | Ugrađeno Django sučelje na `/admin/` gdje ovlašteno osoblje (`is_staff`) u prvoj predaji održava katalog, tvrtke i korisnike prema dodijeljenim dopuštenjima. | Pristup alatu za održavanje ima vlastita dopuštenja. Administracija platforme u Reactu predviđena je za ulogu ADMINISTRATOR (poglavlje 6). |
 
 
 ## 4.3 Model podataka i oblikovanje razreda
@@ -50,7 +53,7 @@ Poslužiteljske komponente ostvaruju se kao Django aplikacije: `accounts` (auten
 
 **PlantUML izvor:** [izvor](./puml/4-2-chartit-data-ERD.puml)
 
-**Napomene za dijagram:**
+**Napomene za planirani model na dijagramu**
 1. Jedna tablica Korisnik pokriva sve uloge. Djelatnik i vlasnik pripadaju točno jednoj
 tvrtki, a korisnik i administrator nemaju tvrtku (company_id je prazan).
 Pravilo da tvrtka ima najviše jednog aktivnog vlasnika planirano je uz dodjelu vlasnika (UC-14). Veza korisnika s Google računom pohranjuje se u tablici biblioteke django-allauth i nije prikazana.
@@ -59,8 +62,8 @@ Dnevna cijena i ukupni iznos pohranjuju se u trenutku podnošenja zahtjeva
 kako kasnije promjene cijena ne bi mijenjale postojeće rezervacije. Mjesto preuzimanja (`pickup_port_id`) uvijek je matična luka plovila i kopira se iz plovila pri podnošenju zahtjeva, kao i cijena.
 Termini istog plovila ne smiju se preklapati (ograničenje u bazi).
 3. Katalog dodatnih usluga definira se na razini tvrtke i vrijedi za sva njezina plovila; cijena je fiksna po najmu.
-4. Kategorije i luke se ne deaktiviraju: administrator ih dodaje i mijenja, a kategorija ili luka koju koristi neko plovilo ne može se obrisati (`on_delete=PROTECT`).
-5. Korisnik, tvrtka, kategorija, luka, plovilo i fotografija ostvareni su kao Django modeli; razdoblje nedostupnosti, dodatna usluga, rezervacija i odabrana usluga oblikovani su, ali još nisu ostvareni.
+4. Šifrarnik dopušta dodavanje i izmjenu kategorija i luka (UC-18). Django modeli u prvoj predaji već su štitili kategorije i luke povezane s plovilima od brisanja (`on_delete=PROTECT`).
+5. U prvoj predaji postojali su Django modeli za korisnika, tvrtku, kategoriju, luku, plovilo i fotografiju. Razdoblje nedostupnosti, dodatna usluga, rezervacija i odabrana usluga pripadaju planiranom modelu.
 
 ### 4.3.2 Reprezentativni UML dijagram razreda
 
@@ -69,7 +72,7 @@ Termini istog plovila ne smiju se preklapati (ograničenje u bazi).
 
 **PlantUML izvor:** [izvor](./puml/4-3-chartit-domain-CD.puml)
 
-Dijagram oblikuje obradu rezervacija prije njezine implementacije. Poslovna pravila (provjera razdoblja, kapaciteta i pripadnosti usluga tvrtki te prijelazi statusa) nalaze se u domenskom razredu rezervacije, a servis rezervacija ih poziva unutar transakcije i preko sučelja dobiva pohranu, katalog flote i slanje obavijesti, pa se pravila mogu ispitati bez HTTP-a i baze (4.6). Tip `ID` je konceptualni identifikator; u modelima i API-ju ostvaren je kao cjelobrojni primarni ključ.
+Dijagram prikazuje planirano oblikovanje obrade rezervacija. Domenski razred rezervacije obuhvaća provjeru razdoblja, kapaciteta i pripadnosti usluga tvrtki te prijelaze statusa. Servis rezervacija pozivat će ta pravila unutar transakcije, a pohranu, katalog flote i slanje obavijesti dobit će preko sučelja kako bi se pravila mogla ispitati zasebno (4.6). Predani Django modeli koriste cjelobrojne primarne ključeve za identifikatore.
 
 ## 4.4 Ponašanje tijekom izvođenja
 
@@ -79,7 +82,7 @@ Dijagram oblikuje obradu rezervacija prije njezine implementacije. Poslovna prav
 
 **PlantUML izvor:** [izvor](./puml/4-4-chartit-reservation-request-SD.puml)
 
-Dijagram prikazuje podnošenje zahtjeva za rezervaciju (UC-02) i alternative u kojima se cijena promijenila nakon pregleda (ADR-04) ili je termin u međuvremenu zauzet: zaključavanje retka plovila, provjera preklapanja i spremanje izvode se u istoj transakciji, a povreda ograničenja u bazi vraća se kao 409 Conflict (ADR-03). Preuzimanje je uvijek u matičnoj luci plovila. Ponašanje je oblikovano; ostvaruje se s rezervacijama.
+Dijagram prikazuje planirani tijek podnošenja zahtjeva (UC-02), uključujući promjenu cijene nakon pregleda (ADR-04) i termin koji je u međuvremenu zauzet. Zaključavanje retka plovila, provjera preklapanja i spremanje predviđeni su u istoj transakciji. Povreda ograničenja baze vratit će 409 Conflict (ADR-03), a mjesto preuzimanja bit će matična luka plovila.
 
 ### 4.4.2 Reprezentativni UML dijagram stanja
 ![Reprezentativni dijagram stanja podnošenja zahtjeva](./assets/diagrams/4-5-chartit-reservation-SM.svg)<br>
@@ -87,7 +90,7 @@ Dijagram prikazuje podnošenje zahtjeva za rezervaciju (UC-02) i alternative u k
 
 **PlantUML izvor:** [izvor](./puml/4-5-chartit-reservation-SM.puml)
 
-Dijagram prikazuje statuse rezervacije iz F-05 i događaje koji ih mijenjaju. Termin je zauzet u statusima „zahtjev” i „potvrđena”, a oslobađa se odbijanjem ili otkazivanjem (AS-02). Radnje koje dijagram pripisuje djelatniku može izvesti i vlasnik tvrtke (F-11). Rezervacija koju djelatnik ili vlasnik stvori u panelu tvrtke nastaje odmah u stanju „potvrđena”. Korisnik otkazuje najkasnije dan prije početka najma, a djelatnik dok preuzimanje nije evidentirano.
+Dijagram prikazuje projektirana stanja rezervacije iz F-05 i događaje koji ih mijenjaju. Termin je zauzet u statusima „zahtjev” i „potvrđena”, a oslobađa se odbijanjem ili otkazivanjem (AS-02). Radnje koje dijagram pripisuje djelatniku može izvesti i vlasnik tvrtke (F-11). Rezervacija koju djelatnik ili vlasnik stvori u panelu tvrtke nastaje odmah u stanju „potvrđena”. Korisnik otkazuje najkasnije dan prije početka najma, a djelatnik dok preuzimanje nije evidentirano.
 
 ### 4.4.3 Sekvencijski dijagram prijave putem OAuth pružatelja
 ![Sekvencijski dijagram prijave putem OAuth pružatelja](./assets/diagrams/4-6-chartit-oauth-SD.svg)<br>
@@ -156,13 +159,15 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 
 ## 4.6 Zajednička pravila oblikovanja (engl. Cross-cutting concerns)
 
+U prvoj predaji bili su ostvareni autentifikacija i provjera ovlasti, izolacija tvrtki pri čitanju flote, osnovni oblik grešaka API-ja, ograničenja modela kataloga i straničenje. Mjesta primjene vezana uz rezervaciju, obavijesti, kartu i prognozu pripadaju planiranom oblikovanju. Dodatna polja domenskih grešaka uvedena su nakon prve predaje. [Rezultati ispitivanja](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati)
+
 | Aspekt | Mehanizam | Pravilo | Mjesto primjene
 | --- | --- | --- | --- |
 | Sigurnost | Autentifikacija putem vanjskog OAuth pružatelja | Svi zahtjevi osim javne pretrage i detalja plovila zahtijevaju prijavljenog korisnika; identitet se utvrđuje na poslužitelju iz sesije, nikad iz podataka koje šalje klijent. | Aplikacija accounts; zadana klasa autentifikacije u DRF postavkama; javni pogledi izričito označeni kao dostupni bez prijave. |
 | Sigurnost | Autorizacija prema ulogama | Ovlasti korisnika, djelatnika, vlasnika i administratora provjeravaju se na poslužiteljskoj strani prije svake radnje; skrivanje gumba u korisničkom sučelju nije dovoljna zaštita. | DRF klase dopuštenja (npr. IsCompanyEmployee, IsCompanyOwner, IsPlatformAdmin) na svim pogledima; provjere u ReservationService. |
 | Sigurnost | Izolacija podataka tvrtki | Podaci tvrtke uvijek se filtriraju prema tvrtki prijavljenog korisnika, a ne prema identifikatoru iz URL-a ili tijela zahtjeva; zahtjev za objekt druge tvrtke vraća 404 Not Found | Zajednički bazni razred pogleda koji ograničava get_queryset() na request.user.company; svi pogledi panela tvrtke; automatizirani testovi s identifikatorima druge tvrtke (NF-02). |
 | Sigurnost	| Zaštita komunikacije i tajni | Sva komunikacija ide putem HTTPS-a, veza s bazom je zaštićena, a ključevi, lozinke i tajne OAuth-a čitaju se iz varijabli okruženja i ne pohranjuju se u repozitorij. | Django postavke (SECURE_SSL_REDIRECT, DATABASES), konfiguracija postavljanja, datoteka .env izvan repozitorija (NF-04).
-| Sigurnost | Pristup Django adminu | Django admin (`/admin/`) dostupan je samo računima osoblja (`is_staff`). To nije uloga u aplikaciji: uloga ADMINISTRATOR ne daje pristup Django adminu, a račun osoblja ne daje ulogu ADMINISTRATOR. Administracija platforme obavlja se u React aplikaciji. | Naredbe `createsuperuser` i `promote_admin` (poglavlje 6); Django admin samo za održavanje podataka. |
+| Sigurnost | Pristup Django adminu | Django admin (`/admin/`) zahtijeva račun osoblja (`is_staff`). Planirani React panel za administraciju platforme traži ulogu ADMINISTRATOR. | Dopuštenja za oba sučelja dodjeljuju se zasebno (poglavlje 6). |
 | Validacija podataka | Dvorazinska validacija | Klijent provjerava unos radi boljeg korisničkog iskustva, ali je provjera na poslužitelju jedina mjerodavna: serijalizatori provjeravaju oblik podataka, a domenski razredi poslovna pravila (kapacitet, datumi, pripadnost usluga tvrtki). | React obrasci; DRF serijalizatori; Reservation.request() i RentalPeriod.
 | Integritet podataka | Transakcije i ograničenja u bazi | Radnje koje mijenjaju više zapisa izvode se u jednoj transakciji; pravila koja se moraju poštovati i pri istodobnom radu provode se ograničenjima u bazi. | transaction.atomic u metodama ReservationService; ograničenje isključivanja za rezervacije (ADR-03); ograničenja u modelima (npr. tvrtka prema ulozi korisnika, cijena i kapacitet plovila), koja se provjeravaju i u serijalizatorima kako bi neispravan unos vratio 400, a ne 500.
 | Integritet podataka | Upravljanje stanjem rezervacije	| Status rezervacije mijenja se isključivo metodama domenskog razreda pozvanima iz servisa; pogledi i serijalizatori ne postavljaju status izravno. | Reservation.confirm(), reject(), cancel(), recordPickup(), recordReturn(); status samo za čitanje u serijalizatorima.
@@ -202,6 +207,8 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 | Vremenska prognoza može se shvatiti kao jamstvo. | Korisnik planira najam za nekoliko mjeseci na temelju prognoze koja je pouzdana samo nekoliko dana unaprijed. | Prognoza se prikazuje samo za dane unutar raspona pružatelja, uz oznaku da je informativna; za dalje datume prikazuje se poruka da prognoza još nije dostupna. |
 | Procijenjeni iznos u pregledniku razlikuje se od konačnog. | Korisnik može očekivati iznos koji nije zapisan u rezervaciji, npr. ako je vlasnik u međuvremenu promijenio cijenu. | Mjerodavan je iznos koji izračuna poslužitelj (ADR-04). Klijent šalje pregledani iznos; ako se razlikuje, poslužitelj ne sprema zahtjev, nego vraća novi iznos koji korisnik ponovno potvrđuje. | 
 ## 4.8 Mapa stranica i ruta klijentske aplikacije
+
+Tablice navode ciljane sadržaje ekrana. U prvoj predaji prijava je bila povezana s poslužiteljem, pretraga je koristila probni katalog, a pregled flote i dodavanje plovila probne podatke u memoriji preglednika. Stranice s detaljima plovila i tvrtke te administracijske stranice sadržavale su samo naslove. Zaštićena ruta, stavka izbornika ili skica označava predviđeno mjesto funkcionalnosti. [Rezultati prve predaje](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta)
 
 Za sve ekrane iz ove mape zajednički nacrti i pravila učitavanja, praznih stanja, grešaka, obavijesti i potvrdnih dijaloga definirani su u [katalogu zajedničkih stanja sučelja (#58)](dizajn/58-Zajednicka-stanja-sucelja.md). [Tablica primjene po ekranima](dizajn/58-Zajednicka-stanja-sucelja.md#primjena-po-ekranima) povezuje rute s oznakama uzoraka koje se koriste u wireframeima #53–#57.
 
@@ -246,7 +253,7 @@ Skice panela za [#55](https://github.com/tmpteamname1/ChartIt/issues/55) dostupn
 | Nedostupnost plovila | `/tvrtka/flota/:id/nedostupnost` | VLASNIK | UC-09 | F-04, F-10 | Razdoblja nedostupnosti, upozorenje o preklapanju s rezervacijom. |
 | Dodatne usluge | `/tvrtka/usluge` | VLASNIK | UC-04 | F-09 | Katalog usluga tvrtke s cijenama (vrijede za sva plovila tvrtke). |
 | Djelatnici | `/tvrtka/djelatnici` | VLASNIK | UC-08 | F-21 | Popis djelatnika s dijalozima za dodavanje, izmjenu i deaktivaciju. |
-| Podaci o tvrtki | `/tvrtka/podaci` | VLASNIK | – | F-20 | Obrazac s podacima tvrtke. OIB je u ovom obrascu samo za čitanje. |
+| Podaci o tvrtki | `/tvrtka/podaci` | VLASNIK | UC-16 | F-20 | Obrazac s podacima vlastite tvrtke. OIB je u ovom obrascu samo za čitanje. |
 | Statistika | `/tvrtka/statistika` | VLASNIK | UC-07 | F-15 | Odabir razdoblja, zauzetost, rezervacije, prihod, popularnost usluga i kategorija, izvoz u CSV. |
 
 Ruta `/tvrtka` preusmjerava na `/tvrtka/zahtjevi`.
@@ -260,9 +267,9 @@ Oznake F u tablici slijede [analizu zahtjeva](2-Analiza-zahtjeva.md#21-funkcijsk
 | Tvrtke | `/administracija/tvrtke` | ADMINISTRATOR | UC-14, UC-15 | F-19 | Popis tvrtki s pretragom i statusom. |
 | Nova tvrtka | `/administracija/tvrtke/nova` | ADMINISTRATOR | UC-14 | F-19 | Obrazac tvrtke (naziv, OIB, adresa, kontakt) i dodjela vlasnika; poruka o duplikatu OIB-a. |
 | Izmjena tvrtke | `/administracija/tvrtke/:id` | ADMINISTRATOR | UC-14, UC-15 | F-19 | Izmjena podataka, promjena vlasnika, deaktivacija s brojem budućih potvrđenih rezervacija. |
-| Korisnici | `/administracija/korisnici` | ADMINISTRATOR | – | F-22 | Pretraga korisnika, promjena uloge, deaktivacija računa. |
-| Kategorije plovila | `/administracija/kategorije` | ADMINISTRATOR | – | F-23 | Popis, dodavanje i izmjena kategorija. |
-| Luke | `/administracija/luke` | ADMINISTRATOR | – | F-23 | Popis, dodavanje i izmjena luka, s lokacijom na karti (F-17). |
+| Korisnici | `/administracija/korisnici` | ADMINISTRATOR | UC-17 | F-22 | Pretraga korisnika, promjena uloge, deaktivacija računa. |
+| Kategorije plovila | `/administracija/kategorije` | ADMINISTRATOR | UC-18 | F-23 | Popis, dodavanje i izmjena kategorija. |
+| Luke | `/administracija/luke` | ADMINISTRATOR | UC-18 | F-23 | Popis, dodavanje i izmjena luka, s lokacijom na karti (F-17). |
 
 Ruta `/administracija` preusmjerava na `/administracija/tvrtke`.
 
@@ -289,7 +296,7 @@ Poruke ne sadrže tehničke detalje greške (poglavlje 4.6, obrada pogrešaka).
 
 ### Pokrivenost funkcijskih zahtjeva
 
-Svi funkcijski zahtjevi (F-01 do F-23) navedeni su uz barem jedan ekran u tablicama iznad. Bez vlastitog ekrana su F-07 (e-pošta; na ekranima se prikazuje samo poruka da će obavijest stići) i F-04, koji se ostvaruje na više ekrana. Preklapanje s postojećom rezervacijom i s razdobljem nedostupnosti plovila provjerava se pri slanju zahtjeva korisnika i pri stvaranju rezervacije u panelu tvrtke, a termin se oslobađa odbijanjem zahtjeva ili otkazivanjem rezervacije. Ograničenje pristupa prema ulozi (NF-02) ostvaruje se izbornikom i zaštitom ruta.
+Tablice povezuju funkcijske zahtjeve s predviđenim ekranima. F-07 ostvarivat će se slanjem e-pošte uz poruku u sučelju, a F-04 provjerom termina pri slanju korisničkog zahtjeva ili stvaranju rezervacije u panelu. Termin će se oslobađati odbijanjem zahtjeva ili otkazivanjem rezervacije. Zaštita ruta i izbornik prilagođen ulozi već su bili prisutni u prvoj predaji. Ovlasti nad podacima provjerava poslužitelj (NF-02).
 
 ### Glavni izbornik prema ulozi
 
@@ -476,7 +483,7 @@ Sve greške API-ja imaju isti oblik, pa ih klijent obrađuje na jednom mjestu:
 
 - `detail` je kratak opis za prikaz, `code` stabilan strojni kod prema kojem klijent odlučuje što prikazati, a `errors` sadrži greške po poljima samo kod validacije (inače `null`).
 - Greške koje se ne odnose na jedno polje (npr. iz `validate()` serijalizatora) nalaze se pod ključem `non_field_errors`.
-- Domenska greška može uz ta tri polja vratiti i dodatne podatke koji su klijentu potrebni za nastavak. Svako dodatno polje vezano je uz jedan `code` i navodi se u ovom odjeljku. Zasad je to samo `new_total` uz `price_changed` (ADR-04): novi iznos kao decimalni tekst, isti kao iznosi u ostalim odgovorima.
+- Nakon prve predaje dodana je podrška za dodatne podatke u domenskim greškama. Za kod `price_changed` zamišljen je `new_total`, novi iznos kao decimalni tekst. Primjer prikazuje ugovor planiranog endpointa za rezervacije. [PR #181](https://github.com/tmpteamname1/ChartIt/pull/181)
 
 ```json
 {
@@ -487,7 +494,7 @@ Sve greške API-ja imaju isti oblik, pa ih klijent obrađuje na jednom mjestu:
 }
 ```
 
-Prema kodu `price_changed` obrazac zahtjeva prikazuje novi iznos i nudi njegovu potvrdu ili odabir drugog termina. Domenska greška na poslužitelju je `config.api.DomainError` (zadano 409): uz poruku i kod prima dodatna polja, npr. `raise DomainError('Cijena se promijenila. Provjerite novi iznos.', 'price_changed', new_total=total)`. Dodatno polje ne smije se zvati `detail`, `code` ni `errors`, a `Decimal` se šalje kao tekst. Klijentski `ApiError` (`frontend/src/api/client.ts`) dodatna polja čuva u `data`, npr. `error.data.new_total`.
+Na kod `price_changed` obrazac zahtjeva trebat će prikazati novi iznos i ponuditi potvrdu ili odabir drugog termina (ADR-04). Zajednička klasa `config.api.DomainError` prima poruku, kod i dodatna polja, primjerice `raise DomainError('Cijena se promijenila. Provjerite novi iznos.', 'price_changed', new_total=total)`. Nazivi `detail`, `code` i `errors` rezervirani su, a tip `Decimal` šalje se kao tekst. Klijentski `ApiError` (`frontend/src/api/client.ts`) čuva dodatna polja u `data`, npr. `error.data.new_total`.
 
 | Status | `code` | Značenje i reakcija klijenta |
 | --- | --- | --- |

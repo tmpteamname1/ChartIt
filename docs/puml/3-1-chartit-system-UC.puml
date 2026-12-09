@@ -66,17 +66,20 @@ rectangle "Sustav ChartIt" as ChartIt {
     (UC-12\nObrada zahtjeva\nza rezervaciju) as UC12
     (UC-06\nPregled preuzimanja\ni povrata) as UC06
     (UC-13\nEvidentiranje preuzimanja\ni povrata) as UC13
+    (UC-05\nUpravljanje rezervacijama) as UC05
 
     ' Vlasnik
     (UC-04\nUpravljanje plovilima) as UC04
-    (UC-05\nUpravljanje rezervacijama) as UC05
     (UC-09\nServis plovila) as UC09
     (UC-07\nPregled statistike\ni izvoz izvještaja) as UC07
     (UC-08\nUpravljanje djelatnicima) as UC08
+    (UC-16\nIzmjena podataka\nvlastite tvrtke) as UC16
 
     ' Administrator
     (UC-14\nUpravljanje charter\ntvrtkama) as UC14
     (UC-15\nDeaktivacija tvrtke) as UC15
+    (UC-17\nUpravljanje korisničkim\nračunima i ulogama) as UC17
+    (UC-18\nUpravljanje kategorijama\nplovila i lukama) as UC18
 }
 
 ' ==============================================================================
@@ -98,9 +101,12 @@ Owner -- UC04
 Owner -- UC09
 Owner -- UC07
 Owner -- UC08
+Owner -- UC16
 
 Admin -- UC14
 Admin -- UC15
+Admin -- UC17
+Admin -- UC18
 
 ' ==============================================================================
 ' Interakcije sa sekundarnim akterima
@@ -109,6 +115,7 @@ UC10 -right- IdP
 UC11 -right- Weather
 UC11 -right- Maps
 UC03 -right- Mail
+UC05 -right- Mail
 UC12 -right- Mail
 
 ' Samo za raspored vanjskih sustava u jednom stupcu.

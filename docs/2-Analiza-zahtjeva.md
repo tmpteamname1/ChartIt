@@ -25,7 +25,7 @@ Izvor „Odobreni zadatak” označava zahtjev iz projektnog zadatka. Izvor „O
 | F-17 | Sustav ostvaruje integraciju s kartografskim servisom te prikazuje položaj matične luke i lokaciju preuzimanja plovila. | Srednji | Odobreni zadatak | Na detaljima plovila prikazuje se karta s oznakom matične luke, koja je ujedno i mjesto preuzimanja (preuzimanje je uvijek u matičnoj luci plovila); pri nedostupnosti karte prikazuje se obavijest. |
 | F-18 | Sustav omogućuje prijavu i registraciju korisnicima putem vanjskog OAuth pružatelja. Korisnik se povezuje s postojećim računom na temelju adrese e-pošte. | Visok | Odobreni zadatak | Prva prijava Google računom stvara korisnika s ulogom „korisnik”; sljedeća prijava s istom potvrđenom adresom koristi isti račun; odustajanje ili neuspjela prijava vraća korisnika na stranicu prijave s porukom. |
 | F-19 | Sustav omogućuje administratoru stvaranje, izmjenu i deaktivaciju charter tvrtki (naziv, OIB, adresa, kontakt podaci) te dodjelu vlasnika tvrtke. | Visok | Odluka tima | Administrator stvara tvrtku s valjanim OIB-om, mijenja njezine podatke, deaktivira je i dodjeljuje joj vlasnika; plovila deaktivirane tvrtke ne prikazuju se u pretrazi. |
-| F-20 | Sustav omogućuje vlasniku izmjenu podataka o svojoj tvrtki. | Srednji | Odluka tima | Vlasnik mijenja kontakt i adresu svoje tvrtke; podaci druge tvrtke nisu dostupni. |
+| F-20 | Sustav omogućuje vlasniku izmjenu podataka o svojoj tvrtki. | Srednji | Odluka tima | Vlasnik može izmijeniti kontakt i adresu svoje tvrtke. Obrazac i poslužitelj dopuštaju izmjenu samo za tvrtku prijavljenog vlasnika. |
 | F-21 | Sustav omogućuje vlasniku stvaranje, izmjenu i deaktivaciju djelatnika svoje tvrtke. | Visok | Odluka tima | Vlasnik dodaje djelatnika u svoju tvrtku i deaktivira ga; deaktivirani djelatnik više ne može pristupiti panelu tvrtke. |
 | F-22 | Sustav omogućuje administratoru upravljanje korisničkim računima i dodjelu uloga (korisnik, djelatnik, vlasnik, administrator) uz odgovarajuće ovlasti. | Srednji | Odluka tima | Administrator pregledava račune, mijenja ulogu i deaktivira račun; promjena uloge vrijedi od sljedećeg zahtjeva korisnika. |
 | F-23 | Sustav omogućuje administratoru upravljanje zajedničkim popisima kategorija plovila i luka. | Srednji | Odluka tima | Administrator dodaje i mijenja kategorije i luke; kategorija ili luka koju koristi neko plovilo ne može se obrisati. |
@@ -86,19 +86,19 @@ Izvor „Odobreni zadatak” označava zahtjev iz projektnog zadatka. Izvor „O
 
 ## 2.6 Sljedivost zahtjeva
 
-Komponente su opisane u poglavlju 4.2, a testovi se nalaze u datotekama `tests.py` pojedinih Django aplikacija (`backend/<aplikacija>/tests.py`). Oznaka *na čekanju* znači da zahtjev još nije ostvaren ([7. Zaključak i budući rad](7-Zakljucak-i-buduci-rad.md)).
+Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *na čekanju* znači da je provedba preostala u trenutku predaje. Navedene klase upućuju na testove u datotekama `backend/<aplikacija>/tests.py`. Provedena ispitivanja, ishodi i odgovarajuće revizije navedeni su u poglavlju 5. [Revizija `9e6aea3`](https://github.com/tmpteamname1/ChartIt/tree/9e6aea3733ee369e7d8a7912374cae5e471e1b84) · [Ispitivanje](5-Ispitivanje.md)
 
 | ID zahtjeva | Obrazac uporabe / modul | Arhitekturna realizacija | Ispitivanje ili provjera |
 | --- | --- | --- | --- |
-| F-01 | UC-01 | Javni dio; REST API; Upravljanje flotom (`fleet`) | `fleet`: `VesselListApiTests`, `PublicApiTests`; filtar po terminu *na čekanju* (ovisi o rezervacijama) |
-| F-02 | UC-02, UC-11 | Javni dio; Upravljanje flotom; Upravljanje tvrtkama (`fleet`, `companies`) | `fleet`: `VesselDetailApiTests`; `companies`: `PublicCompanyApiTests`; ekran detalja *na čekanju* |
+| F-01 | UC-01 | Javni dio i REST API (`fleet`) | `VesselListApiTests`, `PublicApiTests` i ST-04 provjeravaju API. Ekran pretrage filtrirao je probne podatke, a filtar po terminu bio je planiran. |
+| F-02 | UC-11 | Javni API (`fleet`, `companies`) | `VesselDetailApiTests` i `PublicCompanyApiTests` provjeravaju dohvat. Cjelovit ekran detalja i prikaz termina bili su planirani. |
 | F-03 | UC-02, UC-05 | Korisnički dio; Usluga rezervacija (`reservations`) | *na čekanju* |
-| F-04 | UC-02, UC-03, UC-05, UC-12 | Usluga rezervacija; ograničenje isključivanja u bazi (ADR-03) | `reservations`: `DatabaseExtensionTests` (proširenje `btree_gist`); test istodobnih zahtjeva *na čekanju* |
-| F-05 | UC-03, UC-05, UC-12, UC-13 | Usluga rezervacija | *na čekanju* |
+| F-04 | UC-02, UC-03, UC-05, UC-09, UC-12 | Usluga rezervacija i ograničenje isključivanja u bazi (ADR-03) | `DatabaseExtensionTests` provjerava proširenje `btree_gist`. Model rezervacije, ograničenje preklapanja i provjera istodobnih zahtjeva bili su planirani. |
+| F-05 | UC-02, UC-03, UC-05, UC-12, UC-13 | Usluga rezervacija | *na čekanju* |
 | F-06 | UC-03 | Korisnički dio; Usluga rezervacija | *na čekanju* |
 | F-07 | UC-03, UC-05, UC-12 | Usluga obavijesti | *na čekanju* |
-| F-08 | UC-04 | Panel tvrtke; Upravljanje flotom (`fleet`) | `fleet`: `VesselTests`, `PhotoTests` i testovi popisa i stvaranja plovila tvrtke (#101, #102) |
-| F-09 | UC-04 | Panel tvrtke; Upravljanje flotom | Dnevna cijena plovila: `fleet`: `VesselTests`; dodatne usluge *na čekanju* |
+| F-08 | UC-04 | Panel tvrtke i upravljanje flotom (`fleet`) | `VesselTests`, `PhotoTests`, `VesselAdminTests` i `CompanyVesselApiTests` provjeravaju model, Django admin i dohvat flote (#101). Obrazac novog plovila radio je s probnim podacima. Stvaranje kroz API spojeno je nakon predaje (#102). |
+| F-09 | UC-04 | Panel tvrtke i upravljanje flotom | `VesselTests` pokriva pohranu dnevne cijene. Uređivanje cijena u panelu i cjenik dodatnih usluga bili su planirani. |
 | F-10 | UC-09 | Panel tvrtke; Upravljanje flotom | *na čekanju* |
 | F-11 | UC-05, UC-12 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
 | F-12 | UC-03 | Korisnički dio; Usluga rezervacija | *na čekanju* |
@@ -107,19 +107,19 @@ Komponente su opisane u poglavlju 4.2, a testovi se nalaze u datotekama `tests.p
 | F-15 | UC-07 | Panel tvrtke; Statistika i izvještaj | *na čekanju* |
 | F-16 | UC-11 | Usluga vremenske prognoze (ADR-05) | *na čekanju* |
 | F-17 | UC-11 | Web klijent (kartografske pločice iz preglednika) | *na čekanju* |
-| F-18 | UC-10 | Autentifikacija i korisnici (`accounts`, django-allauth, ADR-06) | `accounts`: `SocialLoginTests`, `MeEndpointTests`, `LocalSignupClosedTests`; ručna provjera prijave na javnoj instanci |
-| F-19 | UC-14, UC-15 | Upravljanje tvrtkama (`companies`); zasad kroz Django admin | `companies`: `CompanyModelTests`, `CompanyOibTests`, `CompanyUserRelationTests`, `CompanyAdminTests`; ekran administracije *na čekanju* |
-| F-20 | Nema zasebnog obrasca uporabe (aktivnost: upravljanje tvrtkama) | Panel tvrtke; Upravljanje tvrtkama | *na čekanju* |
+| F-18 | UC-10 | Autentifikacija i korisnici (`accounts`, django-allauth, ADR-06) | `SocialLoginTests`, `MeEndpointTests` i `LocalSignupClosedTests`. Snimka Iteracije 1 pokazuje uspješnu prijavu Googleom. Cijeli ručni scenarij ST-05 i odustajanje ST-06 vode se u poglavlju 5. |
+| F-19 | UC-14, UC-15 | Upravljanje tvrtkama (`companies`) kroz Django admin | `CompanyModelTests`, `CompanyOibTests`, `CompanyUserRelationTests` i `CompanyAdminTests`. Prilagođeni ekrani za tvrtke i dodjelu vlasnika bili su planirani. |
+| F-20 | [UC-16](3-Obrasci-uporabe.md#uc-16-izmjena-podataka-vlastite-tvrtke) | Panel tvrtke i upravljanje tvrtkama | *na čekanju* |
 | F-21 | UC-08 | Panel tvrtke; Upravljanje tvrtkama | *na čekanju* |
-| F-22 | Nema zasebnog obrasca uporabe (aktivnost: kontrola pristupa) | Kontrola pristupa; Autentifikacija i korisnici (`accounts`); uloga administratora naredbom `promote_admin` (poglavlje 6) | `accounts`: `UserModelTests`, `RolePermissionTests`, `PromoteAdminTests`; ekran administracije *na čekanju* |
-| F-23 | Nema zasebnog obrasca uporabe (aktivnost: upravljanje šifrarnicima) | Upravljanje flotom (`fleet`); zasad kroz Django admin | `fleet`: `CategoryTests`, `PortTests`; ekran administracije *na čekanju* |
+| F-22 | [UC-17](3-Obrasci-uporabe.md#uc-17-upravljanje-korisničkim-računima-i-ulogama) | Autentifikacija i korisnici (`accounts`). U prvoj predaji računi su dostupni kroz Django admin, a prvi administrator dodjeljuje se naredbom `promote_admin`. | `UserModelTests`, `RolePermissionTests` i `PromoteAdminTests`. Ekran upravljanja računima bio je planiran. |
+| F-23 | [UC-18](3-Obrasci-uporabe.md#uc-18-upravljanje-kategorijama-plovila-i-lukama) | Upravljanje flotom (`fleet`) kroz Django admin | `CategoryTests` i `PortTests`. Prilagođeni ekrani šifrarnika bili su planirani. |
 | NF-01 | — | Transakcije i ograničenja u PostgreSQL-u (ADR-03) | *na čekanju* (ispitivanje istodobnih zahtjeva uz rezervacije) |
-| NF-02 | — | Kontrola pristupa: klase dopuštenja (`accounts/permissions.py`) i filtriranje upita prema tvrtki prijavljenog korisnika (ADR-02) | `accounts`: `RolePermissionTests`; testovi izolacije plovila tvrtke s dvije tvrtke (#101) |
-| NF-03 | — | Web klijent (Mantine, pravila prilagodbe u 4.8) | Ručna provjera na širinama 320 px, 375 px i računalu |
-| NF-04 | — | HTTPS, sigurni kolačići i HSTS u produkciji; šifrirana veza s bazom (`DATABASE_SSLMODE`); tajne u varijablama okruženja (poglavlje 6) | `config`: `CsrfTests`, `HealthCheckTests`; ručna provjera preusmjeravanja na javnoj instanci |
+| NF-02 | — | Dopuštenja prema ulozi i filtriranje upita prema tvrtki prijavljenog korisnika (ADR-02) | `RolePermissionTests` i `CompanyVesselApiTests` s dvije tvrtke. Ekran flote u predanoj inačici koristio je probne podatke. |
+| NF-03 | — | Web klijent (Mantine, pravila prilagodbe u 4.8) | Plan ručnog ispitivanja na više širina (ST-10). |
+| NF-04 | — | HTTPS, sigurni kolačići, HSTS, šifrirana veza s bazom (`DATABASE_SSLMODE`) i tajne u varijablama okruženja (poglavlje 6) | `CsrfTests`, `HealthCheckTests` i ručna provjera HTTP preusmjeravanja ST-01. |
 | NF-05 | — | Straničenje popisa (4.9), indeksi u bazi | *na čekanju* (mjerenje odziva) |
-| NF-06 | — | Usluga vremenske prognoze; zajednička stanja sučelja (`docs/dizajn/58-Zajednicka-stanja-sucelja.md`) | *na čekanju* |
-| NF-07 | — | Postavljanje na Render (poglavlje 6) | Health check `/api/health/` pri svakom postavljanju; ručna provjera javne adrese |
+| NF-06 | UC-11 | Usluga vremenske prognoze i kartografski servis. Zajednička stanja sučelja opisana su u poglavlju 4. | *na čekanju* |
+| NF-07 | — | Postavljanje na Render (poglavlje 6) | Health check `/api/health/` i ručna provjera javnog pristupa ST-01. |
 
 ## 2.7 Pregled zahtjeva
 
@@ -128,7 +128,9 @@ Komponente su opisane u poglavlju 4.2, a testovi se nalaze u datotekama `tests.p
 | Konzultacije s asistentom (prije Iteracije 1) | Zahtjeva je previše i neki se ponavljaju. | Zahtjevi su preuređeni u F-01 – F-23 i NF-01 – NF-07; vidi odjeljak 2.5. |
 | Konzultacije s asistentom (prije Iteracije 1) | Vlasnik tvrtke u praksi ne želi sam obrađivati rezervacije. | Obradu rezervacija preuzima i djelatnik (F-05, F-11); vidi odjeljak 2.5. |
 | Konzultacije s asistentom, 5. 11. 2026. | Postavljanje na Azure nije uspijevalo, a aplikacija mora biti javno dostupna (NF-07). | Zahtjev NF-07 ostaje nepromijenjen; aplikacija je postavljena na Render ([poglavlje 6](6-Postavljanje-instalacija-i-konfiguracija.md#63-javno-postavljanje-i-administracija)). |
-| Iteracija 1 | Povratna informacija očekuje se nakon predaje. | – |
+| Prva predaja, obrasci uporabe | Dio specifikacija bio je prekratak. F-20, F-22 i F-23 nisu imali vlastite obrasce. | Dopunjeni su glavni i alternativni tijekovi te dodani UC-16, UC-17 i UC-18. [Obrasci uporabe](3-Obrasci-uporabe.md) |
+| Prva predaja, dokumentacija | Dio opisa prikazivao je planirano stanje kao predano. | Opis realizacije usklađen je s revizijom prve predaje. [Rezultati projekta](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta) |
+| Prva predaja, suradnja | Sati su procijenjeni. Za 19 od 47 PR-ova nakon uvođenja pravila nije evidentirano odobrenje drugog člana. | Dopunjeni su povijesni pregled i postupak za bilježenje rada i odobravanje PR-ova. [Pregled aktivnosti](A-Pregled-aktivnosti-grupe.md) |
 | Demo 2 | Slijedi | Slijedi |
 | Završni pregled | Slijedi | Slijedi |
 

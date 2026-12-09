@@ -1,26 +1,19 @@
 # 7. Zaključak i budući rad
 
-Poglavlje opisuje stanje projekta u Iteraciji 1 (projektni tjedan 7). Rezultati ispitivanja nalaze se u [poglavlju 5](5-Ispitivanje.md), a sljedivost zahtjeva u [odjeljku 2.6](2-Analiza-zahtjeva.md#26-sljedivost-zahtjeva).
+Prva predaja obuhvaća inačicu v1 od 20. 11. 2026., zabilježenu na grani `main` u [reviziji `9e6aea3`](https://github.com/tmpteamname1/ChartIt/tree/9e6aea3733ee369e7d8a7912374cae5e471e1b84). Rezultati pojedinih izvođenja navedeni su u [poglavlju 5](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati).
 
 ## 7.1 Rezultati projekta
 
-**Ostvareno i postavljeno na javnoj instanci** (https://chartit-okv1.onrender.com):
+| Područje | Što je bilo dostupno pri prvoj predaji |
+| --- | --- |
+| Prijava i ovlasti (F-18, NF-02) | React i Django bili su povezani za Google prijavu, čitanje sesije i odjavu. Novi račun dobivao je ulogu KORISNIK. React je štitio rute prema ulozi, a poslužitelj provjeravao pristup podacima. [Snimka prijave na javnoj instanci](assets/video/iteracija-1-demo.mp4) |
+| Javni katalog (F-01, F-02) | Javni API čitao je aktivna plovila aktivnih tvrtki iz baze. Podržavao je filtre luke, kategorije, tvrtke, kapaciteta i cijene, sortiranje i straničenje te dohvat detalja plovila i tvrtke. U ispitivanju ST-04 vratio je 14 plovila s dostupnim minijaturama. Početna stranica u Reactu pretraživala je zaseban probni katalog. Stranice detalja plovila i tvrtke imale su samo naslov. |
+| Flota i cijena (F-08, F-09) | Vlasnik je preko API-ja mogao pročitati popis i detalje plovila vlastite tvrtke, uključujući neaktivna plovila i dnevnu cijenu. U pregledniku su popis flote i obrazac za novo plovilo koristili probne podatke. Dodano plovilo ostajalo je samo u memoriji preglednika do ponovnog učitavanja stranice. |
+| Administracija i pohrana (F-19, F-22, F-23) | Ovlašteno osoblje moglo je uređivati katalog i korisnike kroz Django admin. Tim je naredbom `promote_admin` dodjeljivao ulogu ADMINISTRATOR. Administratorske stranice u Reactu sadržavale su samo naslove. Fotografije i minijature bile su pohranjene u Cloudflare R2, a podaci kataloga u PostgreSQL-u. |
 
-- Posjetitelj bez prijave pretražuje plovila prema luci, kategoriji, broju osoba i cijeni, uz sortiranje i straničenje (F-01, UC-01). Javni API vraća i detalje plovila i tvrtke (F-02). Neaktivna plovila i plovila neaktivnih tvrtki ne prikazuju se.
-- Prijava i odjava Google računom (F-18, UC-10). Nova prijava dobiva ulogu KORISNIK; ulogu ADMINISTRATOR tim dodjeljuje naredbom `promote_admin` (F-22). Zaštićene rute klijenta i klase dopuštenja na API-ju razlikuju uloge, a API ponovno provjerava svaku ovlast (NF-02).
-- Fotografije plovila i minijature trajno se spremaju u Cloudflare R2, pa ostaju i nakon ponovnog pokretanja servisa (poglavlje 6.3).
-- Tvrtke, luke i kategorije plovila tim zasad uređuje kroz Django admin (F-19, F-23); demo katalog puni se naredbom `seed_catalog`.
-- Sigurnosne postavke produkcije: HTTPS s HSTS-om, sigurni kolačići, CSRF zaštita i šifrirana veza s bazom (NF-04). Svaka promjena prolazi CI prije spajanja u `main` (poglavlje 6.3).
+**Rezervacije i ostali zahtjevi.** Predaja je sadržavala PostgreSQL proširenje `btree_gist` kao preduvjet za buduću provjeru preklapanja. Tablica rezervacija i samo ograničenje još nisu postojali. Korisnik stoga nije mogao filtrirati katalog po slobodnom terminu, rezervirati plovilo ni pratiti rezervaciju. Preostali zahtjevi navedeni su u odjeljku 7.3.
 
-**Završava se za Iteraciju 1:** prelazak javne pretrage s lažnih podataka na API ([#96](https://github.com/tmpteamname1/ChartIt/issues/96)), popis flote tvrtke s izolacijom tvrtki ([#101](https://github.com/tmpteamname1/ChartIt/issues/101), PR #135), API za stvaranje plovila ([#102](https://github.com/tmpteamname1/ChartIt/issues/102)) i prelazak ekrana flote na API ([#116](https://github.com/tmpteamname1/ChartIt/issues/116)). Time vlasnik tvrtke dodaje plovilo iz panela tvrtke (F-08, UC-04).
-
-**Djelomično ostvareno:**
-
-- Pretraga ne filtrira po terminu (F-01), jer filtar ovisi o rezervacijama.
-- Ograničenje preklapanja rezervacija pripremljeno je u bazi (proširenje `btree_gist`, ADR-03), ali model rezervacije još ne postoji (F-04, NF-01).
-- Administracija tvrtki i šifrarnika radi samo kroz Django admin, bez ekrana u aplikaciji (F-19, F-22, F-23).
-
-**Nije ostvareno:** rezervacije i njihova obrada (F-03 – F-07, F-11 – F-14), statistika i izvještaj (F-15), vremenska prognoza i karta (F-16, F-17), upravljanje djelatnicima i podacima tvrtke (F-20, F-21), cjenik dodatnih usluga (dio F-09) i kalendar dostupnosti (F-10). Korisnik zato u ovoj fazi može pronaći plovilo, ali ne može poslati zahtjev za rezervaciju, što je glavna svrha aplikacije.
+**Promjene nakon prve predaje.** API za trajno stvaranje plovila spojen je 21. 11., povezivanje flote i obrasca s API-jem 22. 11., a povezivanje javne pretrage s API-jem 25. 11. 2026. [PR #150](https://github.com/tmpteamname1/ChartIt/pull/150), [PR #151](https://github.com/tmpteamname1/ChartIt/pull/151), [PR #152](https://github.com/tmpteamname1/ChartIt/pull/152)
 
 ## 7.2 Izazovi i naučene lekcije
 
@@ -34,14 +27,14 @@ Poglavlje opisuje stanje projekta u Iteraciji 1 (projektni tjedan 7). Rezultati 
 
 ## 7.3 Budući rad
 
-Nužno za ispunjenje dogovorenog opsega, prema prioritetu. Sve navedeno planirano je nakon prve predaje:
+Nakon povezivanja kataloga i flote s API-jem preostao je sljedeći rad za ispunjenje dogovorenog opsega:
 
 1. **Rezervacije (F-03 – F-06, F-12, NF-01).** Model rezervacije s ograničenjem preklapanja u bazi, zahtjev korisnika i pregled vlastitih rezervacija. Bez toga aplikacija ne ispunjava glavnu svrhu. Uz to treba ispitati istodobne zahtjeve za isti termin.
 2. **Obrada rezervacija u panelu tvrtke (F-05, F-11, F-13, F-14) i obavijesti (F-07).** Djelatnik i vlasnik prihvaćaju ili odbijaju zahtjeve, stvaraju i otkazuju rezervacije i vide raspored; korisnik dobiva obavijest e-poštom.
 3. **Filtar pretrage po terminu (F-01), kalendar dostupnosti (F-10) i dodatne usluge (F-09),** koji ovise o rezervacijama. Od F-09 ostvarena je dnevna cijena plovila; cjenik dodatnih usluga tvrtke i njihov odabir u zahtjevu odgođeni su do rezervacija.
 4. **Statistika i izvoz u CSV (F-15), vremenska prognoza (F-16) i karta (F-17).** Dio su odobrenog zadatka (poglavlje 2.1), pa su obvezni.
-5. **Funkcionalnosti vlasnika tvrtke: izmjena podataka tvrtke (F-20) i upravljanje djelatnicima (F-21).**
-6. **Ekrani administracije platforme (F-19, F-22, F-23)** umjesto Django admina, kako bi administrator platforme radio u aplikaciji.
+5. **Održavanje flote i tvrtke.** Izmjena i deaktivacija plovila kroz panel (F-08), izmjena podataka vlastite tvrtke (F-20, UC-16) i upravljanje djelatnicima (F-21).
+6. **Ekrani administracije platforme** za tvrtke i vlasnike (F-19), korisničke račune i uloge (F-22, UC-17) te kategorije plovila i luke (F-23, UC-18).
 
 Neobavezna proširenja:
 
@@ -50,4 +43,4 @@ Neobavezna proširenja:
 
 ---
 
-Utrošeno vrijeme i pojedinačni doprinosi dokumentirani su u dokumentu [A. Pregled aktivnosti grupe](A-Pregled-aktivnosti-grupe.md).
+Procjene vremena i pojedinačni doprinosi navedeni su u [pregledu aktivnosti grupe](A-Pregled-aktivnosti-grupe.md).
