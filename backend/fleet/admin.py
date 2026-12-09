@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import Category, Photo, Port, Vessel
+from .models import Category, Photo, Port, Service, Unavailability, Vessel
 
 
 @admin.register(Category)
@@ -36,3 +36,21 @@ class VesselAdmin(admin.ModelAdmin):
     search_fields = ('name',)
     list_select_related = ('company', 'category', 'home_port')
     inlines = [PhotoInline]
+
+
+@admin.register(Service)
+class ServiceAdmin(admin.ModelAdmin):
+    list_display = ('name', 'company', 'price', 'is_active')
+    list_filter = ('company', 'is_active')
+    search_fields = ('name',)
+    list_select_related = ('company',)
+
+
+@admin.register(Unavailability)
+class UnavailabilityAdmin(admin.ModelAdmin):
+    list_display = ('vessel', 'start_date', 'end_date', 'reason')
+    list_filter = ('vessel__company', 'vessel')
+    search_fields = ('vessel__name', 'reason')
+    list_select_related = ('vessel',)
+    autocomplete_fields = ('vessel',)
+    date_hierarchy = 'start_date'

@@ -13,6 +13,8 @@ ChartIt je web-aplikacija za najam plovila namijenjena korisnicima koji žele un
 
 U predanoj Iteraciji 1 prijava Google računom i provjera pristupa prema ulozi koristile su stvarni poslužiteljski dio. Poslužitelj je nudio javni API kataloga i čitanje flote vlastite tvrtke. Ekrani pretrage i flote, uključujući obrazac novog plovila, radili su s probnim podacima u klijentu. Povezivanje flote i pretrage s API-jem završeno je poslije predaje. [Rezultati Iteracije 1 i kasnije izmjene](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta).
 
+Na `main`u od 9. 12. 2026. javna pretraga te pregled i dodavanje plovila u floti koriste API. Dodatne usluge i razdoblja nedostupnosti uređuju se kroz Django admin. Rezervacije, cjenik i kalendar u panelu tvrtke još su u planu. [Revizija `0e23998`](https://github.com/tmpteamname1/ChartIt/commit/0e2399859a09e2340f734b1b78d3417cdf64d7bb).
+
 > Referenca za stanje predaje je revizija [`9e6aea3` od 20. 11. 2026.](https://github.com/tmpteamname1/ChartIt/commit/9e6aea3733ee369e7d8a7912374cae5e471e1b84), u kojoj je spojen PDF s poveznicom na snimku Iteracije 1. Zahtjevi, obrasci uporabe i nacrti opisuju dogovoreni opseg sustava. Datumi i revizije pojedinih provjera navedeni su u [poglavlju 5](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati).
 
 **Aplikacija i osnovno postavljanje:** [README repozitorija](../README.md#quick-start)  
@@ -81,7 +83,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | OpenAI Codex | GPT-6.2 Sol | Nikolić | Dorada dokumentacije nakon povratnih informacija o Iteraciji 1 |
 | OpenAI Codex | GPT-6.1 Sol | Rušev | Pomoć pri vlastitim zadacima: skice javnog dijela i administracije (PR #88, #98) i ekran flote tvrtke (PR #122) |
 | Claude Code | Claude Opus 5.5 | Rušev | Prelazak flote tvrtke na API (#116, PR #151): izrada i provjera klijentskog koda, opisa pull requesta i izmjena dokumentacije |
-| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka |
+| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) |
 | Claude | Claude Sonnet 5.5 | Lepur | Pisanje i otklanjanje grešaka u kodu (Google prijava, naredba `promote_admin`); pomoć pri pisanju dokumentacije (ADR-06, opis postavljanja Google OAuth-a) |
 | Claude | Claude Sonnet 5.5 | Crnković | Pomoć pri pisanju koda i otklanjanju grešaka |
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |

@@ -63,7 +63,7 @@ kako kasnije promjene cijena ne bi mijenjale postojeće rezervacije. Mjesto preu
 Termini istog plovila ne smiju se preklapati (ograničenje u bazi).
 3. Katalog dodatnih usluga definira se na razini tvrtke i vrijedi za sva njezina plovila; cijena je fiksna po najmu.
 4. Šifrarnik dopušta dodavanje i izmjenu kategorija i luka (UC-18). Django modeli u prvoj predaji već su štitili kategorije i luke povezane s plovilima od brisanja (`on_delete=PROTECT`).
-5. U prvoj predaji postojali su Django modeli za korisnika, tvrtku, kategoriju, luku, plovilo i fotografiju. Razdoblje nedostupnosti, dodatna usluga, rezervacija i odabrana usluga pripadaju planiranom modelu.
+5. U prvoj predaji postojali su Django modeli za korisnika, tvrtku, kategoriju, luku, plovilo i fotografiju. Nakon predaje dodani su modeli `Service` i `Unavailability` s uređivanjem kroz Django admin (F-09, F-10). Razdoblje nedostupnosti je poluotvoreni interval. Krajnji datum mora biti nakon početnog i prvi je dan ponovne dostupnosti (4.7). Provjera preklapanja s rezervacijama pripada planiranom toku iz ADR-03. [PR #182](https://github.com/tmpteamname1/ChartIt/pull/182)
 
 ### 4.3.2 Reprezentativni UML dijagram razreda
 

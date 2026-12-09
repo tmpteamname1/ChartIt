@@ -1,5 +1,5 @@
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
 from unittest.mock import patch
@@ -22,7 +22,7 @@ from companies.models import Company
 
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
-from .models import Category, Photo, Port, Vessel
+from .models import Category, Photo, Port, Service, Unavailability, Vessel
 from .views import VesselViewSet
 
 
@@ -230,6 +230,115 @@ class VesselTests(TestCase):
         self.assertEqual(list(self.port.vessels.all()), [vessel])
 
 
+class ServiceTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(
+            name='Adria Charter',
+            oib='69435151530',
+            address='Riva 1, Split',
+            email='info@adria.example',
+            phone='+385911234567',
+        )
+
+    def create_service(self, **overrides):
+        data = {'company': self.company, 'name': 'Skiper', 'price': Decimal('1200.00')}
+        data.update(overrides)
+        return Service.objects.create(**data)
+
+    def test_str_shows_name_and_company(self):
+        self.assertEqual(str(self.create_service()), 'Skiper (Adria Charter)')
+
+    def test_is_active_by_default(self):
+        self.assertTrue(self.create_service().is_active)
+
+    def test_description_can_be_blank(self):
+        Service(company=self.company, name='Skiper', price=Decimal('1.00')).full_clean()
+
+    def test_ordering_by_name(self):
+        self.create_service(name='Završno čišćenje')
+        self.create_service(name='Posteljina')
+        names = list(Service.objects.values_list('name', flat=True))
+        self.assertEqual(names, ['Posteljina', 'Završno čišćenje'])
+
+    def test_negative_price_rejected_by_database(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.create_service(price=Decimal('-0.01'))
+
+    def test_zero_price_allowed(self):
+        self.create_service(price=Decimal('0.00'))
+
+    def test_company_with_services_cannot_be_deleted(self):
+        self.create_service()
+        with self.assertRaises(ProtectedError):
+            self.company.delete()
+
+
+class UnavailabilityTests(TestCase):
+    def setUp(self):
+        company = Company.objects.create(
+            name='Adria Charter',
+            oib='69435151530',
+            address='Riva 1, Split',
+            email='info@adria.example',
+            phone='+385911234567',
+        )
+        self.vessel = Vessel.objects.create(
+            company=company,
+            category=Category.objects.create(name='Jedrilica'),
+            home_port=Port.objects.create(
+                name='Split', latitude=Decimal('43.508133'), longitude=Decimal('16.440193')
+            ),
+            name='Bonaca',
+            length_m=Decimal('12.50'),
+            max_people=8,
+            cabins=3,
+            year_built=2015,
+            daily_price=Decimal('250.00'),
+        )
+        self.start = date(2027, 6, 1)
+
+    def make_period(self, days=7, **overrides):
+        data = {
+            'vessel': self.vessel,
+            'start_date': self.start,
+            'end_date': self.start + timedelta(days=days),
+        }
+        data.update(overrides)
+        return Unavailability(**data)
+
+    def test_reason_can_be_blank(self):
+        self.make_period(reason='').full_clean()
+
+    def test_one_day_period_allowed(self):
+        self.make_period(days=1).save()
+
+    def test_ordering_by_start_date(self):
+        later = self.make_period(start_date=date(2027, 8, 1), end_date=date(2027, 8, 5))
+        later.save()
+        earlier = self.make_period()
+        earlier.save()
+        self.assertEqual(list(Unavailability.objects.all()), [earlier, later])
+
+    def test_end_equal_to_start_rejected_by_database(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.make_period(days=0).save()
+
+    def test_end_before_start_rejected_by_database(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.make_period(days=-1).save()
+
+    def test_end_not_after_start_rejected_by_validation(self):
+        for days in (0, -1):
+            with self.subTest(days=days), self.assertRaises(ValidationError) as ctx:
+                self.make_period(days=days).full_clean()
+            self.assertIn('end_date', ctx.exception.message_dict)
+
+    def test_vessel_with_unavailability_cannot_be_deleted(self):
+        self.make_period().save()
+        with self.assertRaises(ProtectedError):
+            self.vessel.delete()
+
+
 @override_settings(
     STORAGES={
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
@@ -243,7 +352,14 @@ class VesselAdminTests(TestCase):
         self.client.force_login(admin)
 
     def test_changelist_and_add_form_load(self):
-        for url in ('/admin/fleet/vessel/', '/admin/fleet/vessel/add/'):
+        for url in (
+            '/admin/fleet/vessel/',
+            '/admin/fleet/vessel/add/',
+            '/admin/fleet/service/',
+            '/admin/fleet/service/add/',
+            '/admin/fleet/unavailability/',
+            '/admin/fleet/unavailability/add/',
+        ):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url, secure=True).status_code, 200)
 
@@ -390,6 +506,8 @@ class SeedCatalogTests(TestCase):
             Category.objects.count(),
             Vessel.objects.count(),
             Photo.objects.count(),
+            Service.objects.count(),
+            Unavailability.objects.count(),
         )
 
     def test_creates_catalog(self):
@@ -398,6 +516,10 @@ class SeedCatalogTests(TestCase):
         self.assertEqual(self.counts()[:4], (3, 6, 4, 15))
         self.assertGreaterEqual(Photo.objects.count(), 15)
         self.assertEqual(Vessel.objects.filter(is_active=False).count(), 1)
+        for company in Company.objects.all():
+            self.assertEqual(company.services.count(), 3)
+        period = Unavailability.objects.get()
+        self.assertGreater(period.start_date, date.today())
 
     def test_second_run_creates_no_duplicates(self):
         self.run_seed()
@@ -420,14 +542,14 @@ class SeedCatalogTests(TestCase):
         with self.assertRaises(CommandError):
             self.run_seed()
 
-        self.assertEqual(self.counts(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.counts(), (0, 0, 0, 0, 0, 0, 0))
 
     @override_settings(DEBUG=False)
     def test_refuses_with_force_on_local_storage_when_debug_is_off(self):
         with self.assertRaises(CommandError):
             self.run_seed('--force')
 
-        self.assertEqual(self.counts(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.counts(), (0, 0, 0, 0, 0, 0, 0))
 
 
 class VesselApiTestCase(APITestCase):

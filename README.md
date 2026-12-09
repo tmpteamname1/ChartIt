@@ -15,6 +15,7 @@ Charter tvrtke često vode flotu i rezervacije u tablicama, e-porukama i telefon
 - Pretraga plovila bez prijave prema nazivu, polaznoj luci, kategoriji, tvrtki, broju osoba i cijeni, uz sortiranje i straničenje rezultata.
 - Prijava i odjava Google računom (OAuth 2.0); uloga korisnika određuje dostupne dijelove aplikacije.
 - Panel tvrtke za vlasnika: pregled flote svoje tvrtke i dodavanje novog plovila. Tvrtka ne vidi plovila drugih tvrtki.
+- Dodatne usluge tvrtki i razdoblja nedostupnosti plovila pohranjuju se u bazi, a ovlašteno osoblje uređuje ih kroz Django admin. Cjenik i kalendar u panelu tvrtke još su u planu.
 
 **Planirano:** detalji plovila, zahtjev za rezervaciju s dodatnim uslugama i sprječavanjem preklapanja termina, obrada zahtjeva i raspored preuzimanja i povrata za djelatnike, statistika za vlasnika, administracija tvrtki i šifrarnika u aplikaciji, vremenska prognoza i karta te obavijesti e-poštom.
 
@@ -64,7 +65,7 @@ Provjera: http://localhost:5173/api/health/ vraća `{"status": "ok", "database":
 | Tehnologija ili alat | Uloga u ovom projektu | Razlog uporabe ili važno ograničenje |
 | --- | --- | --- |
 | Django i Django REST Framework | Poslužiteljski dio: REST API, provjera ovlasti po ulogama, Django admin za tim. | Ugrađeni model korisnika, migracije i admin skraćuju rad na infrastrukturi; jedan Django servis poslužuje i API i izgrađeni klijent s istog origina (ADR-01). |
-| PostgreSQL | Pohranjuje plovila, tvrtke i korisnike u jednoj bazi. | Proširenje `btree_gist` pripremljeno je za planirano sprječavanje preklapanja rezervacija (ADR-03). Testovi koriste PostgreSQL. |
+| PostgreSQL | Pohranjuje plovila, tvrtke, korisnike, dodatne usluge i razdoblja nedostupnosti u jednoj bazi. | Proširenje `btree_gist` pripremljeno je za planirano sprječavanje preklapanja rezervacija (ADR-03). Testovi koriste PostgreSQL. |
 | React, TypeScript i Vite | Klijentska aplikacija (javni dio, panel tvrtke, administracija). | Tipovi odgovora API-ja provjeravaju se pri izgradnji; Vite u razvoju prosljeđuje API pozive na Django, pa vrijede isti uvjeti kao u produkciji. |
 | Mantine | Komponente sučelja i responzivni raspored. | Gotove pristupačne komponente (obrasci, tablice, obavijesti) za računalo i mobitel. |
 | TanStack Query | Dohvat i privremeno spremanje podataka s API-ja u klijentu. | Stanja učitavanja i greške prikazuju se jednako na svim ekranima; dok backend endpoint ne postoji, API modul vraća lažne podatke istog oblika. |

@@ -15,6 +15,8 @@ Prva predaja obuhvaća inačicu v1 od 20. 11. 2026., zabilježenu na grani `main
 
 **Promjene nakon prve predaje.** API za trajno stvaranje plovila spojen je 21. 11., povezivanje flote i obrasca s API-jem 22. 11., a povezivanje javne pretrage s API-jem 25. 11. 2026. [PR #150](https://github.com/tmpteamname1/ChartIt/pull/150), [PR #151](https://github.com/tmpteamname1/ChartIt/pull/151), [PR #152](https://github.com/tmpteamname1/ChartIt/pull/152)
 
+Na `main`u od 9. 12. 2026. postoje Django modeli za dodatne usluge tvrtke s fiksnom cijenom po najmu i razdoblja nedostupnosti plovila (F-09, F-10). Ovlašteno osoblje može ih uređivati u Django adminu. Zasebni ekrani za vlasnike, primjena razdoblja u pretrazi i rezervacijama te odabir usluga pri rezerviranju još su u planu. Uvedene su i upute za zamjenu istekle produkcijske baze s demo podacima. [PR #182](https://github.com/tmpteamname1/ChartIt/pull/182), [PR #184](https://github.com/tmpteamname1/ChartIt/pull/184)
+
 ## 7.2 Izazovi i naučene lekcije
 
 **Smještaj aplikacije.** Aplikacija je trebala biti postavljena na Azure, ali postavljanje nije uspijevalo. Nakon konzultacija s asistentom (5. 11. 2026.) prebačena je na besplatni plan Rendera, a arhitektura s jednim originom (ADR-01) ostala je ista ([#81](https://github.com/tmpteamname1/ChartIt/pull/81)). Besplatni plan donio je nova ograničenja: servis nema trajni disk, nema pristup ljusci, a baza istječe nakon 30 dana. Fotografije učitane na Renderu zato su se gubile pri svakom postavljanju, pa je katalog na javnoj instanci ostao prazan dok pohrana nije premještena u Cloudflare R2 ([#131](https://github.com/tmpteamname1/ChartIt/issues/131)). Naredbe nad produkcijskom bazom pokreću se s vlastitog računala, pa je pri punjenju kataloga uočeno da lokalni `.env` (`DJANGO_DEBUG=True`) isključuje zaštitnu provjeru naredbe; postupak je zato dopunjen u poglavlju 6.3.
@@ -31,15 +33,14 @@ Nakon povezivanja kataloga i flote s API-jem preostao je sljedeći rad za ispunj
 
 1. **Rezervacije (F-03 – F-06, F-12, NF-01).** Model rezervacije s ograničenjem preklapanja u bazi, zahtjev korisnika i pregled vlastitih rezervacija. Bez toga aplikacija ne ispunjava glavnu svrhu. Uz to treba ispitati istodobne zahtjeve za isti termin.
 2. **Obrada rezervacija u panelu tvrtke (F-05, F-11, F-13, F-14) i obavijesti (F-07).** Djelatnik i vlasnik prihvaćaju ili odbijaju zahtjeve, stvaraju i otkazuju rezervacije i vide raspored; korisnik dobiva obavijest e-poštom.
-3. **Filtar pretrage po terminu (F-01), kalendar dostupnosti (F-10) i dodatne usluge (F-09),** koji ovise o rezervacijama. Od F-09 ostvarena je dnevna cijena plovila; cjenik dodatnih usluga tvrtke i njihov odabir u zahtjevu odgođeni su do rezervacija.
+3. **Filtar pretrage po terminu (F-01), kalendar nedostupnosti (F-10) i cjenik dodatnih usluga (F-09).** Vlasniku treba omogućiti rad s postojećim modelima usluga i nedostupnosti kroz panel. Pretraga i rezervacije trebaju uvažiti termine nedostupnosti, a izračun rezervacije odabrane usluge.
 4. **Statistika i izvoz u CSV (F-15), vremenska prognoza (F-16) i karta (F-17).** Dio su odobrenog zadatka (poglavlje 2.1), pa su obvezni.
 5. **Održavanje flote i tvrtke.** Izmjena i deaktivacija plovila kroz panel (F-08), izmjena podataka vlastite tvrtke (F-20, UC-16) i upravljanje djelatnicima (F-21).
 6. **Ekrani administracije platforme** za tvrtke i vlasnike (F-19), korisničke račune i uloge (F-22, UC-17) te kategorije plovila i luke (F-23, UC-18).
 
-Neobavezna proširenja:
+Automatizirani testovi klijentske aplikacije mogu dopuniti postojeće ručne provjere u pregledniku (poglavlje 5.4).
 
-- automatski testovi klijentske aplikacije, jer se ponašanje u pregledniku zasad provjerava samo ručno (poglavlje 5.4),
-- postupak prijenosa produkcijske baze prije isteka besplatne baze na Renderu (30 dana) i zaštita naredbe `seed_catalog` od pokretanja nad produkcijom bez spremnika.
+Kad produkcijska baza bude sadržavala podatke koje treba sačuvati, potrebno ih je prenijeti prije isteka besplatne baze. Postupak ponovnog punjenja demo baze opisan je u [poglavlju 6](6-Postavljanje-instalacija-i-konfiguracija.md#zamjena-istekle-baze).
 
 ---
 
