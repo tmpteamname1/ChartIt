@@ -78,7 +78,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | OpenAI Codex | GPT-6.1 Sol | Nikolić | Izrada i dorada skica sučelja (#54, #55, #57) i zajedničkih stanja sučelja (#58); izrada i provjera klijentskog koda (#91, #113, #115) |
 | OpenAI Codex | GPT-6.1 Sol | Rušev | Pomoć pri vlastitim zadacima: skice javnog dijela i administracije (PR #88, #98) i ekran flote tvrtke (PR #122) |
 | Claude Code | Claude Opus 5.5 | Rušev | Prelazak flote tvrtke na API (#116, PR #151): izrada i provjera klijentskog koda, opisa pull requesta i izmjena dokumentacije |
-| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka |
+| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) |
 | Claude | Claude Sonnet 5.5 | Lepur | Pisanje i otklanjanje grešaka u kodu (Google prijava, naredba `promote_admin`); pomoć pri pisanju dokumentacije (ADR-06, opis postavljanja Google OAuth-a) |
 | Claude | Claude Sonnet 5.5 | Crnković | Pomoć pri pisanju koda i otklanjanju grešaka |
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |

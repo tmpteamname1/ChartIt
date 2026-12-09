@@ -84,7 +84,7 @@ docker compose exec backend python manage.py seed_catalog          # demo katalo
 docker compose exec backend python manage.py seed_catalog --reset  # obriši i ponovno stvori katalog
 ```
 
-Naredba se može pokretati više puta bez duplikata; bez `--force` odbija rad kad je `DJANGO_DEBUG` isključen. Pokretanje nad produkcijskom bazom opisano je u odjeljku [Početni podaci u produkciji](#početni-podaci-u-produkciji).
+Naredba stvara tri demo tvrtke s plovilima, fotografijama i po tri dodatne usluge te jedno razdoblje nedostupnosti u budućnosti (plovilo Burin). Može se pokretati više puta bez duplikata; bez `--force` odbija rad kad je `DJANGO_DEBUG` isključen. Pokretanje nad produkcijskom bazom opisano je u odjeljku [Početni podaci u produkciji](#početni-podaci-u-produkciji).
 
 Nakon punjenja kataloga trajno spremanje podataka provjerava se preko API-ja (ekran detalja plovila u Reactu predviđen je za kasniju iteraciju):
 

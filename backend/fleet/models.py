@@ -1,5 +1,6 @@
 from datetime import date
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import Lower
@@ -129,6 +130,71 @@ class Vessel(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.company})'
+
+
+class Service(models.Model):
+    """Additional service from a company's price list, valid for all its vessels."""
+
+    company = models.ForeignKey(
+        'companies.Company',
+        verbose_name='tvrtka',
+        on_delete=models.PROTECT,
+        related_name='services',
+    )
+    name = models.CharField('naziv', max_length=255)
+    description = models.TextField('opis', blank=True)
+    # Fixed price per rental, not per day (4.3.1, note 3).
+    price = models.DecimalField('cijena (EUR)', max_digits=10, decimal_places=2)
+    is_active = models.BooleanField('aktivna', default=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name = 'dodatna usluga'
+        verbose_name_plural = 'dodatne usluge'
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(price__gte=0),
+                name='fleet_service_price_gte_0',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.company})'
+
+
+class Unavailability(models.Model):
+    """Period in which a vessel cannot be rented (e.g. maintenance)."""
+
+    vessel = models.ForeignKey(
+        Vessel,
+        verbose_name='plovilo',
+        on_delete=models.PROTECT,
+        related_name='unavailabilities',
+    )
+    # Half-open interval [start_date, end_date), same as a reservation (4.7):
+    # end_date is the first day the vessel is available again.
+    start_date = models.DateField('početak')
+    end_date = models.DateField('kraj')
+    reason = models.TextField('razlog', blank=True)
+
+    class Meta:
+        ordering = ['start_date']
+        verbose_name = 'razdoblje nedostupnosti'
+        verbose_name_plural = 'razdoblja nedostupnosti'
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(start_date__lt=models.F('end_date')),
+                name='fleet_unavailability_start_before_end',
+            ),
+        ]
+
+    def clean(self):
+        # Same rule as the database constraint, so forms show an error instead of a 500.
+        if self.start_date and self.end_date and self.start_date >= self.end_date:
+            raise ValidationError({'end_date': 'Kraj mora biti nakon početka.'})
+
+    def __str__(self):
+        return f'{self.vessel.name}: {self.start_date} – {self.end_date}'
 
 
 def vessel_photo_path(instance, filename):

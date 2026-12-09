@@ -6,7 +6,7 @@ from fleet.seed import reset_catalog, seed_catalog
 
 
 class Command(BaseCommand):
-    help = 'Creates the demo catalog: companies, ports, categories, vessels and photos.'
+    help = 'Creates the demo catalog: companies, ports, categories, vessels, photos, services and unavailability periods.'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -39,6 +39,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 'Stvoreno: {companies} tvrtke, {ports} luka, {categories} kategorije, '
-                '{vessels} plovila, {photos} fotografija'.format(**counts)
+                '{vessels} plovila, {photos} fotografija, {services} usluga, '
+                '{unavailabilities} razdoblja nedostupnosti'.format(**counts)
             )
         )
