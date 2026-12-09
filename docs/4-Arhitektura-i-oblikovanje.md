@@ -60,7 +60,7 @@ kako kasnije promjene cijena ne bi mijenjale postojeće rezervacije. Mjesto preu
 Termini istog plovila ne smiju se preklapati (ograničenje u bazi).
 3. Katalog dodatnih usluga definira se na razini tvrtke i vrijedi za sva njezina plovila; cijena je fiksna po najmu.
 4. Kategorije i luke se ne deaktiviraju: administrator ih dodaje i mijenja, a kategorija ili luka koju koristi neko plovilo ne može se obrisati (`on_delete=PROTECT`).
-5. Korisnik, tvrtka, kategorija, luka, plovilo i fotografija ostvareni su kao Django modeli; razdoblje nedostupnosti, dodatna usluga, rezervacija i odabrana usluga oblikovani su, ali još nisu ostvareni.
+5. Korisnik, tvrtka, kategorija, luka, plovilo, fotografija, dodatna usluga i razdoblje nedostupnosti ostvareni su kao Django modeli; rezervacija i odabrana usluga oblikovane su, ali još nisu ostvarene. Razdoblje nedostupnosti je poluotvoreni interval kao i rezervacija (4.7), a do izrade ekrana cjenika i nedostupnosti (F-09, F-10) te podatke unosi administrator kroz Django admin.
 
 ### 4.3.2 Reprezentativni UML dijagram razreda
 

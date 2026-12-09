@@ -1,6 +1,7 @@
 """Demo catalog for local development and demonstration (seed_catalog, docs 6)."""
 
 import io
+from datetime import date, timedelta
 
 from django.core.files.base import ContentFile
 from django.core.management.base import CommandError
@@ -9,7 +10,7 @@ from PIL import Image, ImageDraw
 
 from companies.models import Company
 
-from .models import Category, Photo, Port, Vessel
+from .models import Category, Photo, Port, Service, Unavailability, Vessel
 
 
 def oib_with_check_digit(first_ten):
@@ -83,6 +84,16 @@ VESSELS = [
     ('Krka', 2, 'Gumenjak', 'Šibenik', '7.20', 7, 0, 2023, '170.00', True),
 ]
 
+# name, description, price per company index (fixed price per rental)
+SERVICES = [
+    ('Skiper', 'Iskusni skiper za cijelo vrijeme najma.', ['1200.00', '1100.00', '1300.00']),
+    ('Završno čišćenje', 'Čišćenje plovila nakon povratka.', ['150.00', '120.00', '180.00']),
+    ('Posteljina i ručnici', 'Komplet za sve osobe na plovilu.', ['60.00', '50.00', '70.00']),
+]
+
+# vessel name, start in days from today, length in days, reason
+UNAVAILABILITY = ('Burin', 30, 7, 'Redovni servis motora')
+
 PHOTO_COLORS = [(31, 78, 121), (46, 125, 110), (160, 82, 45), (90, 70, 140)]
 
 
@@ -99,7 +110,9 @@ def reset_catalog():
     """Delete only the catalog data created by seed_catalog (not users, not test companies)."""
     seed_oibs = [company['oib'] for company in COMPANIES]
     try:
-        # Photo files are removed by the post_delete signal.
+        # Protected rows go first. Photo files are removed by the post_delete signal.
+        Unavailability.objects.filter(vessel__company__oib__in=seed_oibs).delete()
+        Service.objects.filter(company__oib__in=seed_oibs).delete()
         Vessel.objects.filter(company__oib__in=seed_oibs).delete()
         Company.objects.filter(oib__in=seed_oibs).delete()
     except ProtectedError as error:
@@ -113,7 +126,15 @@ def reset_catalog():
 
 def seed_catalog():
     """Create the demo catalog; safe to run repeatedly. Returns the number of new records."""
-    counts = {'companies': 0, 'ports': 0, 'categories': 0, 'vessels': 0, 'photos': 0}
+    counts = {
+        'companies': 0,
+        'ports': 0,
+        'categories': 0,
+        'vessels': 0,
+        'photos': 0,
+        'services': 0,
+        'unavailabilities': 0,
+    }
 
     companies = []
     for data in COMPANIES:
@@ -160,4 +181,22 @@ def seed_catalog():
                     vessel=vessel, image=make_photo_file(name, index), sort_order=index
                 )
                 counts['photos'] += 1
+
+    for company_index, company in enumerate(companies):
+        for name, description, prices in SERVICES:
+            _, created = Service.objects.get_or_create(
+                company=company,
+                name=name,
+                defaults={'description': description, 'price': prices[company_index]},
+            )
+            counts['services'] += created
+
+    vessel_name, start_in, days, reason = UNAVAILABILITY
+    vessel = Vessel.objects.get(company=companies[0], name=vessel_name)
+    if not vessel.unavailabilities.exists():
+        start = date.today() + timedelta(days=start_in)
+        Unavailability.objects.create(
+            vessel=vessel, start_date=start, end_date=start + timedelta(days=days), reason=reason
+        )
+        counts['unavailabilities'] += 1
     return counts
