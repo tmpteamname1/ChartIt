@@ -2,7 +2,7 @@
 
 **Projekt:** Razvoj web-aplikacije za charter tvrtku
 
-**Trenutačna faza:** Projektni tjedan 7 (Iteracija 1)
+**Razdoblje evidencije:** Do projektnog tjedna 7 (Iteracija 1)
 
 **Datum presjeka:** 19. 11. 2026. Evidencija obuhvaća aktivnosti do tog dana; zadaci koji su tada bili u tijeku (npr. #136) navedeni su s tadašnjim stanjem.
 
@@ -51,18 +51,21 @@ Plan rada ažurira se prema napretku projekta i dogovorima grupe. GitHub Project
 
 ## A.3 Aktivnosti i doprinosi članova
 
-Tim nije bilježio sate po zadatku. Sati su zato procjena: procijenjeni prosjek od 1,5 sata po zadatku pomnožen s brojem zadataka u retku, uključujući zadatke u tijeku. Iznimka su odabir tehnologija, mapa korisničkih priča, zahtjevi (#10) i posljednji redak, za koje su sati zabilježeni ili procijenjeni zasebno. Zadatak #116 (prelazak ekrana flote na API) LN i LR rade zajedno, pa je naveden u retku svake od njih i ulazi u procjenu obiju. Poveznice vode na spojene pull requestove; otvoreni zadaci navedeni su zasebno.
+Za Iteraciju 1 tim nema cjelovit dnevnik rada po zadatku. Većina vrijednosti u tablici dobivena je množenjem broja zadataka s 1,5 sati, uključujući zadatke koji su još bili u tijeku. LN i LR zajedno su radili na zadatku #116 pa se on pojavljuje u procjeni za oba člana. Ukupan broj stvarno utrošenih sati ne može se utvrditi iz tih podataka.
 
-| Aktivnost ili rezultat | Član | Prijavljeni sati | Reprezentativni rezultat ili poveznica |
+Pregled iz petog tjedna već je sadržavao 1 sat za odabir tehnologija, 2 sata za zahtjeve (#10) i raspon od 2 do 3 sata po članu za doradu obrazaca uporabe. Ti su podaci označeni kao ranije prijave. Za mapu korisničkih priča naknadno je navedeno 2,5 sata po članu. [Pregled iz petog tjedna](https://github.com/tmpteamname1/ChartIt/blob/c77c22ed434f8880d8a5259295cc219ae3b5926a/docs/A-Pregled-aktivnosti-grupe.md), [dopuna za Iteraciju 1](https://github.com/tmpteamname1/ChartIt/commit/8cb05257242599fc8ead2fdd33da818232e7e9dc).
+
+| Aktivnost ili rezultat | Član | Procjena sati ili ranija prijava | Reprezentativni rezultat ili poveznica |
 |---|---|---|---|
-| Odabir tehnologija | SM | 1 | Odabir Django i React tehnologija. |
-| Početna mapa korisničkih priča u Figmi (tjedni 1 i 2) | Svi članovi | 2,5 sata po članu | [Slika 2.1](2-Analiza-zahtjeva.md#28-početna-mapa-korisničkih-priča) |
+| Odabir tehnologija | SM | 1 (ranija prijava) | Odabir Django i React tehnologija. |
+| Početna mapa korisničkih priča u Figmi (tjedni 1 i 2) | Svi članovi | 2,5 po članu (zasebna procjena) | [Slika 2.1](2-Analiza-zahtjeva.md#28-početna-mapa-korisničkih-priča) |
 | Kostur projekta, Docker, kostur React aplikacije i konvencije REST API-ja | SM | 6 | [#8](https://github.com/tmpteamname1/ChartIt/pull/8), [#62](https://github.com/tmpteamname1/ChartIt/pull/62), [#63](https://github.com/tmpteamname1/ChartIt/pull/63), [#77](https://github.com/tmpteamname1/ChartIt/pull/77) |
 | Postavljanje na Render, varijable okruženja, lint i CI | SM | 7,5 | [#78](https://github.com/tmpteamname1/ChartIt/pull/78), [#81](https://github.com/tmpteamname1/ChartIt/pull/81), [#83](https://github.com/tmpteamname1/ChartIt/pull/83), [#84](https://github.com/tmpteamname1/ChartIt/pull/84), [#85](https://github.com/tmpteamname1/ChartIt/pull/85) |
 | Klase dopuštenja, CSRF, testna prijava, prijava u klijentu i zaštićene rute | SM | 7,5 | [#110](https://github.com/tmpteamname1/ChartIt/pull/110), [#111](https://github.com/tmpteamname1/ChartIt/pull/111), [#112](https://github.com/tmpteamname1/ChartIt/pull/112), [#128](https://github.com/tmpteamname1/ChartIt/pull/128), [#129](https://github.com/tmpteamname1/ChartIt/pull/129) |
 | Trajna pohrana fotografija (Cloudflare R2) i dokumentacija za predaju | SM | 3 | [#139](https://github.com/tmpteamname1/ChartIt/pull/139), [#138](https://github.com/tmpteamname1/ChartIt/pull/138); #136 u tijeku |
 | Arhitektura i oblikovanje (poglavlje 4) | SM | 1,5 | [#31](https://github.com/tmpteamname1/ChartIt/pull/31) |
-| Funkcionalni i nefunkcionalni zahtjevi, usklađivanje obrazaca uporabe | LL | 3,5 | [Zadatak #10](https://github.com/orgs/tmpteamname1/projects/3/views/2?pane=issue&itemId=283747405&issue=tmpteamname1%7CChartIt%7C10), [#80](https://github.com/tmpteamname1/ChartIt/pull/80) |
+| Funkcionalni i nefunkcionalni zahtjevi | LL | 2 (ranija prijava) | [Zadatak #10](https://github.com/tmpteamname1/ChartIt/issues/10) |
+| Usklađivanje obrazaca uporabe sa zahtjevima | LL | 1,5 | [#80](https://github.com/tmpteamname1/ChartIt/pull/80) |
 | Odabir OAuth rješenja (ADR-06), registracija Google OAuth aplikacije, Google prijava i naredba `promote_admin` | LL | 6 | [#86](https://github.com/tmpteamname1/ChartIt/pull/86), [#106](https://github.com/tmpteamname1/ChartIt/pull/106), [#125](https://github.com/tmpteamname1/ChartIt/pull/125), [#127](https://github.com/tmpteamname1/ChartIt/pull/127) |
 | Model charter tvrtke i plovila, javni popis plovila s filtrima i detalji plovila | BC | 7,5 | [#105](https://github.com/tmpteamname1/ChartIt/pull/105), [#124](https://github.com/tmpteamname1/ChartIt/pull/124), [#132](https://github.com/tmpteamname1/ChartIt/pull/132), [#134](https://github.com/tmpteamname1/ChartIt/pull/134); #101 u tijeku (PR #135) |
 | Pregled aktivnosti grupe (početna verzija) | BC | 1,5 | [#79](https://github.com/tmpteamname1/ChartIt/pull/79) |
@@ -74,7 +77,15 @@ Tim nije bilježio sate po zadatku. Sati su zato procjena: procijenjeni prosjek 
 | Opis projekta (poglavlje 1), wireframeovi javnog dijela i administracije, usklađivanje oznaka zahtjeva | LR | 6 | [#65](https://github.com/tmpteamname1/ChartIt/pull/65), [#88](https://github.com/tmpteamname1/ChartIt/pull/88), [#98](https://github.com/tmpteamname1/ChartIt/pull/98), [#108](https://github.com/tmpteamname1/ChartIt/pull/108) |
 | Ekran flote tvrtke | LR | 3 | [#122](https://github.com/tmpteamname1/ChartIt/pull/122); #116 u tijeku |
 | Ekran javne pretrage plovila | MB | 3 | [#126](https://github.com/tmpteamname1/ChartIt/pull/126); #96 u tijeku |
-| Zajednička dorada poglavlja 3 nakon prve verzije (dijagram i opisi obrazaca uporabe) | Svi članovi | 2-3 sata po članu, uz redak iznad | Poglavlje 3. |
+| Zajednička dorada poglavlja 3 nakon prve verzije (dijagram i opisi obrazaca uporabe) | Svi članovi | 2–3 po članu (ranija prijava) | [Poglavlje 3](3-Obrasci-uporabe.md). |
+
+### A.3.1 Evidencija stvarnog rada za sljedeću iteraciju
+
+Predloženi postupak koristi komentare na povezanom GitHub zadatku. Na kraju rada svaki član upisuje jedan redak s vlastitim trajanjem, uključujući vrijeme za pregled tuđeg PR-a ili ispitivanje. Kod rada u paru svaki član bilježi svoje vrijeme na istom zadatku.
+
+`Datum | Član | Aktivnost | Utrošeno minuta | Rezultat ili poveznica na PR, pregled ili zapisnik`
+
+Pri pripremi sljedećeg pregleda voditelj zbraja evidentirane minute po članu i zadatku te ih dijeli sa 60 za prikaz u satima. Ako za obavljeni rad nedostaje zapis, u pregledu navodi „trajanje nepoznato”.
 
 ## A.4 Pregled promjena u repozitoriju
 
@@ -85,6 +96,12 @@ Tim nije bilježio sate po zadatku. Sati su zato procjena: procijenjeni prosjek 
 Graf prikazuje commitove u grani `main`. Nekoliko članova commitalo je s više Git identiteta (npr. različite adrese e-pošte na različitim računalima), pa se isti član u grafu može pojaviti pod dva imena. Graf ne prikazuje rad koji nije u commitovima: pregled pull requestova, oblikovanje u wireframeovima prije commita, ručno ispitivanje ni postavljanje usluga (Render, Cloudflare R2, Google Cloud Console). Veći broj commitova voditelja dijelom je posljedica infrastrukturnih zadataka (kostur, CI, postavljanje) i dokumentacije, koji se rade u više manjih commitova.
 
 Za organizaciju rada i praćenje napretka koriste se GitHub Issues i GitHub Projects.
+
+### A.4.1 Pregled prije spajanja
+
+Do spajanja PR-a #135, 19. 11. 2026. u 22:12, spojena su 54 PR-a. Prije uvođenja pravila o odobrenju spojeno ih je 7. Među sljedećih 47 PR-ova njih 28 imalo je na GitHubu odobrenje osobe koja nije autor PR-a, zabilježeno prije spajanja. Preostalih 19 PR-ova spojeno je bez takvog odobrenja. Među njima su #77, #78, #81, #83, #84, #85, #106, #109, #110, #111, #112, #119, #128, #129 i #138 – #142. [Raspon revizija s tih 47 spajanja](https://github.com/tmpteamname1/ChartIt/compare/deb7f1f...02e8609), [primjer PR-a bez odobrenja](https://github.com/tmpteamname1/ChartIt/pull/140).
+
+Za sljedeću iteraciju predlaže se isti postupak za kod i dokumentaciju. Autor zatraži pregled drugog člana. Po dovršetku pregleda taj član evidentira odobrenje opcijom **Approve** na GitHubu. Ako nakon pregleda autor unese ispravke, pregledavatelj provjeri i njih. Osoba koja spaja PR provjeri odobrenje završnih izmjena i uspjeh obiju CI provjera (`frontend` i `backend`). Ako odobrenje ili uspješna provjera nedostaju, PR ostaje otvoren. Pri sljedećoj predaji voditelj bilježi broj spojenih PR-ova u razdoblju i broj onih koji su prije spajanja imali odobrenje drugog člana.
 
 ## A.5 Ključni inženjerski izazovi i rješenja
 

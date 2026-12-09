@@ -9,11 +9,13 @@
 
 ## Pregled projekta
 
-ChartIt je web-aplikacija za najam plovila namijenjena korisnicima koji žele unajmiti plovilo te djelatnicima i vlasnicima charter tvrtki koji upravljaju flotom i najmom. Više tvrtki dijeli istu aplikaciju i bazu podataka, a svaka vidi samo svoje podatke. Cilj aplikacije je pojednostavniti postupak najma i svakodnevno poslovanje charter tvrtke uz jasan pregled raspoloživosti plovila i poslovnih rezultata.
+ChartIt je web-aplikacija za najam plovila namijenjena korisnicima koji žele unajmiti plovilo te djelatnicima i vlasnicima charter tvrtki. Cilj je povezati javnu ponudu više tvrtki s upravljanjem flotom i najmom uz provjeru pripadnosti podataka pojedinoj tvrtki.
 
-Trenutačno su ostvareni pretraga plovila bez prijave, prijava Google računom te pregled flote i dodavanje plovila u panelu tvrtke. Zahtjevi za rezervaciju, obrada rezervacija, raspored preuzimanja i povrata, statistika, administracija u aplikaciji, vremenska prognoza i karta planirani su za iduće iteracije ([7. Zaključak i budući rad](7-Zakljucak-i-buduci-rad.md)).
+U predanoj Iteraciji 1 prijava Google računom i provjera pristupa prema ulozi koristile su stvarni poslužiteljski dio. Poslužitelj je nudio javni API kataloga i čitanje flote vlastite tvrtke. Ekrani pretrage i flote, uključujući obrazac novog plovila, radili su s probnim podacima u klijentu. Povezivanje flote i pretrage s API-jem završeno je poslije predaje. [Rezultati Iteracije 1 i kasnije izmjene](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta).
 
-> Opis funkcionalnosti odnosi se na inačicu planiranu za prvu predaju nakon dovršetka zadataka Iteracije 1. Rezultati ispitivanja odnose se na datume i revizije navedene u [poglavlju 5](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati).
+Na `main`u od 9. 12. 2026. javna pretraga te pregled i dodavanje plovila u floti koriste API. Dodatne usluge i razdoblja nedostupnosti uređuju se kroz Django admin. Rezervacije, cjenik i kalendar u panelu tvrtke još su u planu. [Revizija `0e23998`](https://github.com/tmpteamname1/ChartIt/commit/0e2399859a09e2340f734b1b78d3417cdf64d7bb).
+
+> Referenca za stanje predaje je revizija [`9e6aea3` od 20. 11. 2026.](https://github.com/tmpteamname1/ChartIt/commit/9e6aea3733ee369e7d8a7912374cae5e471e1b84), u kojoj je spojen PDF s poveznicom na snimku Iteracije 1. Zahtjevi, obrasci uporabe i nacrti opisuju dogovoreni opseg sustava. Datumi i revizije pojedinih provjera navedeni su u [poglavlju 5](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati).
 
 **Aplikacija i osnovno postavljanje:** [README repozitorija](../README.md#quick-start)  
 **Javno dostupna aplikacija:** pogledajte [README – Postavljanje](../README.md#deployment)
@@ -42,10 +44,10 @@ Ažurirani popis članova, njihovih GitHub profila i glavnih uloga ili doprinosa
 
 | Kontrolna točka | Demonstracija | Video |
 | --- | --- | --- |
-| Iteracija 1 | [Javna aplikacija](https://chartit-okv1.onrender.com) | [Snimka zaslona](assets/video/iteracija-1-demo.mp4) (20. 11. 2026., bez zvuka) |
+| Iteracija 1 | [Revizija predaje](https://github.com/tmpteamname1/ChartIt/commit/9e6aea3733ee369e7d8a7912374cae5e471e1b84) | [Snimka zaslona](assets/video/iteracija-1-demo.mp4) (20. 11. 2026., bez zvuka) |
 | Završni pregled | Slijedi | Slijedi |
 
-Snimka Iteracije 1 prikazuje sučelje aplikacije i prijavu Googleom na javnoj instalaciji. Prijava i uloge rade sa stvarnim backendom, a dio ekrana (pretraga plovila i flota) u trenutku snimanja još koristi privremene (mock) podatke na frontendu, pa prikazani podaci nisu stvarni.
+Snimka prikazuje sučelje aplikacije i prijavu Googleom na javnoj instalaciji. [Adresa javne instance](https://chartit-okv1.onrender.com) može posluživati noviju reviziju.
 
 Dokumentacija se kontinuirano ažurira kako se aplikacija razvija.
 
@@ -53,7 +55,9 @@ Dokumentacija se kontinuirano ažurira kako se aplikacija razvija.
 
 **Način rada:** Tim je podijeljen na frontend i backend tim, svaki s po tri člana. Uz njih, projekt ima jednog voditelja koji surađuje s oba tima, koordinira njihov rad i prati napredak. Tim održava dva sastanka tjedno: jedan u sklopu laboratorijskih vježbi i jedan opsežniji u terminu koji članovi dogovaraju sami. Na sastancima pregledavamo obavljene zadatke, dogovaramo prioritete i rješavamo poteškoće ([evidencija sastanaka](A-Pregled-aktivnosti-grupe.md#a1-evidencija-sastanaka)).
 
-Svaka promjena vezana je uz zadatak i radi se na zasebnoj grani. U glavnu granu (`main`) ulazi samo kroz pull request. Od 4. 11. 2026. pravilo grane `main` („Approved before merge”) traži odobrenje drugog člana tima, a od 8. 11. 2026. i prolazak automatskih provjera (lint, formatiranje, build klijenta, provjera migracija i backend testovi, [poglavlje 6](6-Postavljanje-instalacija-i-konfiguracija.md#kontinuirana-integracija-ci)). Voditelj projekta može zaobići pravilo. Do 19. 11. 2026. spojeno je 54 pull requestova: 7 prije uvođenja pravila (npr. #62), a od 47 spojenih nakon toga voditelj je 19 spojio zaobilaženjem pravila, bez odobrenja drugog člana tima na GitHubu (među njima #138 – #142 s dokumentacijom za predaju). Veće cjeline dijele se u epike s nekoliko manjih zadataka; frontend ekrani se izrađuju nad lažnim podacima istog oblika kao odgovor API-ja, pa frontend i backend tim mogu raditi usporedno.
+Svaka promjena vezana je uz zadatak i radi se na zasebnoj grani. U glavnu granu (`main`) ulazi kroz pull request. Pravilo „Approved before merge” uvedeno je 4. 11. 2026., a obvezne CI provjere 8. 11. 2026. Voditelj je mogao zaobići pravilo. U presjeku do 19. 11. 2026. voditelj je spojio 19 od 47 PR-ova nakon uvođenja pravila bez evidentiranog odobrenja drugog člana. Za sljedeću iteraciju predložen je postupak evidencije stvarno utrošenog vremena i pregleda završnih izmjena prije spajanja. [Evidencija rada](A-Pregled-aktivnosti-grupe.md#a31-evidencija-stvarnog-rada-za-sljedeću-iteraciju), [pregled prije spajanja](A-Pregled-aktivnosti-grupe.md#a41-pregled-prije-spajanja), [CI provjere](6-Postavljanje-instalacija-i-konfiguracija.md#kontinuirana-integracija-ci).
+
+Veće cjeline dijele se u epike s nekoliko manjih zadataka. Klijentski ekrani mogu koristiti probne podatke istog oblika kao odgovor API-ja pa frontend i backend tim mogu raditi usporedno.
 
 **Praćenje trenutačnih zadataka i nedostataka:** Zadaci i uočene pogreške prate se kao [GitHub Issues](https://github.com/tmpteamname1/ChartIt/issues), uz opis zadatka, odgovornu osobu i status rješavanja, a pregled napretka vodi se na ploči [GitHub Projects](https://github.com/orgs/tmpteamname1/projects/3).
 
@@ -76,6 +80,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | Alat | Inačica ili model | Koristio/la | Glavna svrha |
 | --- | --- | --- | --- |
 | OpenAI Codex | GPT-6.1 Sol | Nikolić | Izrada i dorada skica sučelja (#54, #55, #57) i zajedničkih stanja sučelja (#58); izrada i provjera klijentskog koda (#91, #113, #115) |
+| OpenAI Codex | GPT-6.2 Sol | Nikolić | Dorada dokumentacije nakon povratnih informacija o Iteraciji 1 |
 | OpenAI Codex | GPT-6.1 Sol | Rušev | Pomoć pri vlastitim zadacima: skice javnog dijela i administracije (PR #88, #98) i ekran flote tvrtke (PR #122) |
 | Claude Code | Claude Opus 5.5 | Rušev | Prelazak flote tvrtke na API (#116, PR #151): izrada i provjera klijentskog koda, opisa pull requesta i izmjena dokumentacije |
 | Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) |
@@ -87,6 +92,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 
 | Stranica, datoteka ili artefakt | Vrsta pomoći | Što je alat proizveo | Što je tim zadao i promijenio | Lokacija |
 | --- | --- | --- | --- | --- |
+| Dokumentacija nakon Iteracije 1 | Provjera i dorada teksta, dijagrama i predloška | Dopunjeni obrasci uporabe, prikaz predanog stanja i postupak evidencije rada i pregleda | Nikolić je dostavio komentare s ocjenjivanja i odredio opseg lokalne dorade. Alat je usporedio opise s revizijom predaje i provjerio veze između zahtjeva, obrazaca i dijagrama. | [Obrasci uporabe](3-Obrasci-uporabe.md), [Pregled aktivnosti](A-Pregled-aktivnosti-grupe.md) |
 | Skice panela tvrtke (#55) i poveznice u poglavlju 4.8 | Izrada i usklađivanje skica | SVG i uređivi Excalidraw | Nikolić je zadao opseg, tražio da skice slijede lokalni ChartIt i predložak #54 te zatražio usporedbu s #53. Alat je usporedio skice s dokumentacijom i provjerio prikaze u oba formata. | [SVG](dizajn/55-Wireframe-panela-tvrtke.svg), [Excalidraw](dizajn/55-Wireframe-panela-tvrtke.excalidraw) |
 | Zajednička stanja sučelja (#58), poveznice iz kazala i poglavlja 4.8 | Izrada skica i pravila prikaza | Jedna Markdown datoteka s tekstualnim skicama, kratkim pravilima i referencama na ekrane | Nikolić je zadao issue #58 i zatražio tekstualne skice u Markdownu; sadržaj je uspoređen s projektnom dokumentacijom. Pregled je dovršen i pull request odobren ([PR #82](https://github.com/tmpteamname1/ChartIt/pull/82#pullrequestreview-5818705741)). | [Skice i pravila](dizajn/58-Zajednicka-stanja-sucelja.md) |
 | Skice rezervacija i prijave (#54) i poveznice u poglavlju 4.8 | Izrada i dorada skica | Šest skica u SVG-u i uređivom formatu Excalidraw te poveznice iz mape stranica | Nikolić je zadao opseg #54, odabrao jednostavan stil prema priloženim primjerima i usmjerio dorade rasporeda i odabira usluga. Provjereni su prikaz svih šest skica, podudarnost SVG-a i Excalidrawa te poveznice u dokumentaciji. | [SVG](dizajn/54-Wireframe-korisnickog-dijela.svg), [Excalidraw](dizajn/54-Wireframe-korisnickog-dijela.excalidraw), [mapa stranica](4-Arhitektura-i-oblikovanje.md#48-mapa-stranica-i-ruta-klijentske-aplikacije) |
@@ -106,7 +112,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | Upute za alat i opisi zadataka (#118) | Izrada nacrta | `CLAUDE.md` s pravilima projekta; nacrti opisa zadataka u GitHub Issues. | Matić je zadao opseg i pregledao svaki zadatak prije objave. | [PR #119](https://github.com/tmpteamname1/ChartIt/pull/119) |
 | README i dokumentacija za predaju (#136) | Usporedba s predloškom i izrada nacrta | Usporedba README-a i stranica dokumentacije s predloškom kolegija, nacrt teksta i premještanje uputa za lokalni razvoj u poglavlje 6. | Matić je zadao opseg i odluke (licenca, premještanje sadržaja) te dao podatke koji se ne vide iz repozitorija. | [Zadatak #136](https://github.com/tmpteamname1/ChartIt/issues/136) |
 
-Uz svaku promjenu izrađenu uz pomoć alata autor je prije commita pregledao promjene. Pull request je prije spajanja odobrio drugi član tima, osim pull requestova koje je voditelj spojio zaobilaženjem pravila grane `main` ([Organizacija projekta i razvojni proces](#organizacija-projekta-i-razvojni-proces)).
+Autor je odgovoran za pregled i obrazloženje sadržaja nastalog uz pomoć alata. Evidentirana odobrenja drugog člana za Iteraciju 1 prikazana su u [pregledu aktivnosti](A-Pregled-aktivnosti-grupe.md#a41-pregled-prije-spajanja).
 
 Tablica opsega navodi pojedinačno samo odabrane artefakte. Članovi navedeni u tablici alata koristili su umjetnu inteligenciju i pri drugim svojim zadacima, u svrhe navedene u stupcu „Glavna svrha”; za te zadatke vrijede iste provjere opisane u nastavku.
 

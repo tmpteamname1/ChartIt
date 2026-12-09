@@ -11,13 +11,13 @@ Javna adresa aplikacije i sažeti postupak lokalnog pokretanja nalaze se u [READ
 **PlantUML izvor:** [izvor](./puml/6-1-chartit-deploy-DD.puml)<br>
 **Javno dostupna aplikacija:** https://chartit-okv1.onrender.com
 
-Dijagram komponenata u [poglavlju 4](4-Arhitektura-i-oblikovanje.md) prikazuje logičke dijelove sustava, a ovaj dijagram gdje se oni izvode u produkciji. Konfiguracija razmještaja nalazi se u `render.yaml` i opisana je u odjeljku 6.3.
+Dijagram prikazuje razmještaj prve predaje od 20. 11. 2026. na Renderu uz Cloudflare R2 i Google OAuth. Konfiguracija razmještaja nalazi se u `render.yaml`, a opseg izloženih funkcija prve predaje opisan je u poglavlju 7. [Rezultati prve predaje](7-Zakljucak-i-buduci-rad.md#71-rezultati-projekta)
 
-- **Korisnički uređaj:** Preglednik preuzima izgrađenu React aplikaciju s web servisa i izvršava je. API poziva relativnim putanjama (`/api/...`) na istom originu, pa nije potreban CORS (ADR-01). Fotografije plovila preglednik dohvaća izravno s javne adrese spremnika.
+- **Korisnički uređaj.** Preglednik preuzima izgrađenu React aplikaciju s web-servisa te koristi relativne putanje (`/api/...`) za provjeru sesije i odjavu. Javni API prve predaje vraćao je podatke iz baze i URL-ove fotografija iz spremnika R2. Na ekranu pretrage React je u toj inačici koristio zaseban probni katalog.
 - **Web servis `chartit` (Render):** Jedan proces (gunicorn) izvodi Django s DRF-om (REST API i Django admin) i WhiteNoise, koji poslužuje statičke datoteke i izgrađeni frontend (`backend/frontend_dist`). Klijentski i poslužiteljski dio postavljaju se zajedno, kao jedan servis. Render prekida TLS i prosljeđuje zahtjeve servisu.
 - **Baza `chartit-db` (Render):** PostgreSQL 17 u istoj regiji (Frankfurt). Aplikacija se spaja samo iz web servisa, preko interne mreže Rendera i uz obaveznu enkripciju (`DATABASE_SSLMODE=require`). Preglednik nikad ne pristupa bazi izravno. Drugi put do baze je vanjski URL, preko kojeg voditelj projekta sa svojeg računala pokreće upravljačke naredbe (odjeljak [Naredbe nad produkcijskom bazom](#naredbe-nad-produkcijskom-bazom)).
 - **Cloudflare R2:** Spremnik `chartit-media` u jurisdikciji EU čuva fotografije i minijature, jer web servis na besplatnom planu nema trajni disk. Django datoteke učitava i briše preko S3 API-ja, a preglednik ih čita preko javnog URL-a `r2.dev`.
-- **Google OAuth 2.0:** Preglednik se za prijavu preusmjerava na Google i vraća na povratni URL Djanga, a Django s Googleom izravno mijenja autorizacijski kod za podatke o korisniku (poglavlje 4.7).
+- **Google OAuth 2.0.** Preglednik se za prijavu preusmjerava na Google i vraća na povratni URL Djanga, a Django s Googleom izravno mijenja autorizacijski kod za podatke o korisniku. [Sekvencijski dijagram prijave](4-Arhitektura-i-oblikovanje.md#443-sekvencijski-dijagram-prijave-putem-oauth-pružatelja)
 
 Planirani razmještaj bio je Azure App Service s Azure Database for PostgreSQL. Postavljanje na Azure nije uspijevalo, pa je aplikacija uz dogovor s asistentom postavljena na Render ([poglavlje 2](2-Analiza-zahtjeva.md)). Struktura (jedan servis s istog origina i upravljana PostgreSQL baza) ostala je ista.
 
@@ -455,7 +455,9 @@ Pristup Django adminu ne daje pristup bazi izvan Djanga ni vanjski URL baze.
 
 #### Administrator platforme
 
-Svi korisnici koji se prijave Googleom dobivaju ulogu `KORISNIK`. Ulogu `ADMINISTRATOR` ne može dobiti nitko prijavom ni zahtjevom klijenta, nego je postavlja tim: superkorisnik u Django adminu (Korisnici > korisnik > polje „uloga”) ili naredbom `promote_admin` ([#50](https://github.com/tmpteamname1/ChartIt/issues/50)). Naredba uz to provjerava pravila navedena u nastavku, a u Django adminu ih provjerava onaj tko mijenja ulogu. Stvaranje tvrtki i dodjela vlasnika u React aplikaciji planirani su kao UC-14; ekrani administracije u prvoj iteraciji postoje samo kao skice ([#56](https://github.com/tmpteamname1/ChartIt/issues/56)).
+Novi račun stvoren pri prijavi Googleom dobiva ulogu `KORISNIK`. Ponovna prijava koristi ulogu iz postojećeg računa. Ulogu `ADMINISTRATOR` tim dodjeljuje naredbom `promote_admin` ili izmjenom polja „Uloga” u Django adminu. Naredba provjerava pravila navedena u nastavku. Pri ručnoj izmjeni ih provjerava superkorisnik. [Zadatak #50](https://github.com/tmpteamname1/ChartIt/issues/50), [Postupak na mainu](https://github.com/tmpteamname1/ChartIt/pull/184)
+
+Administracijske rute Reacta u prvoj su predaji bile zaštićene prema ulozi i vodile su na stranice s naslovom. Planirano upravljanje tvrtkama (UC-14, UC-15), računima i ulogama (UC-17) te kategorijama i lukama (UC-18) opisano je u [obrascima uporabe](3-Obrasci-uporabe.md).
 
 Uloga `ADMINISTRATOR` i pristup Django adminu su odvojene stvari. Naredba mijenja samo `role`, a ne `is_staff` ni `is_superuser`. Administracija platforme predviđena je u React aplikaciji. Do tada tvrtke, kategorije i luke unosi i ispravlja ovlašteno osoblje tima kroz Django admin (`/admin/`, samo računi s `is_staff`, odjeljak 4.2).
 
@@ -498,13 +500,13 @@ python manage.py seed_catalog --force
 
 `DJANGO_DEBUG=False` je obavezan. Naredba odbija rad kada je pohrana lokalni disk, jer bi u produkcijskoj bazi nastali zapisi fotografija čije su datoteke samo na računalu koje je pokrenulo naredbu. Ta se provjera izvodi samo kada je `DEBUG` isključen, a lokalni `.env` postavlja `DJANGO_DEBUG=True`. Bez `DJANGO_DEBUG=False` u naredbi, izostavljena varijabla `MEDIA_S3_*` ne bi bila otkrivena.
 
-Provjera: na https://chartit-okv1.onrender.com prikazuju se plovila demo kataloga, a adrese njihovih fotografija počinju s `MEDIA_S3_PUBLIC_URL`.
+U provjeri punjenja baze otvorite javni `/api/vessels/` i provjerite katalog te da adrese minijatura počinju s `MEDIA_S3_PUBLIC_URL`. Na prvoj predaji taj je korak zabilježen kao ST-04. Početna stranica koristi isti API od PR-a #152. [Ispitivanje ST-04](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati), [PR #152](https://github.com/tmpteamname1/ChartIt/pull/152)
 
 #### Postupak ažuriranja
 
-Svaka promjena ulazi u granu `main` samo kroz pull request. Pravilo grane traži odobrenje drugog člana tima i prolazak CI-ja (odjeljak [Kontinuirana integracija (CI)](#kontinuirana-integracija-ci)); voditelj projekta može ga zaobići, a dio pull requestova spojen je bez odobrenja ([Home](Home.md#organizacija-projekta-i-razvojni-proces)). Svaki push u `main` (odnosno svaki spojeni pull request) automatski pokreće novo postavljanje na Renderu (zadano ponašanje Rendera za granu `main` iz `render.yaml`): build, migracije i zamjena verzije tek nakon uspješnog health checka. Render pri tome ne čeka rezultat CI-ja, nego se na njega oslanja zato što u `main` bez zaobilaženja pravila ne može ući promjena koja nije prošla provjere. Ručno ponovno postavljanje pokreće se u Render > `chartit` > Manual Deploy.
+Promjene ulaze u `main` kroz pull request. Pravilo grane traži odobrenje drugog člana i uspješan CI prije spajanja. Voditelj ga može zaobići, a u Iteraciji 1 dio pull requestova spojen je bez odobrenja. [Pregled aktivnosti grupe](A-Pregled-aktivnosti-grupe.md#a4-pregled-promjena-u-repozitoriju)
 
-Projekt dakle koristi kontinuiranu integraciju i automatsko postavljanje iz glavne grane, s provjerama koje se izvode prije spajanja u `main`, a ne kao dio tijeka postavljanja.
+Push u `main` automatski pokreće postavljanje na Renderu. Izvode se build i migracije, a nova verzija prima promet nakon uspješnog health checka. Projekti GitHub Actions i Render izvode vlastite provjere, pri čemu Render pokreće postavljanje čim se promijeni glavna grana. Ručno ponovno postavljanje pokreće se u Render > `chartit` > Manual Deploy.
 
 #### Sigurnosne kopije
 
@@ -571,7 +573,7 @@ Kada baza bude sadržavala podatke koje treba sačuvati (npr. stvarne rezervacij
 
 ### Kontinuirana integracija (CI)
 
-Svaki pull request prema grani `main` i svaki push u `main` automatski se provjerava pomoću GitHub Actionsa (`.github/workflows/ci.yml`). Tako se greške otkrivaju prije merga, a ne nakon postavljanja, i pregledavatelj ne mora ručno pokretati provjere. Postavljanje na Render pokreće se iz grane `main`, pa u nju ulazi samo kod koji je prošao provjere.
+GitHub Actions automatski provjerava pull requestove prema grani `main` i svaki push u tu granu prema `.github/workflows/ci.yml`. Pregledavatelj vidi rezultat izravno na pull requestu. Rezultat za reviziju prve predaje obuhvaća uspješne provjere klijenta i poslužitelja te 182 Django testa. [CI izvođenje 44743403058](https://github.com/tmpteamname1/ChartIt/actions/runs/44743403058)
 
 Workflow ima dva posla koji rade usporedno:
 
@@ -580,7 +582,7 @@ Workflow ima dva posla koji rade usporedno:
 | `frontend` | Node 22, `npm ci`, `npm run lint` (oxlint), `npm run format:check` (Prettier), `npm run build` (uključuje provjeru tipova `tsc -b`) |
 | `backend` | Python 3.11, PostgreSQL 17 kao service container, `ruff check`, `ruff format --check`, `manage.py check`, `manage.py makemigrations --check --dry-run` (otkriva promjene modela bez migracije), `manage.py test` |
 
-Verzije Nodea, Pythona i PostgreSQL-a jednake su onima u `docker-compose.yml`, `backend/Dockerfile` i `render.yaml`. Testovi koriste PostgreSQL, a ne SQLite, jer ograničenje preklapanja rezervacija treba rasponske tipove i `btree_gist` (ADR-03). Backend u CI-ju radi s `DJANGO_DEBUG=False`, kao u produkciji, i s `DJANGO_HTTPS=False` kako testni klijent ne bi bio preusmjeravan na HTTPS. CI ne treba nikakve tajne.
+Verzije Nodea, Pythona i PostgreSQL-a usklađene su s `docker-compose.yml`, `backend/Dockerfile` i `render.yaml`. Testovi koriste PostgreSQL zbog njegovih ograničenja i proširenja `btree_gist`, koje je u prvoj predaji uvedeno kao preduvjet za planirano sprječavanje preklapanja rezervacija (ADR-03). Backend u CI-ju radi s `DJANGO_DEBUG=False` te s `DJANGO_HTTPS=False` za rad testnog klijenta preko HTTP-a. CI radi bez konfiguracije produkcijskih tajni.
 
 Poslovi `frontend` i `backend` obavezne su provjere u pravilima grane `main` (ruleset "Approved before merge"), pa se pull request s neuspješnim CI-jem ne može spojiti bez zaobilaženja pravila. Promjena naziva posla zato zahtijeva i promjenu ruleseta. Workflow nema filtar po mapama (paths filter): obavezna provjera koja se zbog filtra ne pokrene ostaje na čekanju i blokira merge, a cijeli CI ionako traje nekoliko minuta.
 
