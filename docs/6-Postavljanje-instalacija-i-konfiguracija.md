@@ -446,16 +446,16 @@ DATABASE_URL='<vanjski URL>' python manage.py createsuperuser
 Član tima koji treba pristup Django adminu traži ga od voditelja projekta:
 
 1. Član se prijavi Googleom na javnoj aplikaciji, čime nastaje njegov korisnički račun.
-2. Voditelj tom računu uključuje `is_staff` (bez `is_superuser`), dodaje ga u grupu s dopuštenjima potrebnima za njegov posao i postavlja privremenu lozinku. Za ispravke kataloga to je grupa „Urednici kataloga” s dopuštenjima pregleda i izmjene (`view`, `change`) za tvrtke, plovila, fotografije, kategorije i luke. Grupu jednom stvara superkorisnik u Django adminu (Authentication and Authorization > Groups).
-3. Voditelj mu privremenu lozinku šalje preko WhatsAppa (odjeljak [Dijeljenje tajni u timu](#dijeljenje-tajni-u-timu)), a član je nakon prve prijave u Django admin mijenja.
+2. Voditelj (ili drugi superkorisnik) u Django adminu otvori taj račun (Korisnici), uključi „Status osoblja” (`is_staff`) i „Superuser status” (`is_superuser`) te postavi privremenu lozinku. Račun prijavljen Googleom nema lozinku, a Django admin traži prijavu korisničkim imenom i lozinkom.
+3. Privremena lozinka šalje se preko WhatsAppa (odjeljak [Dijeljenje tajni u timu](#dijeljenje-tajni-u-timu)), a član je nakon prve prijave u Django admin mijenja.
 
-Prava superkorisnika (`is_superuser`) ima samo voditelj projekta, jer obuhvaćaju i upravljanje korisničkim računima i dopuštenjima. Član koji privremeno treba takav posao dobiva ta prava samo dok ga obavlja.
+Tim je malen i svi koji koriste Django admin rade na cijelom sustavu, pa dobivaju puna prava superkorisnika, a ne zasebne grupe dopuštenja. Superkorisnik može mijenjati i korisničke račune i njihova prava, pa se ta prava daju samo članovima tima i asistentima kojima Django admin treba, a ukidaju (isključivanjem oba polja) kada im više ne treba.
 
 Pristup Django adminu ne daje pristup bazi izvan Djanga ni vanjski URL baze.
 
 #### Administrator platforme
 
-Svi korisnici koji se prijave Googleom dobivaju ulogu `KORISNIK`. Ulogu `ADMINISTRATOR` ne može dobiti nitko prijavom ni zahtjevom klijenta, nego je postavlja tim naredbom `promote_admin` ([#50](https://github.com/tmpteamname1/ChartIt/issues/50)). Stvaranje tvrtki i dodjela vlasnika u React aplikaciji planirani su kao UC-14; ekrani administracije u prvoj iteraciji postoje samo kao skice ([#56](https://github.com/tmpteamname1/ChartIt/issues/56)).
+Svi korisnici koji se prijave Googleom dobivaju ulogu `KORISNIK`. Ulogu `ADMINISTRATOR` ne može dobiti nitko prijavom ni zahtjevom klijenta, nego je postavlja tim: superkorisnik u Django adminu (Korisnici > korisnik > polje „uloga”) ili naredbom `promote_admin` ([#50](https://github.com/tmpteamname1/ChartIt/issues/50)). Naredba uz to provjerava pravila navedena u nastavku, a u Django adminu ih provjerava onaj tko mijenja ulogu. Stvaranje tvrtki i dodjela vlasnika u React aplikaciji planirani su kao UC-14; ekrani administracije u prvoj iteraciji postoje samo kao skice ([#56](https://github.com/tmpteamname1/ChartIt/issues/56)).
 
 Uloga `ADMINISTRATOR` i pristup Django adminu su odvojene stvari. Naredba mijenja samo `role`, a ne `is_staff` ni `is_superuser`. Administracija platforme predviđena je u React aplikaciji. Do tada tvrtke, kategorije i luke unosi i ispravlja ovlašteno osoblje tima kroz Django admin (`/admin/`, samo računi s `is_staff`, odjeljak 4.2).
 
@@ -510,10 +510,63 @@ Projekt dakle koristi kontinuiranu integraciju i automatsko postavljanje iz glav
 
 Sigurnosne kopije baze nisu postavljene. Besplatna baza na Renderu nema automatske sigurnosne kopije, a demo podaci mogu se ponovno stvoriti naredbom `seed_catalog`. Fotografije u spremniku R2 nemaju zasebnu kopiju.
 
+#### Zamjena istekle baze
+
+Besplatna baza istječe 30 dana nakon stvaranja, a Render o tome šalje e-poštu. Istekla baza nije dostupna ni tijekom 14 dana odgode, osim nadogradnjom na plaćeni plan, a nakon toga se briše. Dok su u bazi samo demo podaci i Google računi tima i asistenata, podaci se ne prenose: stara baza se briše, stvara se nova i ponovno puni. Tako je baza zamijenjena 9. 12. 2026. Nova baza istječe početkom siječnja 2027., pa se sljedeća zamjena obavlja prije završne provjere.
+
+Zamjenu obavlja voditelj projekta, jer jedini ima pristup Renderu i vanjski URL baze.
+
+Na Renderu:
+
+1. Obrisati staru bazu: `chartit-db` > Settings > Delete Database. Radni prostor smije imati samo jednu besplatnu bazu, pa se stara briše prije stvaranja nove.
+2. Stvoriti novu bazu: na stranici Blueprinta pokrenuti Manual Sync, koji prema `render.yaml` ponovno stvara `chartit-db` i povezuje `DATABASE_URL` web servisa s njom. Ako to ne ponudi, bazu stvoriti ručno (New > Postgres: ime `chartit-db`, baza `chartit`, korisnik `chartit`, Frankfurt, Postgres 17, Free) i u `chartit` > Environment postaviti `DATABASE_URL` na unutarnji (Internal) URL nove baze.
+3. Pokrenuti ponovno postavljanje (`chartit` > Manual Deploy). Pri pokretanju se izvode migracije nad praznom bazom.
+4. Po želji isprazniti mapu `vessels/` u spremniku R2, jer zapisi starih fotografija više ne postoje.
+
+Na vlastitom računalu (priprema kao u odjeljku [Naredbe nad produkcijskom bazom](#naredbe-nad-produkcijskom-bazom), uz ažuran `main`), u terminalu, a ne kroz alat umjetne inteligencije:
+
+5. Učitati tajne u ljusku bez prikaza i bez zapisa u povijest naredbi. Vanjski URL je u `chartit-db` > Connect > External, a vrijednosti `MEDIA_S3_*` u `chartit` > Environment:
+
+   ```bash
+   echo "External Database URL:"; read -rs DB_URL; echo
+   echo "MEDIA_S3_ENDPOINT_URL:"; read -rs S3_ENDPOINT; echo
+   echo "MEDIA_S3_PUBLIC_URL:"; read -rs S3_PUBLIC; echo
+   echo "MEDIA_S3_ACCESS_KEY_ID:"; read -rs S3_KEY; echo
+   echo "MEDIA_S3_SECRET_ACCESS_KEY:"; read -rs S3_SECRET; echo
+   ```
+
+6. Provjeriti da su migracije izvedene (svi retci označeni s `[X]`). Ako nisu, postavljanje još nije završilo ili `DATABASE_URL` web servisa ne pokazuje na novu bazu:
+
+   ```bash
+   DATABASE_URL="$DB_URL" python manage.py showmigrations
+   ```
+
+7. Napuniti demo katalog (odjeljak [Početni podaci u produkciji](#početni-podaci-u-produkciji)) i stvoriti račun superkorisnika:
+
+   ```bash
+   DJANGO_DEBUG=False \
+   DATABASE_URL="$DB_URL" \
+   MEDIA_S3_BUCKET='chartit-media' \
+   MEDIA_S3_ENDPOINT_URL="$S3_ENDPOINT" \
+   MEDIA_S3_PUBLIC_URL="$S3_PUBLIC" \
+   MEDIA_S3_ACCESS_KEY_ID="$S3_KEY" \
+   MEDIA_S3_SECRET_ACCESS_KEY="$S3_SECRET" \
+   python manage.py seed_catalog --force
+
+   DATABASE_URL="$DB_URL" python manage.py createsuperuser
+   unset DB_URL S3_ENDPOINT S3_PUBLIC S3_KEY S3_SECRET
+   ```
+
+8. Kada se članovi tima i asistenti ponovno prijave Googleom, superkorisnik im u Django adminu ponovno daje pristup (odjeljak [Django admin](#django-admin)) i ulogu `ADMINISTRATOR` kome je potrebna (odjeljak [Administrator platforme](#administrator-platforme)).
+
+Provjera: https://chartit-okv1.onrender.com/api/health/ vraća 200, na početnoj stranici prikazuju se demo plovila s fotografijama iz spremnika, a prijava u Django admin radi s novim računom superkorisnika.
+
+Kada baza bude sadržavala podatke koje treba sačuvati (npr. stvarne rezervacije), umjesto ponovnog punjenja podaci se prije isteka prenose naredbama `pg_dump` i `pg_restore`.
+
 ### Ograničenja besplatnog plana
 
 - Servis se nakon razdoblja bez prometa gasi, pa prvi sljedeći zahtjev čeka da se ponovno pokrene.
-- Baza istječe 30 dana nakon stvaranja (uz 14 dana odgode, nakon čega se briše). Prije isteka podatke treba prebaciti u novu bazu.
+- Baza istječe 30 dana nakon stvaranja (uz 14 dana odgode, nakon čega se briše) i tada se zamjenjuje novom (odjeljak [Zamjena istekle baze](#zamjena-istekle-baze)).
 - Servis nema trajni disk: sve što se zapiše u `backend/` gubi se pri svakom postavljanju, ponovnom pokretanju i gašenju. Zato se fotografije plovila spremaju u spremnik Cloudflare R2 (odjeljak [Medijske datoteke](#medijske-datoteke-fotografije-plovila)), a ne na disk servisa.
 
 ### Kontinuirana integracija (CI)
