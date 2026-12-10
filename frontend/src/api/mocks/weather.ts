@@ -12,10 +12,9 @@ import type { WeatherDay, WeatherForecast, WeatherPeriod } from '../weather'
 export const MOCK_WEATHER_UNAVAILABLE_VESSEL_ID = 503
 
 /**
- * Seeded active vessel (`seed_catalog`) that triggers 503 `weather_unavailable` (V-02)
- * so the unavailable-forecast block can be previewed on a real `/plovila/:id` route
- * regardless of database IDs. Both name and the seeded Dalmatia Yachts d.o.o. contact
- * email must match so vessels with the same name in other companies are unaffected.
+ * Trigger V-02 for the seeded Krka demo vessel regardless of its database ID.
+ * Match the vessel name and company contact email. Another vessel with the
+ * same name and contact email will also trigger the simulated 503.
  */
 export const MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME = 'Krka'
 export const MOCK_WEATHER_UNAVAILABLE_COMPANY_EMAIL = 'info@dalmatia-yachts.example'
