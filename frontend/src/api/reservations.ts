@@ -1,5 +1,5 @@
 // Reservation API contracts (#156–#159, #162). Dates are YYYY-MM-DD and amounts are decimal strings.
-import type { Company, NamedRef } from './catalog'
+import type { Company, NamedRef, VesselListItem } from './catalog'
 import { reservationMock } from './mocks/reservations'
 
 export type ReservationStatus = 'REQUESTED' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED' | 'COMPLETED'
@@ -113,10 +113,14 @@ export interface CompanyReservationFilters extends MyReservationFilters {
   ordering?: 'start_date' | '-start_date' | 'created_at' | '-created_at'
 }
 
+export type CompanyReservationVessel = Pick<
+  VesselListItem,
+  'id' | 'name' | 'home_port' | 'max_people' | 'daily_price'
+>
+
 // After every write, invalidate my(), company() and schedule() to refresh both sides;
 // company() includes the REQUESTED list. Also invalidate busyPeriods(vessel) and quotes(vessel)
 // when a booking is created, rejected, cancelled or completed (availability can change).
-// After price_changed, invalidate quotes(vessel) to fetch the current price.
 export const reservationKeys = {
   all: ['reservations'] as const,
   busyPeriods: (vessel: number) => [...reservationKeys.all, 'busy-periods', vessel] as const,
@@ -132,6 +136,7 @@ export const reservationKeys = {
   companyList: (filters: CompanyReservationFilters = {}, page = 1) =>
     [...reservationKeys.company(), 'list', filters, page] as const,
   companyDetail: (id: number) => [...reservationKeys.company(), 'detail', id] as const,
+  companyVessels: () => [...reservationKeys.company(), 'vessels'] as const,
   customer: (email: string) =>
     [...reservationKeys.all, 'customer', email.trim().toLowerCase()] as const,
   schedule: () => [...reservationKeys.all, 'schedule'] as const,
@@ -161,6 +166,10 @@ export const cancelMyReservation = reservationMock.cancelMyReservation
 
 // GET /api/company/reservations/?status=…&vessel=…&start_date_from=…&start_date_to=…&ordering=…&page=…
 export const getCompanyReservations = reservationMock.getCompanyReservations
+
+// For reservation filters and creation only. Uses the reservation mock's company scope
+// together with GET /api/vessels/?company=… so it works for employees and owners alike.
+export const getCompanyReservationVessels = reservationMock.getCompanyReservationVessels
 
 // GET /api/company/reservations/<id>/
 export const getCompanyReservation = reservationMock.getCompanyReservation

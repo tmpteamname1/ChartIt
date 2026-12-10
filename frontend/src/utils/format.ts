@@ -13,13 +13,16 @@ export function formatPrice(amount: string): string {
 
 // API calendar dates are independent of the browser's time zone.
 export function formatDate(date: string): string {
-  return dateFormat.format(new Date(`${date}T00:00:00Z`))
+  const value = new Date(`${date}T00:00:00Z`)
+  if (Number.isNaN(value.getTime()) || value.toISOString().slice(0, 10) !== date) return ''
+  return dateFormat.format(value)
 }
 
 export function formatDateRange(startDate: string, endDate: string): string {
-  return `${formatDate(startDate)} – ${formatDate(endDate)}`
+  return [formatDate(startDate), formatDate(endDate)].filter(Boolean).join(' – ')
 }
 
 export function formatDateTime(timestamp: string): string {
-  return dateTimeFormat.format(new Date(timestamp))
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime()) ? '' : dateTimeFormat.format(date)
 }

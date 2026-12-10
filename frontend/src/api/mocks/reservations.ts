@@ -7,6 +7,7 @@ import type {
   CompanyReservation,
   CompanyReservationCreate,
   CompanyReservationFilters,
+  CompanyReservationVessel,
   CustomerLookup,
   MyReservation,
   MyReservationFilters,
@@ -18,18 +19,25 @@ import type {
   VesselService,
 } from '../reservations'
 import {
+  getActiveReservationVessel,
+  listCatalogCompanies,
+  listCatalogFleet,
+  reservationVessel,
+  vesselOption,
+  type ReservationVessel,
+} from './reservation-catalog'
+import {
   demoAccounts,
-  demoCompanyByStaffEmail,
+  demoCompanyEmails,
   demoCustomer,
   demoServices,
-  demoVessels,
   otherCustomer,
-  type DemoVessel,
 } from './reservation-fixtures'
 
 type StoredReservation = Omit<CompanyReservation, 'can_cancel'>
 type CompanyAction = 'confirm' | 'reject' | 'cancel' | 'pickup' | 'return'
 type BookingInput = Omit<ReservationRequestCreate, 'expected_total'>
+type DemoCompanyEmail = typeof demoCompanyEmails.adria | typeof demoCompanyEmails.kvarner
 
 const DAY_MS = 86_400_000
 const zagrebDate = new Intl.DateTimeFormat('sv-SE', {
@@ -133,9 +141,23 @@ async function requireCustomer(signal?: AbortSignal): Promise<CustomerLookup> {
 
 async function requireCompany(signal?: AbortSignal) {
   const { role, email, first_name, last_name } = await mockUser(signal)
-  const companyId = demoCompanyByStaffEmail.get(email.toLowerCase())
-  if (!COMPANY_ROLES.includes(role) || companyId === undefined) forbidden()
-  return { companyId, employee: { first_name, last_name } }
+  if (!COMPANY_ROLES.includes(role)) forbidden()
+  const accountEmail = email.toLowerCase()
+  demoAccounts.set(accountEmail, { role })
+
+  // The session has no company ID yet. Use a demo company for every staff account and
+  // keep the second test login on a separate demo company for isolation checks.
+  const companyEmail =
+    accountEmail === 'test-vlasnik-2@example.com'
+      ? demoCompanyEmails.kvarner
+      : demoCompanyEmails.adria
+  return { companyEmail, employee: { first_name, last_name } }
+}
+
+async function requireCompanyScope(signal?: AbortSignal) {
+  const { companyEmail, employee } = await requireCompany(signal)
+  const companyIds = await ensureDemoReservations(signal)
+  return { companyId: companyIds.get(companyEmail), employee }
 }
 
 function findCustomer(email: string, field: 'email' | 'customer_email'): CustomerLookup {
@@ -153,15 +175,16 @@ function findCustomer(email: string, field: 'email' | 'customer_email'): Custome
   return account.customer
 }
 
-function activeVessel(id: number): DemoVessel | undefined {
-  return demoVessels.find((vessel) => vessel.id === id && vessel.is_active)
+async function publicVessel(id: number, signal?: AbortSignal): Promise<ReservationVessel> {
+  const [vessel] = await Promise.all([getActiveReservationVessel(id, signal), delay(signal)])
+  return vessel ?? notFound()
 }
 
-function servicesFor(vessel: DemoVessel): VesselService[] {
-  return demoServices.get(vessel.company.id) ?? []
+function servicesFor(vessel: ReservationVessel): VesselService[] {
+  return demoServices.get(vessel.company.email.toLowerCase()) ?? []
 }
 
-function selectedServices(vessel: DemoVessel, ids: number[]): VesselService[] {
+function selectedServices(vessel: ReservationVessel, ids: number[]): VesselService[] {
   if (!Array.isArray(ids)) invalid('services', 'Pošaljite popis odabranih usluga.')
   const services = servicesFor(vessel)
   return [...new Set(ids)].map((id) => {
@@ -181,13 +204,13 @@ function amount(value: bigint): string {
   return `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`
 }
 
-function calculatePrice(vessel: DemoVessel, period: BusyPeriod, services: VesselService[]) {
+function calculatePrice(dailyPrice: string, period: BusyPeriod, services: VesselService[]) {
   const days = daysBetween(period.start_date, period.end_date)
   const servicesTotal = services.reduce((total, service) => total + cents(service.price), 0n)
-  const total = cents(vessel.daily_price) * BigInt(days) + servicesTotal
+  const total = cents(dailyPrice) * BigInt(days) + servicesTotal
   return {
     days,
-    daily_price: vessel.daily_price,
+    daily_price: dailyPrice,
     services_total: amount(servicesTotal),
     total: amount(total),
   }
@@ -218,17 +241,15 @@ function companyReservation(data: StoredReservation): CompanyReservation {
 }
 
 const seedDay = today()
-const unavailability = {
-  vessel: 4,
-  start_date: addDays(seedDay, 30),
-  end_date: addDays(seedDay, 37),
-}
+let maintenanceVesselId: number | undefined
+let seededCompanyIds: Map<string, number> | undefined
 const reservations: StoredReservation[] = []
 let nextId = 1
 
 function busyPeriodsFor(vesselId: number): BusyPeriod[] {
   const periods = reservations.filter((row) => row.vessel.id === vesselId && isActive(row.status))
-  return unavailability.vessel === vesselId ? [...periods, unavailability] : periods
+  if (maintenanceVesselId !== vesselId) return periods
+  return [...periods, { start_date: addDays(seedDay, 30), end_date: addDays(seedDay, 37) }]
 }
 
 function isAvailable(vesselId: number, period: BusyPeriod): boolean {
@@ -238,13 +259,13 @@ function isAvailable(vesselId: number, period: BusyPeriod): boolean {
 }
 
 function saveReservation(
-  vessel: DemoVessel,
+  vessel: ReservationVessel,
   data: BusyPeriod & Pick<BookingInput, 'number_of_people'>,
   services: VesselService[],
   customer: CustomerLookup,
   employee: StoredReservation['processed_by'] = null,
 ): StoredReservation {
-  const price = calculatePrice(vessel, data, services)
+  const price = calculatePrice(vessel.daily_price, data, services)
   const reservation: StoredReservation = {
     id: nextId++,
     status: employee ? 'CONFIRMED' : 'REQUESTED',
@@ -269,49 +290,94 @@ function saveReservation(
 }
 
 type SeedRow = [
-  vessel: number,
+  company: DemoCompanyEmail,
+  vessel: string,
   status: ReservationStatus,
   startOffset: number,
   pickedUp?: boolean,
   customer?: CustomerLookup,
 ]
 
+const { adria, kvarner } = demoCompanyEmails
 const seedRows: SeedRow[] = [
-  [1, 'CONFIRMED', 0],
-  [2, 'CONFIRMED', -1, true],
-  [3, 'REQUESTED', 2],
-  [4, 'CONFIRMED', 5],
-  [5, 'REQUESTED', 8, false, otherCustomer],
-  [6, 'CONFIRMED', 0],
-  [7, 'REQUESTED', 4, false, otherCustomer],
-  [8, 'COMPLETED', -6, true],
-  [9, 'REJECTED', -12, false, otherCustomer],
-  [6, 'CANCELLED', -18],
+  [adria, 'Bonaca', 'CONFIRMED', 0],
+  [adria, 'Maestral', 'CONFIRMED', -1, true],
+  [adria, 'Jugo', 'REQUESTED', 2],
+  [adria, 'Burin', 'CONFIRMED', 5],
+  [adria, 'Tramontana', 'REQUESTED', 8, false, otherCustomer],
+  [kvarner, 'Levanat', 'CONFIRMED', 0],
+  [kvarner, 'Kornat', 'REQUESTED', 4, false, otherCustomer],
+  [kvarner, 'Istra', 'COMPLETED', -6, true],
+  [kvarner, 'Kvarner', 'REJECTED', -12, false, otherCustomer],
+  [kvarner, 'Levanat', 'CANCELLED', -18],
 ]
 
+const adriaVessels = ['Bonaca', 'Maestral', 'Jugo', 'Burin', 'Tramontana']
 const historyStatuses = ['COMPLETED', 'REJECTED', 'CANCELLED'] as const
 for (let index = 0; index < 17; index++) {
-  seedRows.push([(index % 5) + 1, historyStatuses[index % 3], -7 - index * 3])
+  seedRows.push([
+    adria,
+    adriaVessels[index % adriaVessels.length],
+    historyStatuses[index % 3],
+    -7 - index * 3,
+  ])
 }
 
-for (const [vesselId, status, startOffset, pickedUp, customer = demoCustomer] of seedRows) {
-  const vessel = activeVessel(vesselId) ?? notFound()
-  const start = addDays(seedDay, startOffset)
-  const end = addDays(start, 3)
-  const services = servicesFor(vessel).slice(1, 2)
-  const row = saveReservation(
-    vessel,
-    { start_date: start, end_date: end, number_of_people: 4 },
-    services,
-    customer,
-    status === 'REQUESTED' ? null : { first_name: 'Test', last_name: 'Djelatnik' },
+async function ensureDemoReservations(signal?: AbortSignal): Promise<Map<string, number>> {
+  signal?.throwIfAborted()
+  if (seededCompanyIds) return seededCompanyIds
+
+  const companies = await listCatalogCompanies(signal)
+  const demoCompanies = companies.filter(({ email }) => {
+    const normalized = email.toLowerCase()
+    return normalized === adria || normalized === kvarner
+  })
+  const fleets = await Promise.all(
+    demoCompanies.map(async (company) => {
+      const vessels = await listCatalogFleet(company.id, signal)
+      return [
+        company.email.toLowerCase(),
+        vessels.map((vessel) => reservationVessel(vessel, company)),
+      ] as const
+    }),
   )
-  row.status = status
-  row.created_at = `${addDays(start, -21)}T08:00:00.000Z`
-  if (status === 'COMPLETED' || pickedUp) row.picked_up_at = `${start}T09:00:00.000Z`
-  if (status === 'COMPLETED') row.returned_at = `${end}T10:00:00.000Z`
-  if (status === 'REJECTED') row.status_note = 'Nije moguće organizirati preuzimanje.'
-  if (status === 'CANCELLED') row.status_note = 'Promjena plana putovanja.'
+  signal?.throwIfAborted()
+
+  // Several screens may initialize at once. Only the first successful load inserts rows.
+  if (seededCompanyIds) return seededCompanyIds
+  const vesselsByCompany = new Map(fleets)
+  maintenanceVesselId = vesselsByCompany.get(adria)?.find(({ name }) => name === 'Burin')?.id
+
+  for (const [
+    company,
+    vesselName,
+    status,
+    startOffset,
+    pickedUp,
+    customer = demoCustomer,
+  ] of seedRows) {
+    const vessel = vesselsByCompany.get(company)?.find(({ name }) => name === vesselName)
+    if (!vessel) continue
+
+    const start = addDays(seedDay, startOffset)
+    const end = addDays(start, 3)
+    const row = saveReservation(
+      vessel,
+      { start_date: start, end_date: end, number_of_people: Math.min(4, vessel.max_people) },
+      servicesFor(vessel).slice(1, 2),
+      customer,
+      status === 'REQUESTED' ? null : { first_name: 'Test', last_name: 'Djelatnik' },
+    )
+    row.status = status
+    row.created_at = `${addDays(start, -21)}T08:00:00.000Z`
+    if (status === 'COMPLETED' || pickedUp) row.picked_up_at = `${start}T09:00:00.000Z`
+    if (status === 'COMPLETED') row.returned_at = `${end}T10:00:00.000Z`
+    if (status === 'REJECTED') row.status_note = 'Nije moguće organizirati preuzimanje.'
+    if (status === 'CANCELLED') row.status_note = 'Promjena plana putovanja.'
+  }
+
+  seededCompanyIds = new Map(demoCompanies.map(({ email, id }) => [email.toLowerCase(), id]))
+  return seededCompanyIds
 }
 
 function paginate<T>(results: T[], path: string, filters: object, page: number): Paginated<T> {
@@ -331,7 +397,7 @@ function forCustomer({ email }: CustomerLookup): StoredReservation[] {
   return reservations.filter((row) => row.customer.email.toLowerCase() === email.toLowerCase())
 }
 
-function forCompany(companyId: number): StoredReservation[] {
+function forCompany(companyId: number | undefined): StoredReservation[] {
   return reservations.filter((row) => row.company.id === companyId)
 }
 
@@ -339,16 +405,7 @@ function findReservation(rows: StoredReservation[], id: number): StoredReservati
   return rows.find((row) => row.id === id) ?? notFound()
 }
 
-function validateBooking(data: BookingInput, companyId?: number) {
-  const vessel = activeVessel(data.vessel)
-  if (!vessel || (companyId !== undefined && vessel.company.id !== companyId)) {
-    invalid(
-      'vessel',
-      companyId === undefined
-        ? 'Odaberite aktivno plovilo.'
-        : 'Odaberite aktivno plovilo svoje tvrtke.',
-    )
-  }
+function validateBooking(data: BookingInput, vessel: ReservationVessel) {
   validatePeriod(data)
   if (
     !Number.isInteger(data.number_of_people) ||
@@ -361,7 +418,7 @@ function validateBooking(data: BookingInput, companyId?: number) {
   if (!isAvailable(vessel.id, data)) {
     throw new ApiError(409, 'Plovilo nije dostupno u odabranom terminu.', 'period_unavailable')
   }
-  return { vessel, services }
+  return services
 }
 
 function reasonText(reason: string): string {
@@ -369,24 +426,47 @@ function reasonText(reason: string): string {
   return reason.trim()
 }
 
-function checkExpectedTotal(
-  vessel: DemoVessel,
+// undefined means the demo conflict has never been shown. null means it was already confirmed.
+let demoPriceChange: { bookingKey: string; quotedRate: string; newRate: string } | null | undefined
+
+function confirmedDailyPrice(
+  vessel: ReservationVessel,
   data: ReservationRequestCreate,
   services: VesselService[],
-) {
+  customer: CustomerLookup,
+): string {
   const expected = typeof data.expected_total === 'string' ? data.expected_total.trim() : ''
   if (!/^\d+(?:\.\d{1,2})?$/.test(expected)) {
     invalid('expected_total', 'Unesite ispravan iznos s najviše dvije decimale.')
   }
 
-  // Bonaca's price changes on the first attempt at the quoted rate. Later quotes and retries
-  // use the new rate, while existing bookings retain their stored prices.
-  const quotedTotal = calculatePrice(vessel, data, services).total
+  const bookingKey = JSON.stringify([
+    customer.email.toLowerCase(),
+    vessel.id,
+    data.start_date,
+    data.end_date,
+    data.number_of_people,
+    services.map(({ id }) => id).sort((a, b) => a - b),
+  ])
+  const quotedRate = vessel.daily_price
   const expectedTotal = amount(cents(expected))
-  if (vessel.id === 1 && vessel.daily_price === '250.00' && expectedTotal === quotedTotal) {
-    vessel.daily_price = '275.00'
+  const quotedTotal = calculatePrice(quotedRate, data, services).total
+
+  // Simulate one stale quote for Bonaca without changing its catalogue price or other bookings.
+  if (
+    demoPriceChange === undefined &&
+    vessel.name === 'Bonaca' &&
+    vessel.company.email.toLowerCase() === adria &&
+    expectedTotal === quotedTotal
+  ) {
+    demoPriceChange = { bookingKey, quotedRate, newRate: amount(cents(quotedRate) + 2_500n) }
   }
-  const { total } = calculatePrice(vessel, data, services)
+  const matchingChange =
+    demoPriceChange?.bookingKey === bookingKey && demoPriceChange.quotedRate === quotedRate
+      ? demoPriceChange
+      : null
+  const dailyPrice = matchingChange?.newRate ?? quotedRate
+  const { total } = calculatePrice(dailyPrice, data, services)
   if (expectedTotal !== total) {
     throw new ApiError(
       409,
@@ -398,6 +478,8 @@ function checkExpectedTotal(
       },
     )
   }
+  if (matchingChange) demoPriceChange = null
+  return dailyPrice
 }
 
 function scheduleSummary(row: StoredReservation): ScheduleEvent['reservation'] {
@@ -418,8 +500,8 @@ function scheduleSummary(row: StoredReservation): ScheduleEvent['reservation'] {
 
 export const reservationMock = {
   async getBusyPeriods(vesselId: number, signal?: AbortSignal): Promise<BusyPeriod[]> {
-    await delay(signal)
-    const vessel = activeVessel(vesselId) ?? notFound()
+    const vessel = await publicVessel(vesselId, signal)
+    await ensureDemoReservations(signal)
     const start = today()
     const horizon = addCalendarYear(start)
     return busyPeriodsFor(vessel.id)
@@ -429,23 +511,30 @@ export const reservationMock = {
   },
 
   async getVesselServices(vesselId: number, signal?: AbortSignal): Promise<VesselService[]> {
-    await delay(signal)
-    return structuredClone(servicesFor(activeVessel(vesselId) ?? notFound()))
+    return structuredClone(servicesFor(await publicVessel(vesselId, signal)))
   },
 
   async getQuote(data: QuoteParams, signal?: AbortSignal): Promise<Quote> {
-    await delay(signal)
-    const vessel = activeVessel(data.vessel) ?? notFound()
+    const vessel = await publicVessel(data.vessel, signal)
     validatePeriod(data)
     const services = selectedServices(vessel, data.services ?? [])
-    return { available: isAvailable(vessel.id, data), ...calculatePrice(vessel, data, services) }
+    await ensureDemoReservations(signal)
+    return {
+      available: isAvailable(vessel.id, data),
+      ...calculatePrice(vessel.daily_price, data, services),
+    }
   },
 
   async createReservationRequest(data: ReservationRequestCreate): Promise<MyReservation> {
     const customer = await requireCustomer()
-    const { vessel, services } = validateBooking(data)
-    checkExpectedTotal(vessel, data, services)
-    return myReservation(saveReservation(vessel, data, services, customer))
+    const [vessel] = await Promise.all([
+      getActiveReservationVessel(data.vessel),
+      ensureDemoReservations(),
+    ])
+    if (!vessel) invalid('vessel', 'Odaberite aktivno plovilo.')
+    const services = validateBooking(data, vessel)
+    const daily_price = confirmedDailyPrice(vessel, data, services, customer)
+    return myReservation(saveReservation({ ...vessel, daily_price }, data, services, customer))
   },
 
   async getMyReservations(
@@ -454,6 +543,7 @@ export const reservationMock = {
     signal?: AbortSignal,
   ): Promise<Paginated<MyReservation>> {
     const customer = await requireCustomer(signal)
+    await ensureDemoReservations(signal)
     const rows = forCustomer(customer)
       .filter((row) => !filters.status || row.status === filters.status)
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
@@ -463,11 +553,13 @@ export const reservationMock = {
 
   async getMyReservation(id: number, signal?: AbortSignal): Promise<MyReservation> {
     const customer = await requireCustomer(signal)
+    await ensureDemoReservations(signal)
     return myReservation(findReservation(forCustomer(customer), id))
   },
 
   async cancelMyReservation(id: number, reason = ''): Promise<MyReservation> {
     const customer = await requireCustomer()
+    await ensureDemoReservations()
     const row = findReservation(forCustomer(customer), id)
     requireTransition(isActive(row.status), 'Ovu rezervaciju nije moguće otkazati.')
     requireTransition(
@@ -484,7 +576,7 @@ export const reservationMock = {
     page = 1,
     signal?: AbortSignal,
   ): Promise<Paginated<CompanyReservation>> {
-    const { companyId } = await requireCompany(signal)
+    const { companyId } = await requireCompanyScope(signal)
     const {
       status,
       vessel,
@@ -502,18 +594,26 @@ export const reservationMock = {
           (!status || row.status === status) && (vessel === undefined || row.vessel.id === vessel),
       )
       .filter((row) => (!from || row.start_date >= from) && (!to || row.start_date <= to))
+      // The backend's StableOrderingFilter appends ascending id in either direction.
       .sort((a, b) => (descending ? -1 : 1) * a[field].localeCompare(b[field]) || a.id - b.id)
     const result = paginate(rows, '/api/company/reservations/', filters, page)
     return { ...result, results: result.results.map(companyReservation) }
   },
 
+  async getCompanyReservationVessels(signal?: AbortSignal): Promise<CompanyReservationVessel[]> {
+    const { companyId } = await requireCompanyScope(signal)
+    if (companyId === undefined) return []
+    const vessels = await listCatalogFleet(companyId, signal)
+    return vessels.map(vesselOption)
+  },
+
   async getCompanyReservation(id: number, signal?: AbortSignal): Promise<CompanyReservation> {
-    const { companyId } = await requireCompany(signal)
+    const { companyId } = await requireCompanyScope(signal)
     return companyReservation(findReservation(forCompany(companyId), id))
   },
 
   async companyAction(id: number, action: CompanyAction, reason = ''): Promise<CompanyReservation> {
-    const { companyId, employee } = await requireCompany()
+    const { companyId, employee } = await requireCompanyScope()
     const row = findReservation(forCompany(companyId), id)
     switch (action) {
       case 'confirm':
@@ -555,9 +655,12 @@ export const reservationMock = {
   },
 
   async createCompanyReservation(data: CompanyReservationCreate): Promise<CompanyReservation> {
-    const { companyId, employee } = await requireCompany()
+    const { companyId, employee } = await requireCompanyScope()
     const customer = findCustomer(data.customer_email, 'customer_email')
-    const { vessel, services } = validateBooking(data, companyId)
+    const vessel = await getActiveReservationVessel(data.vessel)
+    if (!vessel || vessel.company.id !== companyId)
+      invalid('vessel', 'Odaberite aktivno plovilo svoje tvrtke.')
+    const services = validateBooking(data, vessel)
     return companyReservation(saveReservation(vessel, data, services, customer, employee))
   },
 
@@ -567,7 +670,7 @@ export const reservationMock = {
   },
 
   async getSchedule(from: string, to: string, signal?: AbortSignal): Promise<ScheduleEvent[]> {
-    const { companyId } = await requireCompany(signal)
+    const { companyId } = await requireCompanyScope(signal)
     validateDate(from, 'from')
     validateDate(to, 'to')
     if (from > to || daysBetween(from, to) >= 31)
