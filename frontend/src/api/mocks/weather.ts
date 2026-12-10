@@ -12,11 +12,13 @@ import type { WeatherDay, WeatherForecast, WeatherPeriod } from '../weather'
 export const MOCK_WEATHER_UNAVAILABLE_VESSEL_ID = 503
 
 /**
- * Seeded active vessel name (`seed_catalog`) that triggers 503 `weather_unavailable` (V-02)
+ * Seeded active vessel (`seed_catalog`) that triggers 503 `weather_unavailable` (V-02)
  * so the unavailable-forecast block can be previewed on a real `/plovila/:id` route
- * regardless of database IDs.
+ * regardless of database IDs. Both name and the seeded Dalmatia Yachts d.o.o. contact
+ * email must match so vessels with the same name in other companies are unaffected.
  */
 export const MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME = 'Krka'
+export const MOCK_WEATHER_UNAVAILABLE_COMPANY_EMAIL = 'info@dalmatia-yachts.example'
 
 const FORECAST_HORIZON_DAYS = 10
 const DEFAULT_RANGE_DAYS = 7
@@ -179,7 +181,10 @@ export async function getMockWeather(
   const [vessel] = await Promise.all([getVessel(vesselId, signal), delay(signal)])
   signal?.throwIfAborted()
 
-  if (vessel.name === MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME) {
+  if (
+    vessel.name === MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME &&
+    vessel.company.email.toLowerCase() === MOCK_WEATHER_UNAVAILABLE_COMPANY_EMAIL
+  ) {
     throw new ApiError(503, 'Prognoza trenutačno nije dostupna.', 'weather_unavailable')
   }
 
