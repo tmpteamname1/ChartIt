@@ -1,4 +1,4 @@
-// Public catalogue API (#74, #75, #96). DRF returns DecimalField values as strings.
+// Public catalogue API (#74, #75, #76, #96, #173). DRF returns DecimalField values as strings.
 
 import { apiGet, toQueryString } from './client'
 
@@ -41,6 +41,27 @@ export interface VesselListItem {
   thumbnail: string | null
 }
 
+// GET /api/companies/<id>/ (#74) returns the same fields as a list item (no OIB).
+export type CompanyDetail = Company
+
+export interface VesselPhoto {
+  id: number
+  image: string
+  thumbnail: string | null
+  sort_order: number
+}
+
+// GET /api/vessels/<id>/ (#76). Extends the card fields with port coordinates,
+// company contact details, text descriptions, build year and ordered photos.
+export interface VesselDetail extends VesselListItem {
+  home_port: Port
+  company: CompanyDetail
+  description: string
+  equipment: string
+  year_built: number
+  photos: VesselPhoto[]
+}
+
 // Response of every paginated list endpoint (docs chapter 4.9).
 export interface Paginated<T> {
   count: number
@@ -71,9 +92,11 @@ export interface VesselFilters {
 export const catalogKeys = {
   all: ['catalog'] as const,
   vessels: (filters: VesselFilters) => [...catalogKeys.all, 'vessels', filters] as const,
+  vessel: (id: number) => [...catalogKeys.all, 'vessel', id] as const,
   categories: () => [...catalogKeys.all, 'categories'] as const,
   ports: () => [...catalogKeys.all, 'ports'] as const,
   companies: () => [...catalogKeys.all, 'companies'] as const,
+  company: (id: number) => [...catalogKeys.all, 'company', id] as const,
 }
 
 // GET /api/vessels/ + toQueryString(filters)
@@ -97,4 +120,14 @@ export async function getPorts(signal?: AbortSignal): Promise<Port[]> {
 // GET /api/companies/
 export async function getCompanies(signal?: AbortSignal): Promise<Paginated<Company>> {
   return apiGet<Paginated<Company>>('/api/companies/', signal)
+}
+
+// GET /api/vessels/<id>/ (#76). Inactive or missing vessel returns 404.
+export async function getVessel(id: number, signal?: AbortSignal): Promise<VesselDetail> {
+  return apiGet<VesselDetail>(`/api/vessels/${id}/`, signal)
+}
+
+// GET /api/companies/<id>/ (#74). Inactive or missing company returns 404.
+export async function getCompany(id: number, signal?: AbortSignal): Promise<CompanyDetail> {
+  return apiGet<CompanyDetail>(`/api/companies/${id}/`, signal)
 }
