@@ -1,15 +1,17 @@
-import { Box, Card, Group, Stack, Text } from '@mantine/core'
+import { Anchor, Box, Card, Group, Stack, Text } from '@mantine/core'
 import { IconSailboat } from '@tabler/icons-react'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { VesselListItem } from '../api/catalog'
 import { formatPrice } from '../utils/format'
 import styles from './VesselCard.module.css'
 
 interface VesselCardProps {
   vessel: VesselListItem
+  showCompany?: boolean
 }
 
-export function VesselCard({ vessel }: VesselCardProps) {
+export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
   // pamtimo ako se fotografija nije uspjela ucitati
   const [imageFailed, setImageFailed] = useState(false)
 
@@ -58,11 +60,17 @@ export function VesselCard({ vessel }: VesselCardProps) {
           </Text>
         </div>
 
-        <Text c="dimmed" size="sm">
-          {' '}
-          {/*naziv tvrtke  */}
-          {vessel.company.name}
-        </Text>
+        {showCompany && (
+          <Anchor
+            component={Link}
+            to={`/tvrtke/${vessel.company.id}`}
+            size="sm"
+            w="fit-content"
+            style={{ overflowWrap: 'anywhere' }}
+          >
+            {vessel.company.name} ›
+          </Anchor>
+        )}
 
         <Group justify="space-between" mt="auto" wrap="nowrap">
           <Text size="sm">Do {vessel.max_people} osoba</Text>
