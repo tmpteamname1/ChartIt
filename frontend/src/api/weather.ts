@@ -24,15 +24,25 @@ export interface WeatherForecast {
   days: WeatherDay[]
 }
 
+const zagrebDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Zagreb',
+  dateStyle: 'short',
+})
+
+function todayZagreb(): string {
+  return zagrebDate.format(new Date())
+}
+
 export const weatherKeys = {
   all: ['weather'] as const,
   vessel: (vesselId: number) => [...weatherKeys.all, 'vessel', vesselId] as const,
-  forecast: (vesselId: number, period?: WeatherPeriod | null) =>
-    [
-      ...weatherKeys.vessel(vesselId),
-      period?.start_date ?? null,
-      period?.end_date ?? null,
-    ] as const,
+  forecast: (vesselId: number, period?: WeatherPeriod | null) => {
+    const start = period?.start_date || null
+    const end = period?.end_date || null
+    return start === null && end === null
+      ? ([...weatherKeys.vessel(vesselId), null, null, todayZagreb()] as const)
+      : ([...weatherKeys.vessel(vesselId), start, end] as const)
+  },
 }
 
 // GET /api/vessels/<id>/weather/?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD (#172).

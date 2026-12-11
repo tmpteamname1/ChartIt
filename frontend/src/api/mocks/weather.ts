@@ -6,15 +6,15 @@ import { ApiError } from '../client'
 import type { WeatherDay, WeatherForecast, WeatherPeriod } from '../weather'
 
 /**
- * Special vessel ID that always fails with 503 `weather_unavailable` (V-02 state),
- * useful for testing service unavailability directly without a seeded vessel.
+ * Negative synthetic vessel ID that always fails with 503 `weather_unavailable` (V-02 state),
+ * avoiding collisions with real positive database IDs.
  */
-export const MOCK_WEATHER_UNAVAILABLE_VESSEL_ID = 503
+export const MOCK_WEATHER_UNAVAILABLE_VESSEL_ID = -503
 
 /**
- * Trigger V-02 for the seeded Krka demo vessel regardless of its database ID.
- * Match the vessel name and company contact email. Another vessel with the
- * same name and contact email will also trigger the simulated 503.
+ * Trigger V-02 for the seeded Krka demo vessel in dev builds (`import.meta.env.DEV`)
+ * regardless of its database ID. Match the vessel name and company contact email.
+ * Another vessel with the same name and contact email will also trigger the simulated 503.
  */
 export const MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME = 'Krka'
 export const MOCK_WEATHER_UNAVAILABLE_COMPANY_EMAIL = 'info@dalmatia-yachts.example'
@@ -120,8 +120,7 @@ function buildForecastDay(portId: number, date: string): WeatherDay {
   const tempMin = tempMax - (5 + ((hash >>> 4) % 4))
   const windMax = 6 + ((hash >>> 8) % 29)
 
-  const candidates = tempMax > 6 ? WMO_CONDITIONS.filter((c) => c !== 'snijeg') : WMO_CONDITIONS
-  const condition = candidates[(hash >>> 13) % candidates.length]
+  const condition = WMO_CONDITIONS[(hash >>> 13) % WMO_CONDITIONS.length]
 
   return {
     date,
@@ -172,15 +171,11 @@ export async function getMockWeather(
     throw new ApiError(503, 'Prognoza trenutačno nije dostupna.', 'weather_unavailable')
   }
 
-  if (!Number.isInteger(vesselId) || vesselId <= 0) {
-    await delay(signal)
-    throw new ApiError(404, 'Traženi podaci nisu dostupni.', 'not_found')
-  }
-
   const [vessel] = await Promise.all([getVessel(vesselId, signal), delay(signal)])
   signal?.throwIfAborted()
 
   if (
+    import.meta.env.DEV &&
     vessel.name === MOCK_WEATHER_UNAVAILABLE_VESSEL_NAME &&
     vessel.company.email.toLowerCase() === MOCK_WEATHER_UNAVAILABLE_COMPANY_EMAIL
   ) {
