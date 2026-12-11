@@ -85,7 +85,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | Claude Code | Claude Opus 5.5 | Rušev | Prelazak flote tvrtke na API (#116, PR #151): izrada i provjera klijentskog koda, opisa pull requesta i izmjena dokumentacije |
 | Google Antigravity | Gemini 4 Neon | Rušev | Tipovi i API modul detalja plovila, tvrtke i prognoze (#173): izrada i provjera klijentskog koda te opis pull requesta |
 | OpenAI Codex | GPT-6.2 Astra | Rušev | Pregled implementacije API modula detalja plovila, tvrtke i prognoze (#173), provjera usklađenosti s API-jem, regresijsko testiranje i prijedlozi dorade opisa PR-a |
-| OpenAI Codex | GPT-6 | Rušev | Izrada i provjera javne stranice tvrtke (#177), dopuna dokumentacije i opis pull requesta |
+| OpenAI Codex | GPT-6.3 Astra | Rušev | Izrada i provjera javne stranice tvrtke (#177), dopuna dokumentacije i opis pull requesta |
 | Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) |
 | Claude | Claude Sonnet 5.5 | Lepur | Pisanje i otklanjanje grešaka u kodu (Google prijava, naredba `promote_admin`); pomoć pri pisanju dokumentacije (ADR-06, opis postavljanja Google OAuth-a) |
 | Claude | Claude Sonnet 5.5 | Crnković | Pomoć pri pisanju koda i otklanjanju grešaka |
