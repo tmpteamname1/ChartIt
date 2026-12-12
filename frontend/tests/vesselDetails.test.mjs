@@ -95,6 +95,8 @@ async function setup(t, overrides = {}) {
         return send(vessel(5))
       case '/api/vessels/6/':
         return send(vessel(6))
+      case '/api/companies/5/':
+        return send({ ...vessel(5).company, address: 'Split' })
       case '/api/vessels/5/services/':
         return send([service])
       case '/api/reservation-quotes/': {
@@ -490,4 +492,20 @@ test('booking handoff saves and restores draft on back, and navigates when stora
   })
   await action(authed).click()
   await authed.waitForURL(origin + detail + '/rezervacija')
+})
+
+test('vessel cards separate company and vessel links without nesting', async (t) => {
+  const p = await setup(t)
+  await p.goto('/')
+  const companyLink = p.getByRole('link', { name: /Tvrtka 5/ })
+  await companyLink.waitFor()
+  assert.equal(await p.locator('a a').count(), 0)
+  await companyLink.click()
+  await p.waitForURL(origin + '/tvrtke/5')
+  await p.goto('/')
+  const price = p.getByText(/150,00/).first()
+  await price.scrollIntoViewIfNeeded()
+  const box = await price.boundingBox()
+  await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await p.waitForURL(origin + detail)
 })
