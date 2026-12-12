@@ -1,0 +1,21 @@
+.details {
+  display: grid;
+  grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr);
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  margin: 0;
+}
+
+.details dt {
+  overflow-wrap: normal;
+}
+
+@media (max-width: 30em) {
+  .details {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .details dd:not(:last-of-type) {
+    margin-bottom: var(--mantine-spacing-xs);
+  }
+}
