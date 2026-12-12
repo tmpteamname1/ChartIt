@@ -1,6 +1,7 @@
 import { Alert, Anchor, Container, Group, Paper, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useLocation, useParams } from 'react-router'
+import { useEffect } from 'react'
+import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
@@ -67,8 +68,13 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
 
 function VesselDetailsPage() {
   const { id } = useParams()
-  const { search } = useLocation()
+  const { key: locationKey, search } = useLocation()
+  const navigationType = useNavigationType()
   const vesselId = Number(id)
+
+  useEffect(() => {
+    if (navigationType !== 'POP') window.scrollTo({ top: 0 })
+  }, [locationKey, navigationType])
   const valid = /^[1-9]\d*$/.test(id ?? '') && Number.isSafeInteger(vesselId)
   const query = useQuery({
     queryKey: catalogKeys.vessel(vesselId),

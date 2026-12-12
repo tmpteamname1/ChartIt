@@ -471,7 +471,24 @@ test('booking handoff saves and restores draft on back, and navigates when stora
   assert(await p.getByRole('checkbox').isChecked())
   assert((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-12')))
   assert((await button(p, /Datum povrata/).innerText()).includes(formatDate('2027-06-13')))
-  assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)
+  assert.deepEqual(
+    JSON.parse(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))),
+    {
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [1],
+    },
+  )
+  await p.goForward()
+  await p.waitForURL(origin + '/prijava')
+  assert.deepEqual(
+    JSON.parse(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))),
+    {
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [1],
+    },
+  )
 
   const authed = await setup(t, {
     '/api/auth/me/': (send) =>
@@ -508,4 +525,114 @@ test('vessel cards separate company and vessel links without nesting', async (t)
   const box = await price.boundingBox()
   await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await p.waitForURL(origin + detail)
+})
+
+test('abandoned draft does not override a fresh search, while Back restores edited dates', async (t) => {
+  const p = await setup(t)
+  await p.goto(detail + dates)
+  await total(p)
+  await day(p, 14).click()
+  await day(p, 15).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+  await p.goBack()
+  await p.waitForURL(origin + detail + dates)
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-14')))
+  assert((await button(p, /Datum povrata/).innerText()).includes(formatDate('2027-06-15')))
+
+  await p.goto('/?start_date=2027-06-20&end_date=2027-06-21')
+  await p.getByRole('link', { name: /Plovilo 5/ }).click()
+  await total(p)
+  assert((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-20')))
+  assert((await button(p, /Datum povrata/).innerText()).includes(formatDate('2027-06-21')))
+  assert.equal(await p.getByRole('checkbox').isChecked(), false)
+})
+
+test('failed service lookup protects saved services on Back until retried or cleared', async (t) => {
+  let failServices = false
+  const p = await setup(t, {
+    '/api/vessels/5/services/': (send) => (failServices ? send({}, 500) : send([service])),
+  })
+  await p.goto(detail)
+  await day(p, 12).click()
+  await day(p, 13).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+
+  failServices = true
+  await p.reload()
+  await p.waitForURL(origin + '/prijava')
+  await p.goBack()
+  await p.waitForURL(origin + detail)
+  await button(p, 'Pokušaj ponovno').waitFor()
+  assert.equal(await p.getByText('Procjena ukupno').count(), 0)
+  assert(await action(p).isDisabled())
+  assert.deepEqual(
+    JSON.parse(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))),
+    {
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [1],
+    },
+  )
+
+  failServices = false
+  await button(p, 'Pokušaj ponovno').click()
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert(await action(p).isEnabled())
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+  assert.deepEqual(
+    JSON.parse(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))),
+    {
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [1],
+    },
+  )
+
+  failServices = true
+  await p.reload()
+  await p.waitForURL(origin + '/prijava')
+  await p.goBack()
+  await p.waitForURL(origin + detail)
+  await button(p, 'Nastavi bez dodatnih usluga').click()
+  await p
+    .getByText(/150,00/)
+    .nth(1)
+    .waitFor()
+  assert(await action(p).isEnabled())
+})
+
+test('reopening cached vessel details scrolls to top on mobile', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 375, height: 667 })
+  await p.goto('/')
+  const card = p.getByRole('link', { name: /Plovilo 5/ })
+  await card.scrollIntoViewIfNeeded()
+  await card.click()
+  await p.waitForURL(origin + detail)
+  const heading = p.getByRole('heading', { level: 1, name: 'Plovilo 5' })
+  await heading.waitFor()
+  assert.equal(await p.evaluate(() => window.scrollY), 0)
+  const firstBox = await heading.boundingBox()
+  assert(firstBox.y >= 0 && firstBox.y < 300)
+
+  await back(p).click()
+  await p.waitForURL(origin + '/')
+  await card.scrollIntoViewIfNeeded()
+  assert((await p.evaluate(() => window.scrollY)) > 0)
+  await card.click()
+  await p.waitForURL(origin + detail)
+  await heading.waitFor()
+  assert.equal(await p.evaluate(() => window.scrollY), 0)
+  const secondBox = await heading.boundingBox()
+  assert(secondBox.y >= 0 && secondBox.y < 300)
 })

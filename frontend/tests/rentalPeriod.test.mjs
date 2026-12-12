@@ -9,6 +9,7 @@ import {
 } from '../src/utils/rentalPeriod.ts'
 import {
   clearReservationDraft,
+  readHistoryReservationDraft,
   readReservationDraft,
   reservationDraftKey,
   saveReservationDraft,
@@ -118,4 +119,24 @@ test('readReservationDraft ignores invalid, malformed or inaccessible storage', 
   })
   assert.equal(readReservationDraft(3, today), null)
   assert.doesNotThrow(() => clearReservationDraft(3))
+})
+
+test('readHistoryReservationDraft validates vessel identity and draft fields', () => {
+  const valid = {
+    reservationDraft: {
+      vessel: 5,
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [1, 3, 1],
+    },
+  }
+  assert.deepEqual(readHistoryReservationDraft(valid, 5, today), {
+    start_date: '2027-06-12',
+    end_date: '2027-06-13',
+    services: [1, 3],
+  })
+  assert.equal(readHistoryReservationDraft(valid, 6, today), null)
+  assert.equal(readHistoryReservationDraft(valid, 5, '2027-06-13'), null)
+  assert.equal(readHistoryReservationDraft({ reservationDraft: 'invalid' }, 5, today), null)
+  assert.equal(readHistoryReservationDraft(null, 5, today), null)
 })

@@ -23,28 +23,31 @@ export function saveReservationDraft({ vessel, start_date, end_date, services = 
   )
 }
 
+function parseReservationDraft(value: unknown, today?: string): ReservationDraft | null {
+  if (!value || typeof value !== 'object') return null
+  const { start_date, end_date, services } = value as Record<string, unknown>
+  if (
+    typeof start_date !== 'string' ||
+    typeof end_date !== 'string' ||
+    !formatDate(start_date) ||
+    !formatDate(end_date) ||
+    start_date >= end_date ||
+    (today !== undefined && start_date < today) ||
+    !Array.isArray(services)
+  ) {
+    return null
+  }
+  const validServices = [
+    ...new Set(services.filter((id): id is number => Number.isSafeInteger(id) && id > 0)),
+  ]
+  return { start_date, end_date, services: validServices }
+}
+
 export function readReservationDraft(vesselId: number, today?: string): ReservationDraft | null {
   try {
     const raw = sessionStorage.getItem(reservationDraftKey(vesselId))
     if (!raw) return null
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return null
-    const { start_date, end_date, services } = parsed as Record<string, unknown>
-    if (
-      typeof start_date !== 'string' ||
-      typeof end_date !== 'string' ||
-      !formatDate(start_date) ||
-      !formatDate(end_date) ||
-      start_date >= end_date ||
-      (today !== undefined && start_date < today) ||
-      !Array.isArray(services)
-    ) {
-      return null
-    }
-    const validServices = [
-      ...new Set(services.filter((id): id is number => Number.isSafeInteger(id) && id > 0)),
-    ]
-    return { start_date, end_date, services: validServices }
+    return parseReservationDraft(JSON.parse(raw), today)
   } catch {
     return null
   }
@@ -56,4 +59,38 @@ export function clearReservationDraft(vesselId: number) {
   } catch {
     // Ignore blocked storage when clearing a draft.
   }
+}
+
+export function saveHistoryReservationDraft({
+  vessel,
+  start_date,
+  end_date,
+  services = [],
+}: QuoteParams) {
+  try {
+    const current =
+      window.history.state && typeof window.history.state === 'object'
+        ? (window.history.state as Record<string, unknown>)
+        : {}
+    const usr =
+      current.usr && typeof current.usr === 'object' ? (current.usr as Record<string, unknown>) : {}
+    window.history.replaceState(
+      { ...current, usr: { ...usr, reservationDraft: { vessel, start_date, end_date, services } } },
+      '',
+    )
+  } catch {
+    // Ignore history API restrictions.
+  }
+}
+
+export function readHistoryReservationDraft(
+  state: unknown,
+  vesselId: number,
+  today?: string,
+): ReservationDraft | null {
+  if (!state || typeof state !== 'object') return null
+  const entry = (state as { reservationDraft?: unknown }).reservationDraft
+  if (!entry || typeof entry !== 'object') return null
+  if ((entry as { vessel?: unknown }).vessel !== vesselId) return null
+  return parseReservationDraft(entry, today)
 }

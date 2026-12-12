@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, Divider, Group, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   getBusyPeriods,
   getQuote,
@@ -17,8 +17,8 @@ import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { conflict, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import {
-  clearReservationDraft,
-  readReservationDraft,
+  readHistoryReservationDraft,
+  saveHistoryReservationDraft,
   saveReservationDraft,
 } from '../../utils/reservationDraft'
 import { LoadError } from './LoadError'
@@ -63,10 +63,11 @@ function PriceEstimate({ quote, services }: { quote: Quote; services: VesselServ
 export function VesselRental({ vesselId }: { vesselId: number }) {
   const { status, user } = useAuth()
   const navigate = useNavigate()
+  const { state } = useLocation()
   const [params] = useSearchParams()
   const today = todayInZagreb()
   const [initialDraft] = useState(() => {
-    const draft = readReservationDraft(vesselId, today)
+    const draft = readHistoryReservationDraft(state, vesselId, today)
     if (draft) {
       return {
         period: { start_date: draft.start_date, end_date: draft.end_date },
@@ -80,10 +81,6 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const [serviceWarning, setServiceWarning] = useState('')
   const [storageError, setStorageError] = useState(false)
   const lastServiceError = useRef('')
-
-  useEffect(() => {
-    clearReservationDraft(vesselId)
-  }, [vesselId])
   const busy = useQuery({
     queryKey: reservationKeys.busyPeriods(vesselId),
     queryFn: ({ signal }) => getBusyPeriods(vesselId, signal),
@@ -94,10 +91,16 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     queryFn: ({ signal }) => getVesselServices(vesselId, signal),
     retry: false,
   })
+  const unresolvedServices = ids.length > 0 && !services.data
   const selected = (services.data ?? []).filter((service) => ids.includes(service.id))
-  const request = { vessel: vesselId, ...period, services: selected.map((service) => service.id) }
+  const request = {
+    vessel: vesselId,
+    ...period,
+    services: services.data ? selected.map((service) => service.id) : ids,
+  }
   const complete = period.start_date >= today && period.end_date > period.start_date
-  const canQuote = complete && !conflict(period, busy.data ?? []) && !busy.isPending
+  const canQuote =
+    complete && !conflict(period, busy.data ?? []) && !busy.isPending && !unresolvedServices
   const quote = useQuery({
     queryKey: reservationKeys.quote(request),
     queryFn: ({ signal }) => getQuote(request, signal),
@@ -105,7 +108,12 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     retry: false,
   })
   const available =
-    canQuote && busy.isSuccess && quote.isSuccess && quote.data.available && !quote.isFetching
+    canQuote &&
+    busy.isSuccess &&
+    !unresolvedServices &&
+    quote.isSuccess &&
+    quote.data.available &&
+    !quote.isFetching
   const invalid =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const serviceError = invalid?.errors?.services?.join(' ')
@@ -154,12 +162,14 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
       saveReservationDraft(request)
     } catch {
       if (status === 'authenticated') {
+        saveHistoryReservationDraft(request)
         void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
         return
       }
       setStorageError(true)
       return
     }
+    saveHistoryReservationDraft(request)
     void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
   }
 
@@ -214,6 +224,26 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
           </Text>
         )}
         {services.isError && <LoadError retry={services.refetch} pending={services.isFetching} />}
+        {unresolvedServices && services.isError && (
+          <Stack gap="xs" align="start">
+            <Text size="sm" c="dimmed">
+              Odabrane dodatne usluge ne mogu se provjeriti dok se popis ne učita.
+            </Text>
+            <Button
+              size="sm"
+              mih={44}
+              variant="subtle"
+              onClick={() => {
+                lastServiceError.current = ''
+                setServiceWarning('')
+                setStorageError(false)
+                setIds([])
+              }}
+            >
+              Nastavi bez dodatnih usluga
+            </Button>
+          </Stack>
+        )}
         {services.isPending ? (
           <PageLoader />
         ) : !services.data ? null : services.data.length === 0 ? (
