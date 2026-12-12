@@ -20,7 +20,9 @@
 .thumbnail {
   width: 64px;
   height: 48px;
+  border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-gray-1);
   overflow: hidden;
 }
 .thumbnail img {

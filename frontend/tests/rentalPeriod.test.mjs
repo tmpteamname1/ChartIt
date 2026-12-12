@@ -7,7 +7,12 @@ import {
   lastReturn,
   searchPeriod,
 } from '../src/utils/rentalPeriod.ts'
-import { reservationDraftKey, saveReservationDraft } from '../src/utils/reservationDraft.ts'
+import {
+  clearReservationDraft,
+  readReservationDraft,
+  reservationDraftKey,
+  saveReservationDraft,
+} from '../src/utils/reservationDraft.ts'
 
 const period = (start_date, end_date) => ({ start_date, end_date })
 const today = '2027-06-01'
@@ -54,10 +59,63 @@ test('reservation drafts contain only the dates and service IDs for that vessel'
   const saved = new Map()
   Object.defineProperty(globalThis, 'sessionStorage', {
     configurable: true,
-    value: { setItem: (key, value) => saved.set(key, JSON.parse(value)) },
+    value: {
+      setItem: (key, value) => saved.set(key, JSON.parse(value)),
+      getItem: (key) => (saved.has(key) ? JSON.stringify(saved.get(key)) : null),
+      removeItem: (key) => saved.delete(key),
+    },
   })
   saveReservationDraft({ vessel: 5, ...busy[0], services: [3, 7] })
   saveReservationDraft({ vessel: 8, ...busy[1] })
   assert.deepEqual(saved.get(reservationDraftKey(5)), { ...busy[0], services: [3, 7] })
   assert.deepEqual(saved.get(reservationDraftKey(8)), { ...busy[1], services: [] })
+  assert.deepEqual(readReservationDraft(5, today), { ...busy[0], services: [3, 7] })
+  assert.equal(readReservationDraft(5, '2027-06-09'), null)
+  clearReservationDraft(5)
+  assert.equal(readReservationDraft(5, today), null)
+})
+
+test('readReservationDraft ignores invalid, malformed or inaccessible storage', () => {
+  const raw = new Map([
+    [reservationDraftKey(1), '{bad json'],
+    [
+      reservationDraftKey(2),
+      JSON.stringify({ start_date: '2027-06-12', end_date: '2027-06-12', services: [] }),
+    ],
+    [
+      reservationDraftKey(3),
+      JSON.stringify({
+        start_date: '2027-06-12',
+        end_date: '2027-06-13',
+        services: [2, -1, 2, 'x'],
+      }),
+    ],
+  ])
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => raw.get(key) ?? null,
+      removeItem: (key) => raw.delete(key),
+    },
+  })
+  assert.equal(readReservationDraft(1, today), null)
+  assert.equal(readReservationDraft(2, today), null)
+  assert.deepEqual(readReservationDraft(3, today), {
+    start_date: '2027-06-12',
+    end_date: '2027-06-13',
+    services: [2],
+  })
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      removeItem: () => {
+        throw new Error('blocked')
+      },
+    },
+  })
+  assert.equal(readReservationDraft(3, today), null)
+  assert.doesNotThrow(() => clearReservationDraft(3))
 })

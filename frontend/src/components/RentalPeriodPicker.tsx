@@ -31,7 +31,7 @@ function shiftMonth(month: string, offset: number) {
 export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPeriodPickerProps) {
   const { start_date: start, end_date: end } = value
   const { ref, width } = useElementSize()
-  const narrow = width < 308
+  const narrow = width > 0 && width < 308
   const limit = lastReturn(today)
   // A search may extend beyond the calendar. Only the quote can confirm such a range.
   const inWindow = start >= today && start < limit
@@ -45,6 +45,7 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
   const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
   const dates = Array.from({ length }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
   const overlap = blocked ?? (end ? conflict(value, busy) : undefined)
+  const invalidRange = Boolean(overlap && (end || !validStart))
 
   if (!hasFreeDates(today, busy)) {
     return (
@@ -134,12 +135,13 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
           const outside = date < today || date > limit || (date === limit && !returning)
           const disabled = outside || (occupied && !returnOnly)
           const selected =
-            date === start || date === end || (date > start && date < end && !overlap)
+            date === start || date === end || (date > start && date < end && !invalidRange)
+          const activeSelection = selected && !invalidRange
           let status = 'Dostupno'
           if (outside) status = 'Nedostupno'
           else if (returnOnly) status = 'Samo povrat'
           else if (occupied) status = 'Zauzeto'
-          if (selected && !overlap)
+          if (activeSelection)
             status =
               date === start ? 'Preuzimanje' : date === end ? 'Povrat' : 'U odabranom terminu'
           return (
@@ -149,8 +151,8 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
               style={i === 0 ? { gridColumnStart: ((first.getUTCDay() + 6) % 7) + 1 } : undefined}
               disabled={disabled}
               aria-label={formatDate(date) + ' · ' + status}
-              aria-pressed={selected && !overlap}
-              data-busy={!outside && occupied && !returnOnly && !(date === end && !overlap)}
+              aria-pressed={activeSelection}
+              data-busy={!outside && occupied && !returnOnly && !(date === end && !invalidRange)}
               onClick={() => select(date)}
             >
               {i + 1}

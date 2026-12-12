@@ -1,6 +1,6 @@
 import { Alert, Button, Checkbox, Divider, Group, Stack, Text, Title } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
   getBusyPeriods,
@@ -16,7 +16,11 @@ import PageLoader from '../../components/PageLoader'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { conflict, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
-import { saveReservationDraft } from '../../utils/reservationDraft'
+import {
+  clearReservationDraft,
+  readReservationDraft,
+  saveReservationDraft,
+} from '../../utils/reservationDraft'
 import { LoadError } from './LoadError'
 import styles from './VesselDetailsPage.module.css'
 
@@ -61,10 +65,25 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const today = todayInZagreb()
-  const [period, setPeriod] = useState(() => searchPeriod(params, today))
-  const [ids, setIds] = useState<number[]>([])
+  const [initialDraft] = useState(() => {
+    const draft = readReservationDraft(vesselId, today)
+    if (draft) {
+      return {
+        period: { start_date: draft.start_date, end_date: draft.end_date },
+        services: draft.services,
+      }
+    }
+    return { period: searchPeriod(params, today), services: [] as number[] }
+  })
+  const [period, setPeriod] = useState(initialDraft.period)
+  const [ids, setIds] = useState<number[]>(initialDraft.services)
   const [serviceWarning, setServiceWarning] = useState('')
   const [storageError, setStorageError] = useState(false)
+  const lastServiceError = useRef('')
+
+  useEffect(() => {
+    clearReservationDraft(vesselId)
+  }, [vesselId])
   const busy = useQuery({
     queryKey: reservationKeys.busyPeriods(vesselId),
     queryFn: ({ signal }) => getBusyPeriods(vesselId, signal),
@@ -90,6 +109,12 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const invalid =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const serviceError = invalid?.errors?.services?.join(' ')
+  const otherErrors = Object.entries(invalid?.errors ?? {})
+    .filter(([field]) => field !== 'services')
+    .flatMap(([, messages]) => messages)
+    .join(' ')
+  const periodError =
+    otherErrors || (invalid && !serviceError ? 'Provjerite odabrane datume i usluge.' : '')
   const stalePrices =
     canQuote &&
     quote.isSuccess &&
@@ -100,31 +125,42 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const refreshServices = services.refetch
 
   // Refresh once per conflicting response. The quote remains authoritative even if the
-  // catalogue still lags behind. Keep the validation message if an option disappears.
+  // catalogue still lags behind.
   useEffect(() => {
+    if (serviceError) lastServiceError.current = serviceError
     if (!stalePrices && !serviceError) return
-    let active = true
-    void refreshServices().then(({ data }) => {
-      if (!active || !data || !serviceError) return
-      const retained = ids.filter((id) => data.some((service) => service.id === id))
-      if (retained.length !== ids.length) {
-        setServiceWarning(serviceError)
-        setIds(retained)
-      }
-    })
-    return () => {
-      active = false
+    void refreshServices()
+  }, [stalePrices, serviceError, refreshServices, quote.dataUpdatedAt, quote.errorUpdatedAt])
+
+  // Prune any selected service IDs that disappear from the catalogue and preserve the warning.
+  useEffect(() => {
+    if (!services.data) return
+    const retained = ids.filter((id) => services.data.some((service) => service.id === id))
+    if (retained.length !== ids.length) {
+      setServiceWarning(lastServiceError.current || 'Odabrana dodatna usluga više nije dostupna.')
+      lastServiceError.current = ''
+      setIds(retained)
     }
-  }, [ids, stalePrices, serviceError, refreshServices, quote.dataUpdatedAt, quote.errorUpdatedAt])
+  }, [ids, services.data])
 
   function proceed() {
+    setStorageError(false)
+    const draft = {
+      start_date: request.start_date,
+      end_date: request.end_date,
+      services: request.services,
+    }
     try {
       saveReservationDraft(request)
     } catch {
+      if (status === 'authenticated') {
+        void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
+        return
+      }
       setStorageError(true)
       return
     }
-    void navigate(`/plovila/${vesselId}/rezervacija`)
+    void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
   }
 
   return (
@@ -146,16 +182,16 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
             busy={busy.data}
             value={period}
             onChange={(next) => {
+              lastServiceError.current = ''
               setServiceWarning('')
+              setStorageError(false)
               setPeriod(next)
             }}
           />
         )}
-        {invalid && !serviceError && (
+        {periodError && (
           <Text role="alert" c="red.8">
-            {Object.values(invalid.errors ?? {})
-              .flat()
-              .join(' ') || 'Provjerite odabrane datume i usluge.'}
+            {periodError}
           </Text>
         )}
         {available && (
@@ -199,7 +235,9 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
                   </>
                 }
                 onChange={() => {
+                  lastServiceError.current = ''
                   setServiceWarning('')
+                  setStorageError(false)
                   setIds((current) =>
                     current.includes(service.id)
                       ? current.filter((id) => id !== service.id)

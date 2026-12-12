@@ -89,11 +89,20 @@ function VesselDetailsPage() {
           ‹ Natrag na rezultate
         </Anchor>
         {missing ? (
-          <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+          <>
+            <Title order={1}>Detalji plovila</Title>
+            <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+          </>
         ) : query.isPending ? (
-          <PageLoader />
+          <>
+            <Title order={1}>Detalji plovila</Title>
+            <PageLoader />
+          </>
         ) : !vessel ? (
-          <LoadError retry={query.refetch} />
+          <>
+            <Title order={1}>Detalji plovila</Title>
+            <LoadError retry={query.refetch} pending={query.isFetching} />
+          </>
         ) : (
           <>
             {query.isRefetchError && <LoadError retry={query.refetch} pending={query.isFetching} />}

@@ -375,3 +375,119 @@ for (const width of [320, 375, 1280]) {
     )
   })
 }
+
+test('vessel cards show a keyboard focus outline', async (t) => {
+  const p = await setup(t)
+  await p.goto('/')
+  const card = p.getByRole('link', { name: /Plovilo 5/ })
+  await card.waitFor()
+  await p.getByRole('button', { name: 'Pretraži' }).focus()
+  await p.keyboard.press('Tab')
+  const outline = await card.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return {
+      active: document.activeElement === el,
+      width: style.outlineWidth,
+      style: style.outlineStyle,
+    }
+  })
+  assert.equal(outline.active, true)
+  assert.notEqual(outline.style, 'none')
+  assert.notEqual(outline.width, '0px')
+})
+
+test('blocked return click keeps the active pickup date selected', async (t) => {
+  const p = await setup(t, {
+    '/api/vessels/5/busy-periods/': (send) =>
+      send([{ start_date: '2027-06-15', end_date: '2027-06-18' }]),
+  })
+  await p.goto(detail)
+  await day(p, 12).click()
+  await day(p, 20).click()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  const pickup = button(p, formatDate('2027-06-12') + ' · Preuzimanje')
+  assert.equal(await pickup.getAttribute('aria-pressed'), 'true')
+})
+
+test('background service removal warns the user and updates the quote', async (t) => {
+  let active = true
+  const p = await setup(t, {
+    '/api/vessels/5/services/': (send) => send(active ? [service] : []),
+  })
+  await p.goto(detail + dates)
+  await total(p)
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  active = false
+  await refresh(p)
+  await p.getByText('Odabrana dodatna usluga više nije dostupna.').waitFor()
+  await p.getByText('Nema dodatnih usluga.').waitFor()
+  await p
+    .getByText(/150,00/)
+    .nth(1)
+    .waitFor()
+})
+
+test('multi-field 400 errors keep date messages visible alongside service errors', async (t) => {
+  const p = await setup(t, {
+    '/api/reservation-quotes/': (send) =>
+      send(
+        {
+          code: 'invalid',
+          detail: 'Provjerite unos.',
+          errors: {
+            start_date: ['Datum početka nije valjan.'],
+            services: ['Odabrana usluga nije valjana.'],
+          },
+        },
+        400,
+      ),
+  })
+  await p.goto(detail + dates)
+  await p.getByText('Datum početka nije valjan.').waitFor()
+  await p.getByText('Odabrana usluga nije valjana.').waitFor()
+})
+
+test('booking handoff saves and restores draft on back, and navigates when storage fails for a user', async (t) => {
+  const p = await setup(t)
+  await p.goto(detail)
+  await day(p, 12).click()
+  await day(p, 13).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+  const saved = await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))
+  assert.deepEqual(JSON.parse(saved), {
+    start_date: '2027-06-12',
+    end_date: '2027-06-13',
+    services: [1],
+  })
+  await p.goBack()
+  await p.waitForURL(origin + detail)
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-12')))
+  assert((await button(p, /Datum povrata/).innerText()).includes(formatDate('2027-06-13')))
+  assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)
+
+  const authed = await setup(t, {
+    '/api/auth/me/': (send) =>
+      send({
+        id: 1,
+        first_name: 'Test',
+        last_name: 'Korisnik',
+        email: 'test@example.com',
+        role: 'KORISNIK',
+      }),
+  })
+  await authed.goto(detail + dates)
+  await total(authed)
+  await authed.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error('blocked')
+    }
+  })
+  await action(authed).click()
+  await authed.waitForURL(origin + detail + '/rezervacija')
+})
