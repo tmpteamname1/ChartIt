@@ -7,7 +7,9 @@ import {
   EmptyState,
   Group,
   Pagination,
+  Paper,
   SimpleGrid,
+  Skeleton,
   Stack,
   Text,
   Title,
@@ -42,6 +44,26 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
   )
 }
 
+function VesselsSkeleton() {
+  return (
+    <Stack gap="sm" role="status" aria-live="polite">
+      <Text c="dimmed" size="sm">
+        Učitavanje rezultata…
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
+        {Array.from({ length: 3 }, (_, index) => (
+          <Paper key={index} p="sm" radius="md" withBorder>
+            <Skeleton height={150} />
+            <Skeleton height={18} mt="md" width="65%" />
+            <Skeleton height={14} mt="sm" />
+            <Skeleton height={14} mt="xs" width="45%" />
+          </Paper>
+        ))}
+      </SimpleGrid>
+    </Stack>
+  )
+}
+
 function CompanyVessels({ companyId }: { companyId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedPage = Number(searchParams.get('page'))
@@ -57,8 +79,6 @@ function CompanyVessels({ companyId }: { companyId: number }) {
   if (page > 1 && error instanceof ApiError && error.status === 404) {
     return <Navigate to="." replace />
   }
-  if (isPending) return <PageLoader />
-  if (!data) return <LoadError onRetry={() => refetch()} />
 
   return (
     <Stack component="section" aria-labelledby="company-vessels">
@@ -66,31 +86,41 @@ function CompanyVessels({ companyId }: { companyId: number }) {
         <Title order={2} id="company-vessels">
           Plovila tvrtke
         </Title>
-        <Text c="dimmed" size="sm">
-          {data.count} {pluralRules.select(data.count) === 'one' ? 'plovilo' : 'plovila'}
-        </Text>
+        {data && (
+          <Text c="dimmed" size="sm">
+            {data.count} {pluralRules.select(data.count) === 'one' ? 'plovilo' : 'plovila'}
+          </Text>
+        )}
       </Group>
-      {data.count === 0 ? (
-        <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
+      {isPending ? (
+        <VesselsSkeleton />
+      ) : !data ? (
+        <LoadError onRetry={() => refetch()} />
       ) : (
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-          {data.results.map((vessel) => (
-            <VesselCard key={vessel.id} vessel={vessel} showCompany={false} />
-          ))}
-        </SimpleGrid>
+        <>
+          {data.count === 0 ? (
+            <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
+          ) : (
+            <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+              {data.results.map((vessel) => (
+                <VesselCard key={vessel.id} vessel={vessel} showCompany={false} />
+              ))}
+            </SimpleGrid>
+          )}
+          <Pagination
+            mx="auto"
+            total={Math.ceil(data.count / PAGE_SIZE)}
+            value={page}
+            onChange={(next) => {
+              setSearchParams(next === 1 ? {} : { page: String(next) })
+              window.scrollTo({ top: 0 })
+            }}
+            getControlProps={(control) => ({ 'aria-label': paginationLabels[control] })}
+            siblings={0}
+            hideWithOnePage
+          />
+        </>
       )}
-      <Pagination
-        mx="auto"
-        total={Math.ceil(data.count / PAGE_SIZE)}
-        value={page}
-        onChange={(next) => {
-          setSearchParams(next === 1 ? {} : { page: String(next) }, { replace: true })
-          window.scrollTo({ top: 0 })
-        }}
-        getControlProps={(control) => ({ 'aria-label': paginationLabels[control] })}
-        siblings={0}
-        hideWithOnePage
-      />
     </Stack>
   )
 }
