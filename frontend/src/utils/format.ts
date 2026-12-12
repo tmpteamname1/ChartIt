@@ -1,4 +1,5 @@
 const priceFormat = new Intl.NumberFormat('hr-HR', { style: 'currency', currency: 'EUR' })
+const capacityPlural = new Intl.PluralRules('hr-HR')
 const dateFormat = new Intl.DateTimeFormat('hr-HR', { dateStyle: 'medium', timeZone: 'UTC' })
 const dateTimeFormat = new Intl.DateTimeFormat('hr-HR', {
   dateStyle: 'medium',
@@ -9,6 +10,10 @@ const dateTimeFormat = new Intl.DateTimeFormat('hr-HR', {
 // API amounts are decimal strings ("150.00" → "150,00 €").
 export function formatPrice(amount: string): string {
   return priceFormat.format(Number(amount))
+}
+
+export function formatCapacity(people: number): string {
+  return `Do ${people} ${capacityPlural.select(people) === 'other' ? 'osoba' : 'osobe'}`
 }
 
 // API calendar dates are independent of the browser's time zone.
