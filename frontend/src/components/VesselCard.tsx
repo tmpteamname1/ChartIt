@@ -1,8 +1,9 @@
 import { Box, Card, Group, Stack, Text } from '@mantine/core'
-import { IconSailboat } from '@tabler/icons-react'
-import { useState } from 'react'
+import { Link, useLocation } from 'react-router'
+import { VesselImage } from './VesselImage'
 import type { VesselListItem } from '../api/catalog'
-import { formatPrice } from '../utils/format'
+import { formatCapacity, formatPrice } from '../utils/format'
+import { searchFilters } from '../utils/vesselSearch'
 import styles from './VesselCard.module.css'
 
 interface VesselCardProps {
@@ -10,41 +11,21 @@ interface VesselCardProps {
 }
 
 export function VesselCard({ vessel }: VesselCardProps) {
-  // pamtimo ako se fotografija nije uspjela ucitati
-  const [imageFailed, setImageFailed] = useState(false)
-
-  // ako nema fotografije ili se nije ucitala onda zamjenski prikaz
-  let imageToShow = vessel.thumbnail
-
-  if (imageFailed) {
-    imageToShow = null
-  }
+  const { pathname, search } = useLocation()
+  const filters = searchFilters(pathname === '/' ? search : '')
+  if (filters.size) filters.set('from', 'search')
 
   return (
     <Card
-      className={styles.card} //css klasa card
-      component="article"
-      padding="sm" //unudarnji razmak
-      radius="md" //rubovi zaobljeni
-      withBorder //prikazi obrub
+      className={styles.card}
+      component={Link}
+      to={{ pathname: `/plovila/${vessel.id}`, search: filters.toString() }}
+      padding="sm"
+      radius="md"
+      withBorder
     >
       <Box className={styles.media}>
-        {imageToShow ? ( //provjera da li postoji slika
-          <img
-            src={imageToShow}
-            alt={`Fotografija plovila ${vessel.name}`}
-            className={styles.image}
-            onError={() => setImageFailed(true)}
-          />
-        ) : (
-          <div //ako ne postoji
-            className={styles.placeholder}
-            aria-label="Fotografija plovila nije dostupna"
-          >
-            <IconSailboat aria-hidden="true" size={38} stroke={1.4} />
-            <Text size="xs">Fotografija nije dostupna</Text>
-          </div>
-        )}
+        <VesselImage key={vessel.thumbnail} src={vessel.thumbnail} name={vessel.name} />
       </Box>
 
       <Stack className={styles.content} gap="xs" mt="md">
@@ -59,13 +40,11 @@ export function VesselCard({ vessel }: VesselCardProps) {
         </div>
 
         <Text c="dimmed" size="sm">
-          {' '}
-          {/*naziv tvrtke  */}
           {vessel.company.name}
         </Text>
 
         <Group justify="space-between" mt="auto" wrap="nowrap">
-          <Text size="sm">Do {vessel.max_people} osoba</Text>
+          <Text size="sm">{formatCapacity(vessel.max_people)}</Text>
 
           <Text fw={700} ta="right">
             {formatPrice(vessel.daily_price)}{' '}
