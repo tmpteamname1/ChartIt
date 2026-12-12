@@ -16,12 +16,13 @@ import {
 } from '@mantine/core'
 import { IconAlertTriangle, IconMapQuestion } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
 import { VesselCard } from '../../components/VesselCard'
+import styles from './CompanyPage.module.css'
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
@@ -32,14 +33,26 @@ const paginationLabels = {
   last: 'Zadnja stranica',
 }
 
-function LoadError({ onRetry }: { onRetry: () => void }) {
+function LoadError({
+  onRetry,
+  retrying,
+  titleOrder,
+}: {
+  onRetry: () => void
+  retrying: boolean
+  titleOrder: 1 | 3
+}) {
   return (
     <EmptyState
-      icon={<IconAlertTriangle />}
-      title="Podatke nije moguće učitati."
-      description="Pokušajte ponovno kasnije."
+      role="alert"
+      mt={titleOrder === 1 ? 'xl' : undefined}
+      icon={<IconAlertTriangle aria-hidden="true" />}
     >
-      <Button onClick={onRetry}>Pokušaj ponovno</Button>
+      <EmptyState.Title order={titleOrder}>Podatke nije moguće učitati.</EmptyState.Title>
+      <EmptyState.Description>Pokušajte ponovno kasnije.</EmptyState.Description>
+      <Button onClick={onRetry} loading={retrying}>
+        Pokušaj ponovno
+      </Button>
     </EmptyState>
   )
 }
@@ -66,10 +79,11 @@ function VesselsSkeleton() {
 
 function CompanyVessels({ companyId }: { companyId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   const filters = { company: companyId, page }
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isPending, isFetching, refetch } = useQuery({
     queryKey: catalogKeys.vessels(filters),
     queryFn: ({ signal }) => getVessels(filters, signal),
     retry: false,
@@ -80,22 +94,24 @@ function CompanyVessels({ companyId }: { companyId: number }) {
     return <Navigate to="." replace />
   }
 
+  const totalPages = data ? Math.ceil(data.count / PAGE_SIZE) : 0
+
   return (
     <Stack component="section" aria-labelledby="company-vessels">
       <Group justify="space-between">
-        <Title order={2} id="company-vessels">
+        <Title order={2} id="company-vessels" ref={headingRef} tabIndex={-1}>
           Plovila tvrtke
         </Title>
-        {data && (
-          <Text c="dimmed" size="sm">
-            {data.count} {pluralRules.select(data.count) === 'one' ? 'plovilo' : 'plovila'}
-          </Text>
-        )}
+        <Text c="dimmed" size="sm" aria-live="polite">
+          {data
+            ? `${data.count} ${pluralRules.select(data.count) === 'one' ? 'plovilo' : 'plovila'}`
+            : null}
+        </Text>
       </Group>
       {isPending ? (
         <VesselsSkeleton />
       ) : !data ? (
-        <LoadError onRetry={() => refetch()} />
+        <LoadError onRetry={() => refetch()} retrying={isFetching} titleOrder={3} />
       ) : (
         <>
           {data.count === 0 ? (
@@ -107,18 +123,21 @@ function CompanyVessels({ companyId }: { companyId: number }) {
               ))}
             </SimpleGrid>
           )}
-          <Pagination
-            mx="auto"
-            total={Math.ceil(data.count / PAGE_SIZE)}
-            value={page}
-            onChange={(next) => {
-              setSearchParams(next === 1 ? {} : { page: String(next) })
-              window.scrollTo({ top: 0 })
-            }}
-            getControlProps={(control) => ({ 'aria-label': paginationLabels[control] })}
-            siblings={0}
-            hideWithOnePage
-          />
+          {totalPages > 1 && (
+            <Box component="nav" aria-label="Stranice plovila tvrtke" mx="auto">
+              <Pagination
+                total={totalPages}
+                value={page}
+                onChange={(next) => {
+                  setSearchParams(next === 1 ? {} : { page: String(next) })
+                  headingRef.current?.focus({ preventScroll: true })
+                  headingRef.current?.scrollIntoView({ block: 'start' })
+                }}
+                getControlProps={(control) => ({ 'aria-label': paginationLabels[control] })}
+                siblings={0}
+              />
+            </Box>
+          )}
         </>
       )}
     </Stack>
@@ -134,6 +153,7 @@ function CompanyPage() {
     data: company,
     error,
     isPending,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: catalogKeys.company(companyId),
@@ -148,7 +168,8 @@ function CompanyPage() {
 
   if (!validId || (error instanceof ApiError && error.status === 404)) {
     return (
-      <EmptyState mt="xl" icon={<IconMapQuestion />} title="Traženi podaci nisu dostupni.">
+      <EmptyState mt="xl" icon={<IconMapQuestion aria-hidden="true" />}>
+        <EmptyState.Title order={1}>Traženi podaci nisu dostupni.</EmptyState.Title>
         <Button component={Link} to="/">
           Na početnu
         </Button>
@@ -156,7 +177,7 @@ function CompanyPage() {
     )
   }
   if (isPending) return <PageLoader />
-  if (!company) return <LoadError onRetry={() => refetch()} />
+  if (!company) return <LoadError onRetry={() => refetch()} retrying={isFetching} titleOrder={1} />
 
   function goBack() {
     // React Router starts at index zero for a direct visit, even with external history.
@@ -168,22 +189,14 @@ function CompanyPage() {
     <Container size="xl" maw={1180} py="xl" style={{ overflowWrap: 'anywhere' }}>
       <Stack gap="xl">
         <Stack gap="xs" align="start">
-          <Anchor component="button" onClick={goBack}>
-            ‹ Natrag
+          <Anchor component="button" type="button" onClick={goBack}>
+            <span aria-hidden="true">‹</span> Natrag
           </Anchor>
           <Title order={1}>{company.name}</Title>
         </Stack>
         <Stack gap="sm">
           <Title order={2}>Osnovni podaci</Title>
-          <Box
-            component="dl"
-            m={0}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'min(30%, 10rem) 1fr',
-              gap: 'var(--mantine-spacing-xs)',
-            }}
-          >
+          <Box component="dl" className={styles.details}>
             <Text component="dt" c="dimmed">
               Adresa
             </Text>
@@ -212,7 +225,7 @@ function CompanyPage() {
           w="fit-content"
           onClick={() => window.scrollTo({ top: 0 })}
         >
-          Prikaži plovila ove tvrtke u pretrazi ›
+          Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
         </Anchor>
       </Stack>
     </Container>

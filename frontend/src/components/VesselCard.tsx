@@ -68,7 +68,7 @@ export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
             w="fit-content"
             style={{ overflowWrap: 'anywhere' }}
           >
-            {vessel.company.name} ›
+            {vessel.company.name} <span aria-hidden="true">›</span>
           </Anchor>
         )}
 
