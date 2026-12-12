@@ -91,13 +91,9 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     queryFn: ({ signal }) => getVesselServices(vesselId, signal),
     retry: false,
   })
-  const unresolvedServices = ids.length > 0 && !services.data
   const selected = (services.data ?? []).filter((service) => ids.includes(service.id))
-  const request = {
-    vessel: vesselId,
-    ...period,
-    services: services.data ? selected.map((service) => service.id) : ids,
-  }
+  const unresolvedServices = selected.length !== ids.length
+  const request = { vessel: vesselId, ...period, services: ids }
   const complete = period.start_date >= today && period.end_date > period.start_date
   const canQuote =
     complete && !conflict(period, busy.data ?? []) && !busy.isPending && !unresolvedServices
@@ -108,12 +104,7 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     retry: false,
   })
   const available =
-    canQuote &&
-    busy.isSuccess &&
-    !unresolvedServices &&
-    quote.isSuccess &&
-    quote.data.available &&
-    !quote.isFetching
+    canQuote && busy.isSuccess && quote.isSuccess && quote.data.available && !quote.isFetching
   const invalid =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const serviceError = invalid?.errors?.services?.join(' ')
@@ -140,16 +131,13 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     void refreshServices()
   }, [stalePrices, serviceError, refreshServices, quote.dataUpdatedAt, quote.errorUpdatedAt])
 
-  // Prune any selected service IDs that disappear from the catalogue and preserve the warning.
+  // A cached catalogue can be missing a restored service. Wait for a successful refresh.
   useEffect(() => {
-    if (!services.data) return
-    const retained = ids.filter((id) => services.data.some((service) => service.id === id))
-    if (retained.length !== ids.length) {
-      setServiceWarning(lastServiceError.current || 'Odabrana dodatna usluga više nije dostupna.')
-      lastServiceError.current = ''
-      setIds(retained)
-    }
-  }, [ids, services.data])
+    if (!unresolvedServices || !services.isSuccess || services.fetchStatus !== 'idle') return
+    setServiceWarning(lastServiceError.current || 'Odabrana dodatna usluga više nije dostupna.')
+    lastServiceError.current = ''
+    setIds(ids.filter((id) => services.data.some((service) => service.id === id)))
+  }, [ids, unresolvedServices, services.data, services.isSuccess, services.fetchStatus])
 
   function proceed() {
     setStorageError(false)
@@ -161,13 +149,10 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
     try {
       saveReservationDraft(request)
     } catch {
-      if (status === 'authenticated') {
-        saveHistoryReservationDraft(request)
-        void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
+      if (status !== 'authenticated') {
+        setStorageError(true)
         return
       }
-      setStorageError(true)
-      return
     }
     saveHistoryReservationDraft(request)
     void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
@@ -244,9 +229,9 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
             </Button>
           </Stack>
         )}
-        {services.isPending ? (
+        {services.isPending || (unresolvedServices && services.isFetching) ? (
           <PageLoader />
-        ) : !services.data ? null : services.data.length === 0 ? (
+        ) : unresolvedServices || !services.data ? null : services.data.length === 0 ? (
           <Text>Nema dodatnih usluga.</Text>
         ) : (
           <>

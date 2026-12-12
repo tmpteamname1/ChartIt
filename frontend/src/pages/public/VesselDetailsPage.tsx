@@ -86,7 +86,8 @@ function VesselDetailsPage() {
   const missing = !valid || (query.error instanceof ApiError && query.error.status === 404)
   const params = new URLSearchParams(search)
   const results = params.get('from') === 'search' ? searchFilters(search).toString() : ''
-  const rentalKey = `rental-${vesselId}-${params.get('start_date')}-${params.get('end_date')}`
+  // Two visits to the same URL can have different saved selections.
+  const rentalKey = `rental-${vesselId}-${locationKey}`
 
   return (
     <Container className={styles.page} size="lg" px={0}>

@@ -552,6 +552,57 @@ test('abandoned draft does not override a fresh search, while Back restores edit
   assert.equal(await p.getByRole('checkbox').isChecked(), false)
 })
 
+test('jumping between identical detail URLs restores the draft for that history entry', async (t) => {
+  const p = await setup(t)
+  await p.goto(detail)
+  await day(p, 14).click()
+  await day(p, 15).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+  await p.getByRole('link', { name: 'ChartIt' }).click()
+  await p.getByRole('link', { name: /Plovilo 5/ }).click()
+  await day(p, 20).click()
+  await day(p, 21).click()
+  await total(p)
+
+  // Skip the intervening login and search pages without unmounting the route.
+  await p.evaluate(() => history.go(-3))
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-14')))
+})
+
+test('a stale empty catalogue cannot erase a restored service before retry', async (t) => {
+  let catalogue = [service]
+  const p = await setup(t, {
+    '/api/vessels/5/services/': (send) => (catalogue ? send(catalogue) : send({}, 500)),
+  })
+  await p.goto(detail + dates)
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + '/prijava')
+
+  catalogue = []
+  await p.getByRole('link', { name: 'ChartIt' }).click()
+  await p.getByRole('link', { name: /Plovilo 5/ }).click()
+  await p.getByText('Nema dodatnih usluga.').waitFor()
+  catalogue = null
+  await p.evaluate(() => history.go(-3))
+  await p.waitForURL(origin + detail + dates)
+  const retry = button(p, 'Pokušaj ponovno')
+  await retry.waitFor()
+  assert(await action(p).isDisabled())
+  assert.equal(await p.getByText('Nema dodatnih usluga.').count(), 0)
+  catalogue = [service]
+  await retry.click()
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert(await action(p).isEnabled())
+})
+
 test('failed service lookup protects saved services on Back until retried or cleared', async (t) => {
   let failServices = false
   const p = await setup(t, {
