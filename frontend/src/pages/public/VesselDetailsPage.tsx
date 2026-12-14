@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
+import PortMap from '../../components/PortMap'
 import { formatCapacity, formatPrice } from '../../utils/format'
 import { searchFilters } from '../../utils/vesselSearch'
 import { LoadError } from './LoadError'
@@ -60,7 +61,7 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
       <Stack gap="xs">
         <Title order={2}>Matična luka</Title>
         <Text>{home_port.name} · mjesto preuzimanja plovila</Text>
-        {/* #175: home port map using home_port.latitude and home_port.longitude. */}
+        <PortMap key={`${home_port.latitude},${home_port.longitude}`} port={home_port} />
       </Stack>
     </Stack>
   )

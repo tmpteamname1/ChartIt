@@ -6,6 +6,8 @@ import {
   detail,
   dates,
   service,
+  tiles,
+  serveTile,
   vessel,
   setup,
   button,
@@ -61,6 +63,72 @@ test('company links restore the fleet page even in a fresh document', async (t) 
   await p.getByRole('link', { name: /Natrag na tvrtku/ }).click()
   await p.waitForURL(origin + company)
   await p.getByRole('heading', { name: 'Plovila tvrtke' }).waitFor()
+})
+
+test('only vessel details load the map and mark the seeded port on a narrow screen', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  const requests = []
+  p.on('request', (request) => requests.push(request.url()))
+  await p.goto('/')
+  const card = p.getByRole('link', { name: 'Plovilo 5' })
+  await card.waitFor()
+  assert(
+    !requests.some((url) => url.includes('PortMapView') || url.includes('tile.openstreetmap.org')),
+  )
+  await card.click()
+  const map = p.locator('.leaflet-container')
+  await map.locator('.leaflet-tile-loaded').first().waitFor()
+  assert(requests.includes('https://tile.openstreetmap.org/13/4470/2994.png'))
+  const label = map.getByText('Split', { exact: true })
+  await label.waitFor()
+  assert(
+    await label.evaluate(
+      (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+    ),
+    'the short port name should fit on one line',
+  )
+  const marker = map.getByAltText('Split')
+  await marker.evaluate((img) => img.decode())
+  const credit = map.getByRole('link', { name: 'OpenStreetMap contributors' })
+  assert.equal(await credit.getAttribute('href'), 'https://www.openstreetmap.org/copyright')
+  await credit.waitFor()
+  assert(await map.evaluate((el) => getComputedStyle(el).touchAction === 'auto'))
+  await map.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const before = await p.evaluate(() => scrollY)
+  await map.hover()
+  await p.mouse.wheel(0, 100)
+  await p.waitForFunction((y) => scrollY > y, before)
+})
+
+test('blocked map tiles leave booking usable and retry restores just the map', async (t) => {
+  const p = await setup(t)
+  await p.route(tiles, (route) => route.abort())
+  await p.goto(detail + dates)
+  const message = p.getByText('Karta trenutačno nije dostupna.')
+  await message.waitFor()
+  await p.getByText('Split · mjesto preuzimanja plovila').waitFor()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  assert(await action(p).isEnabled())
+  await p.route(tiles, serveTile)
+  await button(p, 'Pokušaj ponovno').click()
+  await p.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message.count(), 0)
+  assert(await p.getByText(/185,00/).isVisible())
+  assert(await action(p).isEnabled())
+})
+
+test('a stalled map times out without blocking the quote', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.route(tiles, () => {})
+  await p.goto(detail + dates, { waitUntil: 'domcontentloaded' })
+  await total(p)
+  await p.locator('.leaflet-tile').first().waitFor({ state: 'attached' })
+  await p.clock.fastForward(7000)
+  await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+  assert(await action(p).isEnabled())
 })
 
 test('gallery uses sort order, thumbnails and wraparound navigation', async (t) => {

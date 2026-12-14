@@ -9,12 +9,18 @@ export const origin = 'http://localhost:5173'
 export const detail = '/plovila/5'
 export const dates = '?start_date=2027-06-12&end_date=2027-06-13'
 export const service = { id: 1, name: 'Završno čišćenje', price: '35.00' }
+export const tiles = 'https://tile.openstreetmap.org/**'
+export const serveTile = (route) =>
+  route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
+  })
 const list = (results) => ({ results, count: 41, next: null, previous: null })
 export const vessel = (id) => ({
   id,
   name: 'Plovilo ' + id,
   category: { name: 'Jedrilica' },
-  home_port: { name: 'Split' },
+  home_port: { id: 1, name: 'Split', latitude: '43.508133', longitude: '16.440193' },
   company: { id, name: 'Tvrtka ' + id, email: id + '@example.com', phone: '12345' },
   length_m: '12.50',
   daily_price: '150.00',
@@ -114,6 +120,7 @@ export async function setup(t, overrides = {}) {
         return send([])
     }
   })
+  await page.route(tiles, serveTile)
   return page
 }
 
