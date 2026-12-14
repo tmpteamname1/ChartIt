@@ -79,6 +79,7 @@ test('only vessel details load the map and mark the seeded port on a narrow scre
   await card.click()
   const map = p.locator('.leaflet-container')
   await map.locator('.leaflet-tile-loaded').first().waitFor()
+  assert(requests.some((url) => url.includes('PortMapView')))
   assert(requests.includes('https://tile.openstreetmap.org/13/4470/2994.png'))
   const label = map.getByText('Split', { exact: true })
   await label.waitFor()
@@ -92,13 +93,50 @@ test('only vessel details load the map and mark the seeded port on a narrow scre
   await marker.evaluate((img) => img.decode())
   const credit = map.getByRole('link', { name: 'OpenStreetMap contributors' })
   assert.equal(await credit.getAttribute('href'), 'https://www.openstreetmap.org/copyright')
+  assert.equal(await credit.getAttribute('target'), '_blank')
+  const rel = (await credit.getAttribute('rel')) ?? ''
+  assert(rel.includes('noopener') && rel.includes('noreferrer'))
   await credit.waitFor()
+  const zoomIn = map.getByRole('button', { name: 'Zoom in' })
+  await zoomIn.waitFor()
+  await Promise.all([
+    p.waitForRequest((req) => req.url().includes('https://tile.openstreetmap.org/14/')),
+    zoomIn.click(),
+  ])
   assert(await map.evaluate((el) => getComputedStyle(el).touchAction === 'auto'))
   await map.evaluate((el) => el.scrollIntoView({ block: 'center' }))
   const before = await p.evaluate(() => scrollY)
   await map.hover()
   await p.mouse.wheel(0, 100)
   await p.waitForFunction((y) => scrollY > y, before)
+})
+
+test('failed map module import recovers on retry and does not poison other vessels', async (t) => {
+  const blockChunk = (route) => route.abort()
+
+  // Retry after a failed chunk import on the same page.
+  const p1 = await setup(t)
+  const message1 = p1.getByText('Karta trenutačno nije dostupna.')
+  await p1.route('**/PortMapView*.js', blockChunk)
+  await p1.goto(detail + dates)
+  await message1.waitFor()
+  assert(await action(p1).isEnabled())
+  await p1.unroute('**/PortMapView*.js', blockChunk)
+  await button(p1, 'Pokušaj ponovno').click()
+  await p1.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message1.count(), 0)
+
+  // Unblock the chunk and navigate to another vessel without clicking retry first.
+  const p2 = await setup(t)
+  const message2 = p2.getByText('Karta trenutačno nije dostupna.')
+  await p2.route('**/PortMapView*.js', blockChunk)
+  await p2.goto(detail + dates)
+  await message2.waitFor()
+  await p2.unroute('**/PortMapView*.js', blockChunk)
+  await p2.getByRole('link', { name: '‹ Na pretragu' }).click()
+  await p2.getByRole('link', { name: /Plovilo 6/ }).click()
+  await p2.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message2.count(), 0)
 })
 
 test('blocked map tiles leave booking usable and retry restores just the map', async (t) => {

@@ -3,7 +3,7 @@ import { Component, lazy, Suspense } from 'react'
 import type { Port } from '../api/catalog'
 
 const loadMap = () => lazy(() => import('./PortMapView'))
-const MapView = loadMap()
+let MapView = loadMap()
 
 // Keep failures in the lazy module and tile service local to the map.
 export default class PortMap extends Component<{ port: Port }> {
@@ -14,28 +14,42 @@ export default class PortMap extends Component<{ port: Port }> {
     return { failed: true }
   }
 
+  componentDidCatch() {
+    this.clearTimeout()
+    // React.lazy caches rejected imports, so clear the shared loader for future mounts.
+    MapView = loadMap()
+  }
+
   componentDidMount() {
     this.startTimeout()
   }
 
   componentWillUnmount() {
+    this.clearTimeout()
+  }
+
+  private clearTimeout() {
     window.clearTimeout(this.timeout)
+    this.timeout = undefined
   }
 
   private startTimeout() {
-    window.clearTimeout(this.timeout)
+    this.clearTimeout()
     this.timeout = window.setTimeout(this.failIfEmpty, 6000)
   }
 
+  private mapReady = () => {
+    if (this.timeout !== undefined) this.startTimeout()
+  }
+
   private tileLoaded = () => {
-    window.clearTimeout(this.timeout)
-    this.timeout = undefined
+    this.clearTimeout()
   }
 
   // Leaflet emits "load" even when every tile failed.
   private failIfEmpty = () => {
     if (this.timeout !== undefined) {
-      window.clearTimeout(this.timeout)
+      this.clearTimeout()
       this.setState({ failed: true })
     }
   }
@@ -43,11 +57,12 @@ export default class PortMap extends Component<{ port: Port }> {
   private retry = () => {
     this.startTimeout()
     // React.lazy caches rejected imports, so retry with a fresh loader.
-    this.setState({ MapView: loadMap(), failed: false })
+    MapView = loadMap()
+    this.setState({ MapView, failed: false })
   }
 
   render() {
-    const { MapView, failed } = this.state
+    const { MapView: ActiveMapView, failed } = this.state
     if (failed) {
       return (
         <Alert role="alert" color="red">
@@ -63,7 +78,12 @@ export default class PortMap extends Component<{ port: Port }> {
 
     return (
       <Suspense fallback={<Skeleton height={220} radius="md" />}>
-        <MapView port={this.props.port} onTileLoad={this.tileLoaded} onLoad={this.failIfEmpty} />
+        <ActiveMapView
+          port={this.props.port}
+          onReady={this.mapReady}
+          onTileLoad={this.tileLoaded}
+          onLoad={this.failIfEmpty}
+        />
       </Suspense>
     )
   }
