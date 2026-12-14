@@ -72,7 +72,7 @@ Provjera: http://localhost:5173/api/health/ vraća `{"status": "ok", "database":
 | django-allauth i Google OAuth 2.0 | Prijava korisnika Google računom i sesija u kolačiću. | Lozinka Google računa ostaje kod pružatelja prijave. Prijava na javnoj instanci ovisi o postavkama klijenta u Google Cloud Consoleu (ADR-06). |
 | Render | Javno postavljanje web-servisa i PostgreSQL baze iz `render.yaml`. | Besplatni plan: gašenje servisa bez prometa, baza istječe nakon 30 dana, nema trajnog diska (zato se fotografije spremaju u Cloudflare R2). |
 | Cloudflare R2 | Pohrana fotografija plovila (S3 sučelje, `django-storages`). | Besplatnih 10 GB i promet bez naplate; jurisdikcija EU; fotografije se poslužuju s javne adrese `r2.dev`. |
-| GitHub Actions | CI na svakom pull requestu: lint, formatiranje, build klijenta, provjera migracija i backend testovi. | Pravilo glavne grane traži prolazne provjere prije spajanja. |
+| GitHub Actions | CI na svakom pull requestu provjerava kod, formatiranje, build klijenta i migracije te pokreće testove klijenta i poslužitelja. | Pravilo glavne grane traži prolazne provjere prije spajanja. |
 
 <a id="team-members"></a>
 ## Članovi tima

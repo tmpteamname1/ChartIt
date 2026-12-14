@@ -1,52 +1,26 @@
 import { Anchor, Box, Card, Group, Stack, Text } from '@mantine/core'
-import { IconSailboat } from '@tabler/icons-react'
-import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import type { VesselListItem } from '../api/catalog'
-import { formatPrice } from '../utils/format'
+import { formatCapacity, formatPrice } from '../utils/format'
+import { searchFilters } from '../utils/vesselSearch'
+import { VesselImage } from './VesselImage'
 import styles from './VesselCard.module.css'
 
 interface VesselCardProps {
   vessel: VesselListItem
-  showCompany?: boolean
+  companyPage?: number
 }
 
-export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
-  // pamtimo ako se fotografija nije uspjela ucitati
-  const [imageFailed, setImageFailed] = useState(false)
-
-  // ako nema fotografije ili se nije ucitala onda zamjenski prikaz
-  let imageToShow = vessel.thumbnail
-
-  if (imageFailed) {
-    imageToShow = null
-  }
+export function VesselCard({ vessel, companyPage }: VesselCardProps) {
+  const { search } = useLocation()
+  const filters = companyPage ? new URLSearchParams() : searchFilters(search)
+  filters.set('from', companyPage ? 'company' : 'search')
+  if (companyPage && companyPage > 1) filters.set('page', String(companyPage))
 
   return (
-    <Card
-      className={styles.card} //css klasa card
-      component="article"
-      padding="sm" //unudarnji razmak
-      radius="md" //rubovi zaobljeni
-      withBorder //prikazi obrub
-    >
+    <Card className={styles.card} component="article" padding="sm" radius="md" withBorder>
       <Box className={styles.media}>
-        {imageToShow ? ( //provjera da li postoji slika
-          <img
-            src={imageToShow}
-            alt={`Fotografija plovila ${vessel.name}`}
-            className={styles.image}
-            onError={() => setImageFailed(true)}
-          />
-        ) : (
-          <div //ako ne postoji
-            className={styles.placeholder}
-            aria-label="Fotografija plovila nije dostupna"
-          >
-            <IconSailboat aria-hidden="true" size={38} stroke={1.4} />
-            <Text size="xs">Fotografija nije dostupna</Text>
-          </div>
-        )}
+        <VesselImage key={vessel.thumbnail} src={vessel.thumbnail} name={vessel.name} />
       </Box>
 
       <Stack className={styles.content} gap="xs" mt="md">
@@ -55,25 +29,34 @@ export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
             {vessel.category.name} · {vessel.home_port.name}
           </Text>
 
-          <Text fw={700} mt={4} size="lg">
+          <Anchor
+            className={styles.vesselLink}
+            component={Link}
+            to={{ pathname: `/plovila/${vessel.id}`, search: filters.toString() }}
+            display="block"
+            fw={700}
+            fz="lg"
+            mt={4}
+            underline="never"
+          >
             {vessel.name}
-          </Text>
+          </Anchor>
         </div>
 
-        {showCompany && (
+        {!companyPage && (
           <Anchor
+            className={styles.companyLink}
             component={Link}
             to={`/tvrtke/${vessel.company.id}`}
             size="sm"
             w="fit-content"
-            style={{ overflowWrap: 'anywhere' }}
           >
             {vessel.company.name} <span aria-hidden="true">›</span>
           </Anchor>
         )}
 
         <Group justify="space-between" mt="auto" wrap="nowrap">
-          <Text size="sm">Do {vessel.max_people} osoba</Text>
+          <Text size="sm">{formatCapacity(vessel.max_people)}</Text>
 
           <Text fw={700} ta="right">
             {formatPrice(vessel.daily_price)}{' '}

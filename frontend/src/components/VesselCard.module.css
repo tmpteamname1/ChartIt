@@ -1,7 +1,30 @@
 .card {
+  position: relative;
   display: flex;
   height: 100%;
   flex-direction: column;
+}
+
+.vesselLink {
+  color: inherit;
+}
+
+.vesselLink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.vesselLink:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+  border-radius: var(--mantine-radius-xs);
+}
+
+.companyLink {
+  position: relative;
+  z-index: 1;
+  overflow-wrap: anywhere;
 }
 
 .media {
