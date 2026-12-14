@@ -166,7 +166,14 @@ npm run lint                       # oxlint
 npm run format                     # Prettier
 ```
 
-Za provjeru bez mijenjanja datoteka koriste se `ruff format --check .` i `npm run format:check`. Iste provjere, uz build frontenda i backend testove, pokreće CI na svakom pull requestu (odjeljak [Kontinuirana integracija (CI)](#kontinuirana-integracija-ci)).
+Za pokretanje testova klijenta iz mape `frontend` koristi se Node.js 22.12 ili noviji. Testovi u pregledniku simuliraju odgovore API-ja pa nije potrebno pokrenuti razvojni poslužitelj ni bazu.
+
+```bash
+npx playwright install --only-shell chromium   # prvi put i nakon nadogradnje Playwrighta
+npm test
+```
+
+Za provjeru bez mijenjanja datoteka koriste se `ruff format --check .` i `npm run format:check`. Iste provjere, uz build frontenda i testove klijenta i poslužitelja, pokreće CI na svakom pull requestu (odjeljak [Kontinuirana integracija (CI)](#kontinuirana-integracija-ci)).
 
 Commitovi koji samo formatiraju kod navedeni su u `.git-blame-ignore-revs`, pa ih `git blame` preskače i prikazuje stvarnog autora retka. GitHub tu datoteku čita sam, a lokalno je potrebno jednom pokrenuti:
 
@@ -579,7 +586,7 @@ Workflow ima dva posla koji rade usporedno:
 
 | Posao | Koraci |
 | --- | --- |
-| `frontend` | Node 22, `npm ci`, `npm run lint` (oxlint), `npm run format:check` (Prettier), `npm run build` (uključuje provjeru tipova `tsc -b`) |
+| `frontend` | Node 22, `npm ci`, `npm run lint` (oxlint), `npm run format:check` (Prettier), `npm run build` (uključuje provjeru tipova `tsc -b`), instalacija Chromiuma i `npm test` (jedinični testovi i testovi u pregledniku) |
 | `backend` | Python 3.11, PostgreSQL 17 kao service container, `ruff check`, `ruff format --check`, `manage.py check`, `manage.py makemigrations --check --dry-run` (otkriva promjene modela bez migracije), `manage.py test` |
 
 Verzije Nodea, Pythona i PostgreSQL-a usklađene su s `docker-compose.yml`, `backend/Dockerfile` i `render.yaml`. Testovi koriste PostgreSQL zbog njegovih ograničenja i proširenja `btree_gist`, koje je u prvoj predaji uvedeno kao preduvjet za planirano sprječavanje preklapanja rezervacija (ADR-03). Backend u CI-ju radi s `DJANGO_DEBUG=False` te s `DJANGO_HTTPS=False` za rad testnog klijenta preko HTTP-a. CI radi bez konfiguracije produkcijskih tajni.

@@ -8,13 +8,14 @@ import styles from './VesselCard.module.css'
 
 interface VesselCardProps {
   vessel: VesselListItem
-  showCompany?: boolean
+  companyPage?: number
 }
 
-export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
-  const { pathname, search } = useLocation()
-  const filters = searchFilters(pathname === '/' ? search : '')
-  if (filters.size) filters.set('from', 'search')
+export function VesselCard({ vessel, companyPage }: VesselCardProps) {
+  const { search } = useLocation()
+  const filters = companyPage ? new URLSearchParams() : searchFilters(search)
+  filters.set('from', companyPage ? 'company' : 'search')
+  if (companyPage && companyPage > 1) filters.set('page', String(companyPage))
 
   return (
     <Card className={styles.card} component="article" padding="sm" radius="md" withBorder>
@@ -42,7 +43,7 @@ export function VesselCard({ vessel, showCompany = true }: VesselCardProps) {
           </Anchor>
         </div>
 
-        {showCompany && (
+        {!companyPage && (
           <Anchor
             className={styles.companyLink}
             component={Link}

@@ -1,9 +1,22 @@
 import { ActionIcon, Group, Stack, Text, UnstyledButton } from '@mantine/core'
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import { IconChevronLeft, IconChevronRight, IconSailboat } from '@tabler/icons-react'
 import { useState } from 'react'
-import type { VesselDetail } from '../../api/catalog'
+import type { VesselDetail, VesselPhoto } from '../../api/catalog'
 import { VesselImage } from '../../components/VesselImage'
 import styles from './VesselDetailsPage.module.css'
+
+function Thumbnail({ photo }: { photo: VesselPhoto }) {
+  const [src, setSrc] = useState<string | null>(photo.thumbnail ?? photo.image)
+  if (!src) return <IconSailboat aria-hidden="true" size={24} stroke={1.4} />
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setSrc(src === photo.image ? null : photo.image)}
+    />
+  )
+}
 
 export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
   const photos = vessel.photos.toSorted((a, b) => a.sort_order - b.sort_order)
@@ -51,16 +64,7 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
               aria-pressed={i === index}
               onClick={() => setSelected(i)}
             >
-              <img
-                src={item.thumbnail ?? item.image}
-                alt=""
-                loading="lazy"
-                onError={({ currentTarget }) => {
-                  if (currentTarget.getAttribute('src') !== item.image)
-                    currentTarget.src = item.image
-                  else currentTarget.hidden = true
-                }}
-              />
+              <Thumbnail key={`${item.thumbnail}:${item.image}`} photo={item} />
             </UnstyledButton>
           ))}
         </Group>

@@ -85,16 +85,26 @@ function VesselDetailsPage() {
   const vessel = query.data
   const missing = !valid || (query.error instanceof ApiError && query.error.status === 404)
   const params = new URLSearchParams(search)
-  const results = params.get('from') === 'search' ? searchFilters(search).toString() : ''
+  const fromSearch = params.get('from') === 'search'
+  const results = fromSearch ? searchFilters(search).toString() : ''
+  const fromCompany = params.get('from') === 'company' && vessel && !missing
+  const page = Number(params.get('page'))
+  const companyPage = Number.isSafeInteger(page) && page > 1 ? `?page=${page}` : ''
   // Two visits to the same URL can have different saved selections.
   const rentalKey = `rental-${vesselId}-${locationKey}`
 
   return (
     <Container className={styles.page} size="lg" px={0}>
       <Stack gap="lg">
-        <Anchor component={Link} to={{ pathname: '/', search: results }} py="xs">
-          ‹ Natrag na rezultate
-        </Anchor>
+        {fromCompany ? (
+          <Anchor component={Link} to={`/tvrtke/${vessel.company.id}${companyPage}`} py="xs">
+            ‹ Natrag na tvrtku
+          </Anchor>
+        ) : (
+          <Anchor component={Link} to={{ pathname: '/', search: results }} py="xs">
+            {fromSearch ? '‹ Natrag na rezultate' : '‹ Na pretragu'}
+          </Anchor>
+        )}
         {missing ? (
           <>
             <Title order={1}>Detalji plovila</Title>

@@ -40,6 +40,8 @@ jobs:
       - run: npm run format:check
       # Includes the TypeScript type check (tsc -b).
       - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm test
 
   backend:
     name: backend

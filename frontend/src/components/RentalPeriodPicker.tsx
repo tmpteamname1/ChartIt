@@ -39,13 +39,11 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
   const pickupMonth = (inWindow ? start : today).slice(0, 7)
   const [month, setMonth] = useState(pickupMonth)
   const [editingReturn, setEditingReturn] = useState<boolean | null>(null)
-  const [blocked, setBlocked] = useState<BusyPeriod | undefined>()
   const returning = validStart && (editingReturn ?? !end)
   const first = new Date(month + '-01')
   const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
   const dates = Array.from({ length }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'))
-  const overlap = blocked ?? (end ? conflict(value, busy) : undefined)
-  const invalidRange = Boolean(overlap && (end || !validStart))
+  const overlap = end ? conflict(value, busy) : undefined
 
   if (!hasFreeDates(today, busy)) {
     return (
@@ -58,24 +56,15 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
   }
 
   function select(date: string) {
-    setBlocked(undefined)
     setEditingReturn(null)
-    if (!returning || date <= start) {
-      onChange({ start_date: date, end_date: '' })
-      return
-    }
-    const next = { start_date: start, end_date: date }
-    const collision = conflict(next, busy)
-    if (collision) {
-      setBlocked(collision)
-      onChange({ ...next, end_date: '' })
-      return
-    }
-    onChange(next)
+    onChange(
+      returning && date > start
+        ? { start_date: start, end_date: date }
+        : { start_date: date, end_date: '' },
+    )
   }
 
   function edit(isReturn: boolean) {
-    setBlocked(undefined)
     setMonth(isReturn && end && end <= limit ? end.slice(0, 7) : pickupMonth)
     setEditingReturn(isReturn)
   }
@@ -127,20 +116,18 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
         {dates.map((date, i) => {
           if (narrow && (date < today || date > limit)) return null
           const occupied = !canPickUp(date, busy)
-          const returnOnly =
-            returning &&
-            date > start &&
-            occupied &&
-            !conflict({ start_date: start, end_date: date }, busy)
+          const isReturn = returning && date > start
+          const crossesBooking =
+            isReturn && Boolean(conflict({ start_date: start, end_date: date }, busy))
+          const returnOnly = isReturn && occupied && !crossesBooking
           const outside = date < today || date > limit || (date === limit && !returning)
-          const disabled = outside || (occupied && !returnOnly)
-          const selected =
-            date === start || date === end || (date > start && date < end && !invalidRange)
-          const activeSelection = selected && !invalidRange
+          const disabled = outside || (isReturn ? crossesBooking : occupied)
+          const activeSelection = !overlap && (date === start || (date > start && date <= end))
           let status = 'Dostupno'
           if (outside) status = 'Nedostupno'
           else if (returnOnly) status = 'Samo povrat'
           else if (occupied) status = 'Zauzeto'
+          else if (crossesBooking) status = 'Nedostupno'
           if (activeSelection)
             status =
               date === start ? 'Preuzimanje' : date === end ? 'Povrat' : 'U odabranom terminu'
@@ -152,7 +139,7 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
               disabled={disabled}
               aria-label={formatDate(date) + ' · ' + status}
               aria-pressed={activeSelection}
-              data-busy={!outside && occupied && !returnOnly && !(date === end && !invalidRange)}
+              data-busy={!outside && occupied && !returnOnly && !activeSelection}
               onClick={() => select(date)}
             >
               {i + 1}

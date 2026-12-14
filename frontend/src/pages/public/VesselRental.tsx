@@ -95,16 +95,14 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const unresolvedServices = selected.length !== ids.length
   const request = { vessel: vesselId, ...period, services: ids }
   const complete = period.start_date >= today && period.end_date > period.start_date
-  const canQuote =
-    complete && !conflict(period, busy.data ?? []) && !busy.isPending && !unresolvedServices
+  const canQuote = complete && busy.isSuccess && !conflict(period, busy.data) && !unresolvedServices
   const quote = useQuery({
     queryKey: reservationKeys.quote(request),
     queryFn: ({ signal }) => getQuote(request, signal),
     enabled: canQuote,
     retry: false,
   })
-  const available =
-    canQuote && busy.isSuccess && quote.isSuccess && quote.data.available && !quote.isFetching
+  const available = canQuote && quote.isSuccess && quote.data.available && !quote.isFetching
   const invalid =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const serviceError = invalid?.errors?.services?.join(' ')
@@ -115,10 +113,7 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
   const periodError =
     otherErrors || (invalid && !serviceError ? 'Provjerite odabrane datume i usluge.' : '')
   const stalePrices =
-    canQuote &&
-    quote.isSuccess &&
-    quote.data.available &&
-    !quote.isFetching &&
+    available &&
     selected.reduce((sum, service) => sum + cents(service.price), 0n) !==
       cents(quote.data.services_total)
   const refreshServices = services.refetch

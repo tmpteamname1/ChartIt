@@ -119,7 +119,7 @@ function CompanyVessels({ companyId }: { companyId: number }) {
           ) : (
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
               {data.results.map((vessel) => (
-                <VesselCard key={vessel.id} vessel={vessel} showCompany={false} />
+                <VesselCard key={vessel.id} vessel={vessel} companyPage={page} />
               ))}
             </SimpleGrid>
           )}

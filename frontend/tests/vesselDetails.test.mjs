@@ -1,4 +1,4 @@
-// Run from frontend with node --test tests/*.test.mjs (npx playwright install chromium).
+// Run from frontend with npm test after npx playwright install --only-shell chromium.
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
@@ -7,6 +7,7 @@ import { formatDate } from '../src/utils/format.ts'
 
 const origin = 'http://localhost:5173'
 const detail = '/plovila/5'
+const searchDetail = detail + '?from=search'
 const dates = '?start_date=2027-06-12&end_date=2027-06-13'
 const service = { id: 1, name: 'Završno čišćenje', price: '35.00' }
 const list = (results) => ({ results, count: 41, next: null, previous: null })
@@ -133,7 +134,7 @@ test('history traversal never mixes two vessels with no search dates', async (t)
   await p.getByRole('link', { name: /Plovilo 6/ }).click()
   await p.getByText('6@example.com').waitFor()
   await p.evaluate(() => history.go(-2))
-  await p.waitForURL(origin + detail)
+  await p.waitForURL(origin + searchDetail)
   await p.getByText('5@example.com').waitFor()
   assert.equal(await p.getByText('Karakteristike').count(), 1)
   assert.equal(await p.getByText('6@example.com').count(), 0)
@@ -149,13 +150,24 @@ test('links preserve the search in a fresh document and cannot redirect elsewher
   await p.goto(detail + '?from=search&next=https://example.com')
   assert.equal(await back(p).getAttribute('href'), '/')
   await p.goto(detail)
-  assert.equal(await back(p).getAttribute('href'), '/')
+  assert.equal(await p.getByRole('link', { name: /Na pretragu/ }).getAttribute('href'), '/')
   await p.getByText('Fotografija nije dostupna').waitFor()
   assert.equal(await p.getByText('Procjena cijene').count(), 0)
   await p.goto('/' + dates + '&page=2')
   await p.getByRole('link', { name: /Plovilo 5/ }).click()
   await total(p)
   assert.equal(await back(p).getAttribute('href'), '/' + dates + '&page=2')
+})
+
+test('company links restore the fleet page even in a fresh document', async (t) => {
+  const p = await setup(t)
+  const company = '/tvrtke/5?page=2'
+  await p.goto(company)
+  const href = await p.getByRole('link', { name: 'Plovilo 5' }).getAttribute('href')
+  await p.goto(href)
+  await p.getByRole('link', { name: /Natrag na tvrtku/ }).click()
+  await p.waitForURL(origin + company)
+  await p.getByRole('heading', { name: 'Plovila tvrtke' }).waitFor()
 })
 
 test('gallery uses sort order, thumbnails and wraparound navigation', async (t) => {
@@ -175,6 +187,23 @@ test('gallery uses sort order, thumbnails and wraparound navigation', async (t) 
   assert.equal(await photo.getAttribute('src'), photos[0].image)
   await button(p, 'Prikaži fotografiju 1').click()
   await p.getByText('Fotografija 1 / 2').waitFor()
+})
+
+test('broken thumbnails fall back to the full photo and then the sailboat', async (t) => {
+  const image = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'
+  const broken = 'data:image/png,invalid'
+  const photos = [
+    { id: 1, sort_order: 1, image, thumbnail: broken },
+    { id: 2, sort_order: 2, image: broken + '2', thumbnail: broken },
+  ]
+  const p = await setup(t, { '/api/vessels/5/': (send) => send({ ...vessel(5), photos }) })
+  await p.goto(detail)
+  await button(p, 'Prikaži fotografiju 1').locator('img[src^="data:image/svg"]').waitFor()
+  const second = button(p, 'Prikaži fotografiju 2')
+  await second.locator('svg[aria-hidden="true"]').waitFor()
+  await second.click()
+  await p.getByText('Fotografija nije dostupna').waitFor()
+  assert.equal(await second.getAttribute('aria-pressed'), 'true')
 })
 
 test('services and quote errors have independent retries and leave the calendar mounted', async (t) => {
@@ -293,12 +322,31 @@ test('out-of-window dates remain visible and require an available quote', async 
   assert(await button(p, /Datum povrata/).isEnabled())
 })
 
-test('busy-period failure shows the selection and prevents unchecked continuation', async (t) => {
-  const p = await setup(t, { '/api/vessels/5/busy-periods/': (send) => send({}, 500) })
+test('busy-period failure preserves dates and blocks quotes until a successful retry', async (t) => {
+  let fail = true
+  const p = await setup(t, {
+    '/api/vessels/5/busy-periods/': (send) => (fail ? send({}, 500) : send([])),
+  })
+  const quotes = []
+  p.on('request', (request) => {
+    if (request.url().includes('/api/reservation-quotes/')) quotes.push(request.url())
+  })
   await p.goto(detail + dates)
-  await total(p)
-  await button(p, 'Pokušaj ponovno').waitFor()
+  const retry = button(p, 'Pokušaj ponovno')
+  await retry.waitFor()
   assert((await p.getByText(/Odabrani termin:/).innerText()).includes(formatDate('2027-06-12')))
+  assert.equal(await p.getByText('Procjena cijene').count(), 0)
+  assert.equal(quotes.length, 0)
+  assert(await action(p).isDisabled())
+  fail = false
+  await retry.click()
+  await total(p)
+  assert(await action(p).isEnabled())
+  fail = true
+  await refresh(p)
+  await retry.waitFor()
+  assert.equal(await p.getByText('Procjena cijene').count(), 0)
+  assert.equal(await p.getByText(/Termin (nije |je )dostupan/).count(), 0)
   assert(await action(p).isDisabled())
 })
 
@@ -353,6 +401,10 @@ for (const width of [320, 375, 1280]) {
     assert((await alert.boundingBox()).y > (await dropoff.boundingBox()).y)
     await day(p, 12).click()
     assert(await dropoff.isEnabled())
+    assert(await day(p, 13).isEnabled())
+    assert.match(await day(p, 13).getAttribute('aria-label'), /Samo povrat$/)
+    assert(await day(p, 16).isDisabled())
+    assert.match(await day(p, 16).getAttribute('aria-label'), /Nedostupno$/)
     await day(p, 13).click()
     await total(p)
     await p.getByText(service.name, { exact: true }).click()
@@ -398,17 +450,22 @@ test('vessel cards show a keyboard focus outline', async (t) => {
   assert.notEqual(outline.width, '0px')
 })
 
-test('blocked return click keeps the active pickup date selected', async (t) => {
+test('a later free date is blocked for return but remains available for a new pickup', async (t) => {
   const p = await setup(t, {
     '/api/vessels/5/busy-periods/': (send) =>
       send([{ start_date: '2027-06-15', end_date: '2027-06-18' }]),
   })
   await p.goto(detail)
   await day(p, 12).click()
-  await day(p, 20).click()
-  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert(await day(p, 20).isDisabled())
+  assert.match(await day(p, 20).getAttribute('aria-label'), /Nedostupno$/)
   const pickup = button(p, formatDate('2027-06-12') + ' · Preuzimanje')
   assert.equal(await pickup.getAttribute('aria-pressed'), 'true')
+  await button(p, /Datum preuzimanja/).click()
+  await day(p, 20).click()
+  await day(p, 21).click()
+  await total(p)
+  assert(await action(p).isEnabled())
 })
 
 test('background service removal warns the user and updates the quote', async (t) => {
@@ -524,7 +581,7 @@ test('vessel cards separate company and vessel links without nesting', async (t)
   await price.scrollIntoViewIfNeeded()
   const box = await price.boundingBox()
   await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-  await p.waitForURL(origin + detail)
+  await p.waitForURL(origin + searchDetail)
 })
 
 test('abandoned draft does not override a fresh search, while Back restores edited dates', async (t) => {
@@ -554,7 +611,7 @@ test('abandoned draft does not override a fresh search, while Back restores edit
 
 test('jumping between identical detail URLs restores the draft for that history entry', async (t) => {
   const p = await setup(t)
-  await p.goto(detail)
+  await p.goto(searchDetail)
   await day(p, 14).click()
   await day(p, 15).click()
   await p.getByText(service.name, { exact: true }).click()
@@ -669,7 +726,7 @@ test('reopening cached vessel details scrolls to top on mobile', async (t) => {
   const card = p.getByRole('link', { name: /Plovilo 5/ })
   await card.scrollIntoViewIfNeeded()
   await card.click()
-  await p.waitForURL(origin + detail)
+  await p.waitForURL(origin + searchDetail)
   const heading = p.getByRole('heading', { level: 1, name: 'Plovilo 5' })
   await heading.waitFor()
   assert.equal(await p.evaluate(() => window.scrollY), 0)
@@ -681,7 +738,7 @@ test('reopening cached vessel details scrolls to top on mobile', async (t) => {
   await card.scrollIntoViewIfNeeded()
   assert((await p.evaluate(() => window.scrollY)) > 0)
   await card.click()
-  await p.waitForURL(origin + detail)
+  await p.waitForURL(origin + searchDetail)
   await heading.waitFor()
   assert.equal(await p.evaluate(() => window.scrollY), 0)
   const secondBox = await heading.boundingBox()
