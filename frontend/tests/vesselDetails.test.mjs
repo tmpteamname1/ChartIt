@@ -15,6 +15,8 @@ import {
 } from './vesselBrowser.mjs'
 
 const searchDetail = detail + '?from=search'
+const portTile = 'https://tile.openstreetmap.org/13/4470/2994.png'
+const mapStyles = /\/(?:PortMapView|leaflet)-[^/]+\.css$/
 const back = (page) => page.getByRole('link', { name: /Natrag na rezultate/ })
 const total = (page) => page.getByText('Procjena ukupno').waitFor()
 const refresh = (page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
@@ -73,13 +75,18 @@ test('only vessel details load the map and mark the seeded port on a narrow scre
   const card = p.getByRole('link', { name: 'Plovilo 5' })
   await card.waitFor()
   assert(
-    !requests.some((url) => url.includes('PortMapView') || url.includes('tile.openstreetmap.org')),
+    !requests.some(
+      (url) =>
+        url.includes('PortMapView') ||
+        mapStyles.test(url) ||
+        url.includes('tile.openstreetmap.org'),
+    ),
   )
   await card.click()
   const map = p.locator('.leaflet-container')
   await map.locator('.leaflet-tile-loaded').first().waitFor()
   assert(requests.some((url) => url.includes('PortMapView')))
-  assert(requests.includes('https://tile.openstreetmap.org/13/4470/2994.png'))
+  assert(requests.includes(portTile))
   const label = map.getByText('Split', { exact: true })
   await label.waitFor()
   assert(
@@ -134,6 +141,64 @@ test('failed map module import recovers on retry and does not poison other vesse
   assert.equal(await message2.count(), 0)
 })
 
+for (const recovery of ['retry', 'another vessel']) {
+  test(
+    'failed map styles are fetched again before displaying the map on ' + recovery,
+    async (t) => {
+      const p = await setup(t)
+      let requests = 0
+      await p.route(mapStyles, (route) => (++requests === 1 ? route.abort() : route.fallback()))
+      await p.goto(detail + dates)
+      await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+      await total(p)
+      assert(await action(p).isEnabled())
+      if (recovery === 'retry') {
+        await button(p, 'Pokušaj ponovno').click()
+      } else {
+        await p.getByRole('link', { name: '‹ Na pretragu' }).click()
+        await p.getByRole('link', { name: /Plovilo 6/ }).click()
+      }
+
+      const map = p.locator('.leaflet-container')
+      await map.locator('.leaflet-tile-loaded').first().waitFor()
+      assert.equal(requests, 2)
+      const bounds = await map.boundingBox()
+      for (const element of [
+        map.getByAltText('Split'),
+        map.locator('.leaflet-control-attribution'),
+      ]) {
+        await element.waitFor()
+        const box = await element.boundingBox()
+        assert(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width)
+        assert(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height)
+      }
+    },
+  )
+}
+
+test('a failed port tile requires retry even if the surrounding tiles load', async (t) => {
+  const p = await setup(t)
+  await p.route(portTile, (route) => route.abort(), { times: 1 })
+  await p.goto(detail + dates)
+  await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+  await total(p)
+  await button(p, 'Pokušaj ponovno').click()
+  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  assert(await action(p).isEnabled())
+})
+
+test('missing edge tiles leave the port visible', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.route(tiles, (route) =>
+    route.request().url() === portTile ? route.fallback() : route.abort(),
+  )
+  await p.goto(detail)
+  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  await p.clock.fastForward(7000)
+  assert(await p.locator('.leaflet-container').isVisible())
+})
+
 test('blocked map tiles leave booking usable and retry restores just the map', async (t) => {
   const p = await setup(t)
   const blockTiles = (route) => route.abort()
@@ -160,10 +225,10 @@ test('tiles get a separate timeout after a slow map import without blocking the 
     await p.clock.fastForward(5000)
     await route.fallback()
   })
-  await p.route(tiles, () => {})
+  await p.route(portTile, () => {})
   await p.goto(detail + dates, { waitUntil: 'domcontentloaded' })
   await total(p)
-  await p.locator('.leaflet-tile').first().waitFor({ state: 'attached' })
+  await p.locator('.leaflet-tile-loaded').first().waitFor()
   await p.clock.fastForward(2000)
   assert(await p.locator('.leaflet-container').isVisible())
   await p.clock.fastForward(5000)

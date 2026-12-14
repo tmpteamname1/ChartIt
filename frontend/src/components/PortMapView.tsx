@@ -1,12 +1,14 @@
 import { Text } from '@mantine/core'
-import { icon, type LatLngTuple, type LeafletEventHandlerFnMap } from 'leaflet'
-import 'leaflet/dist/leaflet.css'
+import { CRS, icon, latLng, type TileEvent } from 'leaflet'
 import markerUrl from 'leaflet/dist/images/marker-icon.png'
 import markerRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png'
 import shadowUrl from 'leaflet/dist/images/marker-shadow.png'
+import type { ReactNode } from 'react'
 import { MapContainer, Marker, TileLayer, Tooltip } from 'react-leaflet'
 import type { Port } from '../api/catalog'
 
+const zoom = 13
+const tileSize = 256
 const portIcon = icon({
   iconUrl: markerUrl,
   iconRetinaUrl: markerRetinaUrl,
@@ -18,15 +20,35 @@ const portIcon = icon({
 
 interface Props {
   port: Port
-  eventHandlers: LeafletEventHandlerFnMap
+  stylesReady: boolean
+  children: ReactNode
+  onTileStart: () => void
+  onTileLoad: () => void
+  onTileError: () => void
 }
 
-export default function PortMapView({ port, eventHandlers }: Props) {
-  const position: LatLngTuple = [Number(port.latitude), Number(port.longitude)]
+export default function PortMapView({
+  port,
+  stylesReady,
+  children,
+  onTileStart,
+  onTileLoad,
+  onTileError,
+}: Props) {
+  if (!stylesReady) return children
+
+  const position = latLng(Number(port.latitude), Number(port.longitude))
+  const portTile = CRS.EPSG3857.latLngToPoint(position, zoom).divideBy(tileSize).floor()
+  // Only the tile beneath the marker determines whether the map is usable.
+  const forPortTile =
+    (handle: () => void) =>
+    ({ coords }: TileEvent) => {
+      if (coords.z === zoom && portTile.equals(coords)) handle()
+    }
   return (
     <MapContainer
       center={position}
-      zoom={13}
+      zoom={zoom}
       style={{ height: 220, borderRadius: 'var(--mantine-radius-md)', isolation: 'isolate' }}
       dragging={false}
       scrollWheelZoom={false}
@@ -40,7 +62,12 @@ export default function PortMapView({ port, eventHandlers }: Props) {
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         referrerPolicy="strict-origin-when-cross-origin"
         attribution='© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
-        eventHandlers={eventHandlers}
+        tileSize={tileSize}
+        eventHandlers={{
+          tileloadstart: forPortTile(onTileStart),
+          tileload: forPortTile(onTileLoad),
+          tileerror: forPortTile(onTileError),
+        }}
       />
       <Marker
         position={position}

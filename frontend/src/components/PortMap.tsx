@@ -1,9 +1,14 @@
 import { Alert, Button, Skeleton, Stack } from '@mantine/core'
+import leafletStyles from 'leaflet/dist/leaflet.css?url'
 import { Component, lazy, Suspense } from 'react'
 import type { Port } from '../api/catalog'
 
 // React.lazy caches rejected imports. Give each mount and retry its own loader.
-const newAttempt = () => ({ MapView: lazy(() => import('./PortMapView')), failed: false })
+const newAttempt = () => ({
+  MapView: lazy(() => import('./PortMapView')),
+  stylesReady: false,
+  failed: false,
+})
 
 // Keep failures in the lazy module and tile service local to the map.
 export default class PortMap extends Component<{ port: Port }> {
@@ -31,22 +36,14 @@ export default class PortMap extends Component<{ port: Port }> {
     this.timeout = undefined
   }
 
-  private startTimeout() {
+  private startTimeout = () => {
     this.clearTimeout()
-    this.timeout = window.setTimeout(this.failIfEmpty, 6000)
+    this.timeout = window.setTimeout(this.fail, 6000)
   }
 
-  // Give tiles their own time budget after the lazy module has loaded.
-  private tilesStarted = () => {
-    if (this.timeout !== undefined) this.startTimeout()
-  }
-
-  // Leaflet emits "load" even when every tile failed.
-  private failIfEmpty = () => {
-    if (this.timeout !== undefined) {
-      this.clearTimeout()
-      this.setState({ failed: true })
-    }
+  private fail = () => {
+    this.clearTimeout()
+    this.setState({ failed: true })
   }
 
   private retry = () => {
@@ -55,7 +52,7 @@ export default class PortMap extends Component<{ port: Port }> {
   }
 
   render() {
-    const { MapView, failed } = this.state
+    const { MapView, stylesReady, failed } = this.state
     if (failed) {
       return (
         <Alert role="alert" color="red">
@@ -69,17 +66,28 @@ export default class PortMap extends Component<{ port: Port }> {
       )
     }
 
+    const placeholder = <Skeleton height={220} radius="md" />
     return (
-      <Suspense fallback={<Skeleton height={220} radius="md" />}>
-        <MapView
-          port={this.props.port}
-          eventHandlers={{
-            loading: this.tilesStarted,
-            tileload: this.clearTimeout,
-            load: this.failIfEmpty,
-          }}
+      <>
+        {/* Vite remembers failed CSS preloads. Mount a fresh link for each attempt. */}
+        <link
+          rel="stylesheet"
+          href={leafletStyles}
+          onLoad={() => this.setState({ stylesReady: true })}
+          onError={this.fail}
         />
-      </Suspense>
+        <Suspense fallback={placeholder}>
+          <MapView
+            port={this.props.port}
+            stylesReady={stylesReady}
+            onTileStart={this.startTimeout}
+            onTileLoad={this.clearTimeout}
+            onTileError={this.fail}
+          >
+            {placeholder}
+          </MapView>
+        </Suspense>
+      </>
     )
   }
 }
