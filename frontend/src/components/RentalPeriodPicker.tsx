@@ -1,7 +1,7 @@
 import { ActionIcon, Group, Text, UnstyledButton } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { BusyPeriod } from '../api/reservations'
 import { formatDate, formatDateRange } from '../utils/format'
 import { canPickUp, conflict, hasFreeDates, lastReturn } from '../utils/rentalPeriod'
@@ -12,6 +12,8 @@ interface RentalPeriodPickerProps {
   busy: BusyPeriod[]
   value: BusyPeriod
   onChange: (value: BusyPeriod) => void
+  startError?: string
+  endError?: string
 }
 
 const monthLabel = new Intl.DateTimeFormat('hr-HR', {
@@ -26,10 +28,18 @@ function shiftMonth(month: string, offset: number) {
   return date.toISOString().slice(0, 7)
 }
 
-// #164 should hydrate the draft before mounting (or key the picker by draft).
+// Initialize the period before mounting so the calendar opens on the selected month.
 // An empty end_date represents a pending return selection.
-export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPeriodPickerProps) {
+export function RentalPeriodPicker({
+  today,
+  busy,
+  value,
+  onChange,
+  startError,
+  endError,
+}: RentalPeriodPickerProps) {
   const { start_date: start, end_date: end } = value
+  const fieldId = useId()
   const { ref, width } = useElementSize()
   const narrow = width > 0 && width < 308
   const limit = lastReturn(today)
@@ -71,11 +81,32 @@ export function RentalPeriodPicker({ today, busy, value, onChange }: RentalPerio
 
   const fields = (
     <div className={styles.fields}>
-      <UnstyledButton onClick={() => edit(false)} aria-pressed={!returning}>
+      <UnstyledButton
+        onClick={() => edit(false)}
+        aria-pressed={!returning}
+        aria-invalid={!!startError}
+        aria-describedby={startError ? fieldId + '-start' : undefined}
+      >
         Datum preuzimanja<strong>{formatDate(start) || 'Odaberite datum'}</strong>
+        {startError && (
+          <Text id={fieldId + '-start'} component="span" c="red.8" size="sm" role="alert">
+            {startError}
+          </Text>
+        )}
       </UnstyledButton>
-      <UnstyledButton onClick={() => edit(true)} disabled={!validStart} aria-pressed={returning}>
+      <UnstyledButton
+        onClick={() => edit(true)}
+        disabled={!validStart}
+        aria-pressed={returning}
+        aria-invalid={!!endError}
+        aria-describedby={endError ? fieldId + '-end' : undefined}
+      >
         Datum povrata<strong>{formatDate(end) || 'Odaberite datum'}</strong>
+        {endError && (
+          <Text id={fieldId + '-end'} component="span" c="red.8" size="sm" role="alert">
+            {endError}
+          </Text>
+        )}
       </UnstyledButton>
     </div>
   )

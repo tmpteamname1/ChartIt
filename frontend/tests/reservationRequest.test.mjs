@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { action, button, dates, day, detail, service, setup, vessel } from './vesselBrowser.mjs'
+
+const path = detail + '/rezervacija'
+const post = '/api/reservation-requests/'
+const quote = '/api/reservation-quotes/'
+const busy = '/api/vessels/5/busy-periods/'
+const draft = { start_date: '2027-06-12', end_date: '2027-06-13', services: [1] }
+const saved = { ...draft, id: 92, vessel: vessel(5), total_price: '197.50', status: 'REQUESTED' }
+const people = (p) => p.getByRole('spinbutton', { name: /Broj putnika/ })
+const cleaning = (p) => p.getByRole('checkbox', { name: /Završno čišćenje/ })
+const total = (p, value) => p.getByText('Ukupno ' + value, { exact: false }).waitFor()
+
+async function customer(t, overrides = {}) {
+  return setup(t, {
+    '/api/auth/me/': (send) =>
+      send({
+        id: 862,
+        first_name: 'Eva',
+        last_name: 'Test',
+        email: 'eva@example.com',
+        role: 'KORISNIK',
+      }),
+    ...overrides,
+  })
+}
+
+async function restore(p, selection = draft) {
+  await p.goto('/')
+  await p.evaluate((data) => {
+    sessionStorage.setItem('chartit:reservation:5', JSON.stringify(data))
+    sessionStorage.setItem('chartit:reservation:6', 'other')
+  }, selection)
+  await p.goto(path)
+  await people(p).waitFor()
+}
+
+for (const width of [320, 375, 1280]) {
+  test('details hand off the selection once at ' + width + ' px', async (t) => {
+    const p = await customer(t)
+    await p.setViewportSize({ width, height: 730 })
+    await p.goto(detail + dates)
+    await cleaning(p).check()
+    await p.getByText(/185,00/).waitFor()
+    if (width === 375)
+      await p.evaluate(() => {
+        Storage.prototype.setItem = () => {
+          throw new Error('blocked')
+        }
+      })
+    await action(p).click()
+    await total(p, '185,00')
+    assert(await cleaning(p).isChecked())
+    assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width)
+    const first = await day(p, 12).boundingBox()
+    const second = await day(p, 13).boundingBox()
+    assert.equal(first.x === second.x, width === 320)
+    assert(first.height >= 44 && first.width >= 44)
+    await p.reload()
+    await cleaning(p).waitFor()
+    assert(!(await cleaning(p).isChecked()))
+    assert(await action(p).isDisabled())
+  })
+}
+
+test('direct return from login restores only this vessel, sends once and displays the saved total', async (t) => {
+  const calls = []
+  const response = Promise.withResolvers()
+  const p = await customer(t, {
+    [post]: async (send, _, route) => {
+      calls.push(route.request().postDataJSON())
+      await response.promise
+      return send(saved, 201)
+    },
+  })
+  await restore(p)
+  await total(p, '185,00')
+  assert.deepEqual(
+    await p.evaluate(() => [5, 6].map((id) => sessionStorage.getItem('chartit:reservation:' + id))),
+    [null, 'other'],
+  )
+  for (const invalid of ['', '0', '1.5', '5']) {
+    await people(p).fill(invalid)
+    assert(await action(p).isDisabled())
+  }
+  await people(p).fill('4')
+  await action(p).evaluate((b) => {
+    b.click()
+    b.click()
+  })
+  await button(p, /Slanje zahtjeva/).waitFor()
+  assert(await people(p).isDisabled())
+  assert(await cleaning(p).isDisabled())
+  response.resolve()
+  await p.getByRole('heading', { name: 'Zahtjev poslan' }).waitFor()
+  await total(p, '197,50')
+  await p.getByText('Status: Zahtjev').waitFor()
+  assert.deepEqual(calls, [{ ...draft, vessel: 5, number_of_people: 4, expected_total: '185.00' }])
+  await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).click()
+  assert.equal(new URL(p.url()).pathname, '/moje-rezervacije')
+})
+
+test('incomplete and unavailable periods cannot send, stale quotes cannot unlock submission', async (t) => {
+  const calls = []
+  const slow = Promise.withResolvers()
+  const p = await customer(t, {
+    [busy]: (send) => send([{ start_date: '2027-06-14', end_date: '2027-06-17' }]),
+    [quote]: async (send, params) => {
+      calls.push(params.get('services'))
+      if (params.get('end_date') === '2027-06-13') return send({ available: false })
+      if (params.get('services')) await slow.promise
+      return send({ available: true, total: params.get('services') ? '335.00' : '300.00' })
+    },
+  })
+  await p.goto(path)
+  assert(await day(p, 4).isDisabled())
+  assert(await day(p, 15).isDisabled())
+  await day(p, 12).click()
+  assert(await day(p, 17).isDisabled())
+  assert(await action(p).isDisabled())
+  assert.deepEqual(calls, [])
+  await day(p, 13).click()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert(await action(p).isDisabled())
+  await button(p, /Datum povrata/).click()
+  await day(p, 14).click()
+  await total(p, '300,00')
+  const started = p.waitForRequest(/reservation-quotes.*services=1/)
+  await cleaning(p).check()
+  await started
+  assert(await action(p).isDisabled())
+  await cleaning(p).uncheck()
+  slow.resolve()
+  await total(p, '300,00')
+  assert.deepEqual(calls, ['', '', '1', ''])
+})
+
+test('period conflict refreshes the calendar and preserves services and passengers', async (t) => {
+  let occupied = false
+  let body
+  const p = await customer(t, {
+    [busy]: (send) => send(occupied ? [draft] : []),
+    [post]: (send, _, route) => {
+      if (occupied) {
+        body = route.request().postDataJSON()
+        return send(saved, 201)
+      }
+      occupied = true
+      return send({ code: 'period_unavailable', detail: 'Zauzeto.' }, 409)
+    },
+  })
+  await restore(p)
+  await people(p).fill('3')
+  await action(p).click()
+  await p.getByText(/Termin je u međuvremenu zauzet/).waitFor()
+  await button(p, /12.*Zauzeto/).waitFor()
+  assert(await day(p, 12).isDisabled())
+  assert(await cleaning(p).isChecked())
+  assert.equal(await people(p).inputValue(), '3')
+  assert(await action(p).isDisabled())
+  await day(p, 13).click()
+  await day(p, 14).click()
+  await action(p).click()
+  await p.getByText('Zahtjev poslan').waitFor()
+  assert.deepEqual(body, {
+    vessel: 5,
+    start_date: '2027-06-13',
+    end_date: '2027-06-14',
+    services: [1],
+    number_of_people: 3,
+    expected_total: '185.00',
+  })
+})
+
+test('each price change requires explicit approval, editing the selection discards that price', async (t) => {
+  const totals = []
+  const p = await customer(t, {
+    [post]: (send, _, route) => {
+      totals.push(route.request().postDataJSON().expected_total)
+      if (totals.length === 3) return send(saved, 201)
+      return send(
+        {
+          code: 'price_changed',
+          detail: 'Nova cijena',
+          new_total: totals.length === 1 ? '205.50' : '222.00',
+        },
+        409,
+      )
+    },
+  })
+  await restore(p)
+  await action(p).click()
+  await total(p, '205,50')
+  await people(p).press('Enter')
+  assert.deepEqual(totals, ['185.00'])
+  await button(p, /Potvrdi iznos/).click()
+  await total(p, '222,00')
+  await cleaning(p).uncheck()
+  await total(p, '150,00')
+  await action(p).click()
+  await p.getByText('Zahtjev poslan').waitFor()
+  assert.deepEqual(totals, ['185.00', '205.50', '150.00'])
+})
+
+test('server validation focuses the first invalid input and renders field and form errors', async (t) => {
+  const p = await customer(t, {
+    [post]: (send) =>
+      send(
+        {
+          code: 'invalid',
+          detail: 'Greška',
+          errors: {
+            number_of_people: ['Smanjite broj putnika.'],
+            services: ['Provjerite usluge.'],
+            non_field_errors: ['Provjerite obrazac.'],
+          },
+        },
+        400,
+      ),
+  })
+  await restore(p)
+  await action(p).click()
+  for (const message of ['Smanjite broj putnika.', 'Provjerite usluge.', 'Provjerite obrazac.'])
+    await p.getByText(message).waitFor()
+  assert(await people(p).evaluate((el) => el === document.activeElement))
+})
+
+test('a failed service lookup keeps the draft until retry and unavailable services require review', async (t) => {
+  let failed = true
+  const p = await customer(t, {
+    '/api/vessels/5/services/': (send) => (failed ? send({}, 500) : send([service])),
+  })
+  await restore(p, { ...draft, services: [1, 93] })
+  assert(await action(p).isDisabled())
+  failed = false
+  await button(p, 'Pokušaj ponovno').click()
+  await p.getByText(/Odabrana usluga više nije dostupna/).waitFor()
+  assert(await action(p).isDisabled())
+  assert(await cleaning(p).isChecked())
+  await button(p, 'Ukloni nedostupne usluge').click()
+  await total(p, '185,00')
+})
+
+test('a quote validation error stays with the date and a corrected period gets a new total', async (t) => {
+  const p = await customer(t, {
+    [quote]: (send, params) =>
+      params.get('end_date') === draft.end_date
+        ? send(
+            { code: 'invalid', detail: 'Greška', errors: { end_date: ['Povrat nije moguć.'] } },
+            400,
+          )
+        : send({ available: true, total: '335.00' }),
+  })
+  await restore(p)
+  await p.getByText('Povrat nije moguć.').waitFor()
+  const end = button(p, /Datum povrata/)
+  assert.equal(await end.getAttribute('aria-invalid'), 'true')
+  await end.click()
+  assert(await action(p).isDisabled())
+  await day(p, 14).click()
+  await total(p, '335,00')
+  assert.equal(await p.getByText('Povrat nije moguć.').count(), 0)
+})
+
+test('missing vessel and invalid route never open a form', async (t) => {
+  const p = await customer(t, { '/api/vessels/5/': (send) => send({}, 404) })
+  for (const url of [path, '/plovila/bad/rezervacija']) {
+    await p.goto(url)
+    await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+    assert.equal(await action(p).count(), 0)
+  }
+})
+
+for (const failure of ['network', 'server']) {
+  test(
+    'uncertain ' + failure + ' result points to reservations without automatic retries',
+    async (t) => {
+      let calls = 0
+      const p = await customer(t, {
+        [post]: (send, _, route) => {
+          calls++
+          return failure === 'network' ? route.abort() : send({}, 500)
+        },
+      })
+      await restore(p)
+      await action(p).click()
+      const alert = p.getByRole('alert').filter({ hasText: 'Prije ponovnog slanja' })
+      await alert.getByRole('link', { name: 'Moje rezervacije' }).click()
+      assert.equal(calls, 1)
+    },
+  )
+}
