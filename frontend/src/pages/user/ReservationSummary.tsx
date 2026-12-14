@@ -17,7 +17,7 @@ export function PriceBreakdown({
   services,
   itemize,
 }: {
-  quote: Quote
+  quote: Quote | null
   services: VesselService[]
   itemize: boolean
 }) {
@@ -26,15 +26,21 @@ export function PriceBreakdown({
       <dl className={styles.breakdown} aria-label="Stavke iznosa">
         <div>
           <dt>
-            Najam · {rentalDays(quote.days)} × <span>{formatPrice(quote.daily_price)}</span>
+            Najam
+            {quote && (
+              <>
+                {' '}
+                · {rentalDays(quote.days)} × <span>{formatPrice(quote.daily_price)}</span>
+              </>
+            )}
           </dt>
-          <dd>{formatPrice(rentalAmount(quote))}</dd>
+          <dd>{quote ? formatPrice(rentalAmount(quote)) : '—'}</dd>
         </div>
-        {itemize ? (
+        {!quote || itemize ? (
           services.map((service) => (
             <div key={service.id}>
               <dt>{service.name}</dt>
-              <dd>{formatPrice(service.price)}</dd>
+              <dd>{quote ? formatPrice(service.price) : '—'}</dd>
             </div>
           ))
         ) : (

@@ -96,10 +96,74 @@ test('mobile calendar folds after a full selection and can be reopened to change
   assert.equal(await day(p, 27).count(), 0)
 })
 
-test('breakdown itemizes matching prices and uses the quote when the catalogue lags', async (t) => {
+for (const width of [375, 1280]) {
+  test(
+    'service stays in place at the bottom during a quote update at ' + width + ' px',
+    async (t) => {
+      const refresh = Promise.withResolvers()
+      const p = await customer(t, {
+        [quote]: async (send, params) => {
+          const selected = params.get('services')
+          if (!selected) await refresh.promise
+          return send({
+            available: true,
+            days: 1,
+            daily_price: '150.00',
+            services_total: selected ? '35.00' : '0.00',
+            total: selected ? '185.00' : '150.00',
+          })
+        },
+      })
+      await p.setViewportSize({ width, height: 640 })
+      await restore(p)
+      await total(p, '185,00')
+      await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+      const position = () => cleaning(p).evaluate((el) => el.getBoundingClientRect().top)
+      const before = await position()
+      await cleaning(p).uncheck()
+      await p.getByText('Izračun iznosa…').waitFor()
+      const during = await position()
+      assert(await p.getByText('Termin je dostupan.').isVisible())
+      assert(await action(p).isDisabled())
+      refresh.resolve()
+      await total(p, '150,00')
+      assert.equal(during, before)
+      assert.equal(await position(), before)
+    },
+  )
+}
+
+test('a service update can revoke availability for the same dates', async (t) => {
   const p = await customer(t, {
-    '/api/vessels/5/services/': (send) =>
-      send([service, { id: 42, name: 'Ručnici', price: '20.50' }]),
+    [quote]: (send, params) =>
+      send(
+        params.get('services')
+          ? { available: false }
+          : {
+              available: true,
+              days: 1,
+              daily_price: '150.00',
+              services_total: '0.00',
+              total: '150.00',
+            },
+      ),
+  })
+  await restore(p, { ...draft, services: [] })
+  await total(p, '150,00')
+  await cleaning(p).check()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+  assert(await action(p).isDisabled())
+})
+
+test('breakdown itemizes matching prices and uses the quote when the catalogue lags', async (t) => {
+  const refresh = Promise.withResolvers()
+  let delayRefresh = false
+  const p = await customer(t, {
+    '/api/vessels/5/services/': async (send) => {
+      if (delayRefresh) await refresh.promise
+      return send([service, { id: 42, name: 'Ručnici', price: '20.50' }])
+    },
     [quote]: (send, params) => {
       const both = params.get('services') === '1,42'
       return send({
@@ -122,7 +186,14 @@ test('breakdown itemizes matching prices and uses the quote when the catalogue l
       .then((values) => values.map((value) => value.split(/\s/)[0])),
     ['300,45', '35,00', '20,50'],
   )
+  delayRefresh = true
+  const refreshing = p.waitForRequest('**/api/vessels/5/services/')
   await p.getByRole('checkbox', { name: /Ručnici/ }).uncheck()
+  await refreshing
+  await p.getByText('Izračun iznosa…').waitFor()
+  assert(await p.getByText('Termin je dostupan.').isVisible())
+  assert(await action(p).isDisabled())
+  refresh.resolve()
   await total(p, '339,45')
   assert.match(await lines.innerText(), /39,00/)
   assert.equal(await p.getByText(/35,00/).count(), 0)

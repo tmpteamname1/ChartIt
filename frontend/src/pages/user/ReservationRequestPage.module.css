@@ -32,13 +32,22 @@
   font-size: var(--mantine-font-size-sm);
 }
 .choice {
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
-  padding-inline: var(--mantine-spacing-sm);
+  position: relative;
+  margin-inline: -8px;
+  padding-inline: 8px;
 }
-.choice:has(input:checked) {
-  border-color: var(--mantine-color-blue-3);
-  background: var(--mantine-color-blue-0);
+.choice:has(input:enabled) .service,
+.choice input:enabled {
+  cursor: pointer;
+}
+/* Extend the label across the padding while keeping the checkbox directly clickable. */
+.service::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.control {
+  z-index: 1;
 }
 .service {
   display: flex;
@@ -46,7 +55,6 @@
   justify-content: space-between;
   min-height: 44px;
   gap: 8px;
-  cursor: pointer;
 }
 .service span + span,
 .breakdown span,

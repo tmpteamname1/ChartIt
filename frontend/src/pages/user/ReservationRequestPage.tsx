@@ -169,7 +169,7 @@ function ServiceChoices({
       key={service.id}
       checked={ids.includes(service.id)}
       className={styles.choice}
-      classNames={{ label: styles.service }}
+      classNames={{ inner: styles.control, label: styles.service }}
       styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
       aria-invalid={invalid}
       label={
@@ -206,8 +206,11 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     end_date: draft?.end_date ?? '',
   })
   const [ids, setIds] = useState(draft?.services ?? [])
+  const [keepAvailability, setKeepAvailability] = useState(false)
   const [people, setPeople] = useState('1')
   const form = useRef<HTMLFormElement>(null)
+  const summary = useRef<HTMLDivElement>(null)
+  const [minSummaryHeight, setMinSummaryHeight] = useState(0)
   const sending = useRef(false)
 
   useEffect(() => {
@@ -282,13 +285,14 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
   const peopleError = validPeople
     ? fields?.number_of_people?.join(' ')
     : `Unesite cijeli broj od 1 do ${max_people}.`
-  const ready =
-    canQuote &&
-    quote.isSuccess &&
-    quote.fetchStatus === 'idle' &&
-    busy.fetchStatus === 'idle' &&
-    services.fetchStatus === 'idle'
+  const quoteReady =
+    canQuote && quote.isSuccess && quote.fetchStatus === 'idle' && busy.fetchStatus === 'idle'
+  const ready = quoteReady && services.fetchStatus === 'idle'
   const available = ready && quote.data.available
+  const checking = canQuote && !ready && !quote.isError
+  // Only the label survives a service change. Prices and submission still require a fresh quote.
+  const showAvailable = quoteReady ? quote.data.available : checking && keepAvailability
+  if (keepAvailability && !checking) setKeepAvailability(false)
   const offeredTotal =
     changed && canQuote && quote.isSuccess && quote.data.available ? newTotal : null
   // A repeated submission clears the price_changed error before the response arrives.
@@ -365,20 +369,22 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                   endError={fields?.end_date?.join(' ')}
                   onChange={(next) => {
                     submit.reset()
+                    setMinSummaryHeight(0)
+                    setKeepAvailability(false)
                     setPeriod(next)
                   }}
                 />
               )}
-              {ready &&
-                (available ? (
-                  <Text role="status" c="teal.8" fw={600}>
-                    Termin je dostupan.
-                  </Text>
-                ) : (
-                  <Alert role="alert" color="red">
-                    Termin nije dostupan. Odaberite drugi termin.
-                  </Alert>
-                ))}
+              {(checking || available) && (
+                <Text role="status" c={showAvailable ? 'teal.8' : 'dimmed'} fw={600}>
+                  {showAvailable ? 'Termin je dostupan.' : 'Provjera termina…'}
+                </Text>
+              )}
+              {ready && !available && (
+                <Alert role="alert" color="red">
+                  Termin nije dostupan. Odaberite drugi termin.
+                </Alert>
+              )}
             </Stack>
             <Stack gap="lg">
               <div>
@@ -429,6 +435,14 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                       }
                       onChange={(next) => {
                         if (!overlap) submit.reset()
+                        // Keep the viewport anchored when removing rows at the bottom of the page.
+                        const rect = summary.current?.getBoundingClientRect()
+                        if (rect) {
+                          setMinSummaryHeight(
+                            Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
+                          )
+                        }
+                        setKeepAvailability(showAvailable)
                         setIds(next)
                       }}
                     />
@@ -493,38 +507,52 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               slanje zahtjeva.
             </Alert>
           )}
-          <Paper className={styles.summary} bg="blue.0" p="md">
-            <Stack gap="xs" aria-live="polite">
-              {showBreakdown && (
-                <PriceBreakdown quote={quote.data} services={selected} itemize={!stalePrices} />
-              )}
-              <Text className={styles.total} size="xl" fw={700} c="blue.9">
-                Ukupno <span>{total ? formatPrice(total) : '—'}</span>
-              </Text>
-              <Text c="gray.7" size="sm">
-                {total
-                  ? '(izračun poslužitelja)'
-                  : canQuote && !ready && !quote.isError
-                    ? 'Izračun iznosa…'
-                    : 'Iznos se prikazuje za dostupan termin.'}
-              </Text>
-            </Stack>
-            <Button
-              type={changed ? 'button' : 'submit'}
-              onClick={changed ? send : undefined}
-              disabled={!canSubmit}
-              size="md"
-              mih={44}
-              className={styles.submit}
-              leftSection={submit.isPending && <Loader size="sm" />}
-            >
-              {submit.isPending
-                ? 'Slanje zahtjeva…'
-                : changed
-                  ? 'Potvrdi iznos i pošalji'
-                  : 'Pošalji zahtjev'}
-            </Button>
-          </Paper>
+          <div
+            ref={summary}
+            style={{ minHeight: checking || showBreakdown ? minSummaryHeight : 0 }}
+          >
+            <Paper className={styles.summary} bg="blue.0" p="md">
+              <Stack gap="xs" aria-live="polite">
+                {(showBreakdown || (checking && !total)) && (
+                  <PriceBreakdown
+                    quote={showBreakdown ? quote.data : null}
+                    services={selected}
+                    itemize={!stalePrices}
+                  />
+                )}
+                <Text className={styles.total} size="xl" fw={700} c="blue.9">
+                  Ukupno{' '}
+                  {checking && !total ? (
+                    <Text component="span" c="gray.7" size="sm">
+                      Izračun iznosa…
+                    </Text>
+                  ) : (
+                    <span>{total ? formatPrice(total) : '—'}</span>
+                  )}
+                </Text>
+                {!total && !checking && (
+                  <Text c="gray.7" size="sm">
+                    Iznos se prikazuje za dostupan termin.
+                  </Text>
+                )}
+              </Stack>
+              <Button
+                type={changed ? 'button' : 'submit'}
+                onClick={changed ? send : undefined}
+                disabled={!canSubmit}
+                size="md"
+                mih={44}
+                className={styles.submit}
+                leftSection={submit.isPending && <Loader size="sm" />}
+              >
+                {submit.isPending
+                  ? 'Slanje zahtjeva…'
+                  : changed
+                    ? 'Potvrdi iznos i pošalji'
+                    : 'Pošalji zahtjev'}
+              </Button>
+            </Paper>
+          </div>
         </Stack>
       </fieldset>
     </form>
