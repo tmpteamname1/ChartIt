@@ -23,7 +23,7 @@ export function saveReservationDraft({ vessel, start_date, end_date, services = 
   )
 }
 
-function parseReservationDraft(value: unknown, today?: string): ReservationDraft | null {
+export function parseReservationDraft(value: unknown, today?: string): ReservationDraft | null {
   if (!value || typeof value !== 'object') return null
   const { start_date, end_date, services } = value as Record<string, unknown>
   if (

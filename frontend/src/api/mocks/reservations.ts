@@ -440,12 +440,12 @@ function confirmedDailyPrice(
     invalid('expected_total', 'Unesite ispravan iznos s najviše dvije decimale.')
   }
 
+  // Match the quote inputs: changing passenger count does not change the price.
   const bookingKey = JSON.stringify([
     customer.email.toLowerCase(),
     vessel.id,
     data.start_date,
     data.end_date,
-    data.number_of_people,
     services.map(({ id }) => id).sort((a, b) => a - b),
   ])
   const quotedRate = vessel.daily_price
