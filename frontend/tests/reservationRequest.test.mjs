@@ -281,6 +281,57 @@ test('each price change requires explicit approval, editing the selection discar
   assert.deepEqual(totals, ['185.00', '205.50', '150.00'])
 })
 
+test('changing passengers after a price conflict keeps the new price and requires confirmation', async (t) => {
+  const requests = []
+  const refresh = Promise.withResolvers()
+  let quotes = 0
+  const p = await customer(t, {
+    [quote]: async (send) => {
+      quotes++
+      if (quotes > 1) await refresh.promise
+      // The public quote can still lag behind the price returned at submission.
+      return send({
+        available: true,
+        days: 1,
+        daily_price: '150.00',
+        services_total: '35.00',
+        total: '185.00',
+      })
+    },
+    [post]: (send, _, route) => {
+      requests.push(route.request().postDataJSON())
+      if (requests.length === 1) {
+        return send({ code: 'price_changed', detail: 'Nova cijena', new_total: '205.50' }, 409)
+      }
+      return send({ ...saved, total_price: '205.50' }, 201)
+    },
+  })
+  await restore(p)
+  await people(p).fill('2')
+  await action(p).click()
+  await total(p, '205,50')
+  await people(p).fill('3')
+  assert(await button(p, /Potvrdi iznos/).isDisabled())
+  refresh.resolve()
+  await p.getByText('Termin je dostupan.').waitFor()
+  await people(p).fill('')
+  assert(await button(p, /Potvrdi iznos/).isDisabled())
+  await people(p).fill('3')
+  await people(p).press('Enter')
+  await total(p, '205,50')
+  assert.equal(quotes, 2)
+  assert.equal(requests.length, 1)
+  await button(p, /Potvrdi iznos/).click()
+  await p.getByText('Zahtjev poslan').waitFor()
+  assert.deepEqual(
+    requests.map(({ number_of_people, expected_total }) => [number_of_people, expected_total]),
+    [
+      [2, '185.00'],
+      [3, '205.50'],
+    ],
+  )
+})
+
 test('server validation focuses the first invalid input and renders field and form errors', async (t) => {
   const p = await customer(t, {
     [post]: (send) =>

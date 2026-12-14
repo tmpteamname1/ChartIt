@@ -139,7 +139,10 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
       }
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.code === 'period_unavailable') {
+      if (!(error instanceof ApiError)) return
+      if (error.code === 'price_changed') {
+        void client.invalidateQueries({ queryKey: reservationKeys.quotes(id) })
+      } else if (error.code === 'period_unavailable') {
         clearPeriod()
         void client.invalidateQueries({ queryKey: reservationKeys.quotes(id), refetchType: 'none' })
         void client.invalidateQueries({ queryKey: reservationKeys.busyPeriods(id) })
@@ -286,17 +289,19 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     busy.fetchStatus === 'idle' &&
     services.fetchStatus === 'idle'
   const available = ready && quote.data.available
+  const offeredTotal =
+    changed && canQuote && quote.isSuccess && quote.data.available ? newTotal : null
   // A repeated submission clears the price_changed error before the response arrives.
   // Keep the accepted amount visible, even if the cached quote still has the old price.
   const total = submit.isPending
     ? submit.variables.expected_total
-    : available
-      ? changed
-        ? newTotal
-        : quote.data.total
-      : null
+    : changed
+      ? offeredTotal
+      : available
+        ? quote.data.total
+        : null
   const showBreakdown = available && !changed && total === quote.data.total
-  const canSubmit = !!total && validPeople && !submit.isPending
+  const canSubmit = available && !!total && validPeople && !submit.isPending
   const uncertain = submit.isError && (!error || error.status >= 500)
 
   function send() {
@@ -400,7 +405,8 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                 error={peopleError}
                 aria-invalid={!!peopleError}
                 onChange={(event) => {
-                  if (!overlap) submit.reset()
+                  // Passenger count does not affect the quote or the pending price confirmation.
+                  if (!overlap && !changed) submit.reset()
                   setPeople(event.currentTarget.value)
                 }}
               />
@@ -481,9 +487,9 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               </Alert>
             )
           )}
-          {newTotal && available && (
+          {offeredTotal && (
             <Alert color="orange" role="alert" tabIndex={-1} data-feedback>
-              Cijena se promijenila. Potvrdite novi iznos od {formatPrice(newTotal)} za ponovno
+              Cijena se promijenila. Potvrdite novi iznos od {formatPrice(offeredTotal)} za ponovno
               slanje zahtjeva.
             </Alert>
           )}
