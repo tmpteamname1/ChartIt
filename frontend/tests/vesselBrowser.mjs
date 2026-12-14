@@ -10,7 +10,7 @@ export const detail = '/plovila/5'
 export const dates = '?start_date=2027-06-12&end_date=2027-06-13'
 export const service = { id: 1, name: 'Završno čišćenje', price: '35.00' }
 export const tiles = 'https://tile.openstreetmap.org/**'
-export const serveTile = (route) =>
+const serveTile = (route) =>
   route.fulfill({
     contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
