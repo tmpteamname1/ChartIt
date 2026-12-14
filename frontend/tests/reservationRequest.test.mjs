@@ -54,16 +54,79 @@ for (const width of [320, 375, 1280]) {
     assert(await cleaning(p).isChecked())
     assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width)
+    if (width < 768) {
+      assert.equal(await day(p, 12).count(), 0)
+      await button(p, /Promijeni termin/).click()
+    }
     const first = await day(p, 12).boundingBox()
     const second = await day(p, 13).boundingBox()
     assert.equal(first.x === second.x, width === 320)
     assert(first.height >= 44 && first.width >= 44)
+    if (width < 768) {
+      await button(p, /Sakrij kalendar/).click()
+      await total(p, '185,00')
+      assert(await cleaning(p).isChecked())
+    }
     await p.reload()
     await cleaning(p).waitFor()
     assert(!(await cleaning(p).isChecked()))
     assert(await action(p).isDisabled())
   })
 }
+
+test('mobile calendar folds after a full selection and can be reopened to change the return', async (t) => {
+  const p = await customer(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto(path)
+  await day(p, 26).click()
+  await day(p, 27).click()
+  const toggle = button(p, /Promijeni termin/)
+  await toggle.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert(
+    await toggle.evaluate(
+      (el) => document.activeElement === el && el.getBoundingClientRect().top >= 60,
+    ),
+  )
+  await toggle.click()
+  await button(p, /Datum povrata/).click()
+  await day(p, 28).click()
+  await total(p, '150,00')
+  assert.match(await toggle.innerText(), /28\./)
+  assert.equal(await day(p, 27).count(), 0)
+})
+
+test('breakdown itemizes matching prices and uses the quote when the catalogue lags', async (t) => {
+  const p = await customer(t, {
+    '/api/vessels/5/services/': (send) =>
+      send([service, { id: 42, name: 'Ručnici', price: '20.50' }]),
+    [quote]: (send, params) => {
+      const both = params.get('services') === '1,42'
+      return send({
+        available: true,
+        days: 3,
+        daily_price: '100.15',
+        services_total: both ? '55.50' : '39.00',
+        total: both ? '355.95' : '339.45',
+      })
+    },
+  })
+  await restore(p, { ...draft, end_date: '2027-06-15', services: [1, 42] })
+  const lines = p.getByLabel('Stavke iznosa')
+  await total(p, '355,95')
+  assert.match(await lines.innerText(), /3 dana × 100,15/)
+  assert.deepEqual(
+    await lines
+      .locator('dd')
+      .allTextContents()
+      .then((values) => values.map((value) => value.split(/\s/)[0])),
+    ['300,45', '35,00', '20,50'],
+  )
+  await p.getByRole('checkbox', { name: /Ručnici/ }).uncheck()
+  await total(p, '339,45')
+  assert.match(await lines.innerText(), /39,00/)
+  assert.equal(await p.getByText(/35,00/).count(), 0)
+})
 
 test('direct return from login restores only this vessel, sends once and displays the saved total', async (t) => {
   const calls = []
@@ -111,7 +174,13 @@ test('incomplete and unavailable periods cannot send, stale quotes cannot unlock
       calls.push(params.get('services'))
       if (params.get('end_date') === '2027-06-13') return send({ available: false })
       if (params.get('services')) await slow.promise
-      return send({ available: true, total: params.get('services') ? '335.00' : '300.00' })
+      return send({
+        available: true,
+        days: 2,
+        daily_price: '150.00',
+        services_total: params.get('services') ? '35.00' : '0.00',
+        total: params.get('services') ? '335.00' : '300.00',
+      })
     },
   })
   await p.goto(path)
@@ -176,9 +245,11 @@ test('period conflict refreshes the calendar and preserves services and passenge
 
 test('each price change requires explicit approval, editing the selection discards that price', async (t) => {
   const totals = []
+  const repeated = Promise.withResolvers()
   const p = await customer(t, {
-    [post]: (send, _, route) => {
+    [post]: async (send, _, route) => {
       totals.push(route.request().postDataJSON().expected_total)
+      if (totals.length === 2) await repeated.promise
       if (totals.length === 3) return send(saved, 201)
       return send(
         {
@@ -191,11 +262,17 @@ test('each price change requires explicit approval, editing the selection discar
     },
   })
   await restore(p)
+  await p.getByText(/Najam · 1 dan/).waitFor()
   await action(p).click()
   await total(p, '205,50')
+  assert.equal(await p.getByText(/Najam ·/).count(), 0)
   await people(p).press('Enter')
   assert.deepEqual(totals, ['185.00'])
   await button(p, /Potvrdi iznos/).click()
+  await button(p, /Slanje zahtjeva/).waitFor()
+  await total(p, '205,50')
+  assert.equal(await p.getByText(/Najam ·/).count(), 0)
+  repeated.resolve()
   await total(p, '222,00')
   await cleaning(p).uncheck()
   await total(p, '150,00')
@@ -251,7 +328,13 @@ test('a quote validation error stays with the date and a corrected period gets a
             { code: 'invalid', detail: 'Greška', errors: { end_date: ['Povrat nije moguć.'] } },
             400,
           )
-        : send({ available: true, total: '335.00' }),
+        : send({
+            available: true,
+            days: 2,
+            daily_price: '150.00',
+            services_total: '35.00',
+            total: '335.00',
+          }),
   })
   await restore(p)
   await p.getByText('Povrat nije moguć.').waitFor()

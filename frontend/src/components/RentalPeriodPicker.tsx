@@ -1,6 +1,6 @@
 import { ActionIcon, Group, Text, UnstyledButton } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import { IconArrowBackUp, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { useId, useState } from 'react'
 import type { BusyPeriod } from '../api/reservations'
 import { formatDate, formatDateRange } from '../utils/format'
@@ -150,10 +150,12 @@ export function RentalPeriodPicker({
           const isReturn = returning && date > start
           const crossesBooking =
             isReturn && Boolean(conflict({ start_date: start, end_date: date }, busy))
-          const returnOnly = isReturn && occupied && !crossesBooking
           const outside = date < today || date > limit || (date === limit && !returning)
           const disabled = outside || (isReturn ? crossesBooking : occupied)
           const activeSelection = !overlap && (date === start || (date > start && date <= end))
+          const inRange = activeSelection && date !== start && date !== end
+          const returnOnly =
+            isReturn && !disabled && !activeSelection && (occupied || date === limit)
           let status = 'Dostupno'
           if (outside) status = 'Nedostupno'
           else if (returnOnly) status = 'Samo povrat'
@@ -169,20 +171,31 @@ export function RentalPeriodPicker({
               style={i === 0 ? { gridColumnStart: ((first.getUTCDay() + 6) % 7) + 1 } : undefined}
               disabled={disabled}
               aria-label={formatDate(date) + ' · ' + status}
+              aria-current={date === today ? 'date' : undefined}
               aria-pressed={activeSelection}
+              data-in-range={inRange}
+              data-return-only={returnOnly}
+              title={returnOnly ? status : undefined}
               data-busy={!outside && occupied && !returnOnly && !activeSelection}
               onClick={() => select(date)}
             >
               {i + 1}
+              {!narrow && returnOnly && <IconArrowBackUp size={16} stroke={2.25} aria-hidden />}
               <span>. {first.getUTCMonth() + 1}.</span>
               <span>{status}</span>
             </UnstyledButton>
           )
         })}
       </div>
-      <Group gap="sm" fz="sm">
-        <span className={styles.busy}>{!narrow && '× '}Zauzeto</span>
+      <Group gap="md" fz="sm">
+        <span className={styles.busy}>Zauzeto</span>
         <span className={styles.selected}>Odabrani termin</span>
+        {!narrow && returning && (
+          <span className={styles.returnLegend}>
+            <IconArrowBackUp size={16} stroke={2.25} aria-hidden />
+            Samo povrat
+          </span>
+        )}
       </Group>
       <Text size="sm" c="dimmed">
         Dan povrata može biti dan preuzimanja sljedećeg najma.

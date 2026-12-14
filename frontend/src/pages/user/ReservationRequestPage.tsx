@@ -3,16 +3,26 @@ import {
   Button,
   Checkbox,
   Container,
-  Divider,
   Group,
   Loader,
+  Paper,
   Stack,
   Text,
   TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core'
+import { useMediaQuery } from '@mantine/hooks'
+import {
+  IconCalendarEvent,
+  IconChevronDown,
+  IconChevronUp,
+  IconMapPin,
+  IconSailboat,
+  IconUsers,
+} from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
@@ -21,15 +31,14 @@ import {
   getBusyPeriods,
   getQuote,
   getVesselServices,
-  RESERVATION_STATUS_LABELS,
   reservationKeys,
-  type MyReservation,
   type VesselService,
 } from '../../api/reservations'
 import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
+import { servicePricesMatch } from '../../utils/quote'
 import { conflict, todayInZagreb } from '../../utils/rentalPeriod'
 import {
   clearReservationDraft,
@@ -37,31 +46,73 @@ import {
   readReservationDraft,
 } from '../../utils/reservationDraft'
 import { LoadError } from '../public/LoadError'
+import { Confirmation, PriceBreakdown } from './ReservationSummary'
 import styles from './ReservationRequestPage.module.css'
 
-function Confirmation({ reservation }: { reservation: MyReservation }) {
-  const title = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    title.current?.focus()
-    window.scrollTo({ top: 0 })
-  }, [])
+function RequestCalendar({
+  collapsible,
+  onChange,
+  ...picker
+}: ComponentProps<typeof RentalPeriodPicker> & { collapsible: boolean }) {
+  const mobile = useMediaQuery('(max-width: 47.99em)')
+  const [expanded, setExpanded] = useState(false)
+  const panelId = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  const showToggle = mobile && collapsible
+  const collapsed = showToggle && !expanded
+
+  // Selecting a date near the end of the long list removes the focused button.
+  useLayoutEffect(() => {
+    if (restoreFocus.current && collapsed) {
+      toggle.current?.focus({ preventScroll: true })
+      toggle.current?.scrollIntoView({ block: 'nearest' })
+    }
+    restoreFocus.current = false
+  }, [collapsed, picker.value])
+
   return (
-    <Stack align="start">
-      <Title ref={title} tabIndex={-1}>
-        Zahtjev poslan
-      </Title>
-      <Text fw={600}>
-        {reservation.vessel.name} · {formatDateRange(reservation.start_date, reservation.end_date)}
-      </Text>
-      <Text>Status: {RESERVATION_STATUS_LABELS[reservation.status]}</Text>
-      <Text>Tvrtka treba potvrditi rezervaciju. O odluci ćemo vas obavijestiti e-poštom.</Text>
-      <Text size="xl" fw={700}>
-        Ukupno {formatPrice(reservation.total_price)}
-      </Text>
-      <Button component={Link} to="/moje-rezervacije" size="md" mih={44}>
-        Moje rezervacije
-      </Button>
-    </Stack>
+    <>
+      {showToggle && (
+        <UnstyledButton
+          ref={toggle}
+          className={styles.toggle}
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <IconCalendarEvent className={styles.icon} aria-hidden />
+          <span>
+            <strong>{formatDateRange(picker.value.start_date, picker.value.end_date)}</strong>
+            <Text component="span" size="sm" c="blue.8">
+              {expanded ? 'Sakrij kalendar' : 'Promijeni termin'}
+            </Text>
+          </span>
+          {expanded ? (
+            <IconChevronUp size={18} aria-hidden />
+          ) : (
+            <IconChevronDown size={18} aria-hidden />
+          )}
+        </UnstyledButton>
+      )}
+      <div id={panelId} hidden={collapsed}>
+        {!collapsed && (
+          <RentalPeriodPicker
+            {...picker}
+            onChange={(next) => {
+              restoreFocus.current = !!next.end_date
+              setExpanded(false)
+              onChange(next)
+            }}
+          />
+        )}
+      </div>
+      {collapsed && (
+        <Text size="sm" c="dimmed">
+          Dan povrata može biti dan preuzimanja sljedećeg najma.
+        </Text>
+      )}
+    </>
   )
 }
 
@@ -101,24 +152,29 @@ function ServiceChoices({
   services,
   ids,
   invalid,
+  hideSelectedPrices,
   onChange,
 }: {
   services: VesselService[]
   ids: number[]
   invalid: boolean
+  hideSelectedPrices: boolean
   onChange: (ids: number[]) => void
 }) {
   return services.map((service) => (
     <Checkbox
       key={service.id}
       checked={ids.includes(service.id)}
+      className={styles.choice}
       classNames={{ label: styles.service }}
       styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
       aria-invalid={invalid}
       label={
         <>
           <span>{service.name}</span>
-          <span>{formatPrice(service.price)}</span>
+          {!(hideSelectedPrices && ids.includes(service.id)) && (
+            <span>{formatPrice(service.price)}</span>
+          )}
         </>
       }
       onChange={(event) =>
@@ -166,16 +222,13 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     retry: false,
   })
   // Never silently drop a saved choice because of a failed or still refreshing catalogue.
-  const missingService = ids.some((key) => !services.data?.some((service) => service.id === key))
+  const selected = (services.data ?? []).filter((service) => ids.includes(service.id))
+  const missingService = selected.length !== ids.length
 
   const request = { vessel: id, ...period, services: ids }
   const complete = period.start_date >= today && period.end_date > period.start_date
-  const canQuote =
-    complete &&
-    busy.isSuccess &&
-    !conflict(period, busy.data) &&
-    services.isSuccess &&
-    !missingService
+  const validPeriod = complete && busy.isSuccess && !conflict(period, busy.data)
+  const canQuote = validPeriod && services.isSuccess && !missingService
   const quote = useQuery({
     queryKey: reservationKeys.quote(request),
     queryFn: ({ signal }) => getQuote(request, signal),
@@ -184,6 +237,12 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
   })
 
   const submit = useSubmitReservation(id, () => setPeriod({ start_date: '', end_date: '' }))
+  const stalePrices =
+    canQuote && quote.isSuccess && quote.data.available && !servicePricesMatch(quote.data, selected)
+  const refreshServices = services.refetch
+  useEffect(() => {
+    if (stalePrices) void refreshServices()
+  }, [stalePrices, quote.dataUpdatedAt, refreshServices])
 
   useEffect(() => {
     if (!submit.isError) return
@@ -227,7 +286,16 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     busy.fetchStatus === 'idle' &&
     services.fetchStatus === 'idle'
   const available = ready && quote.data.available
-  const total = available ? (changed ? newTotal : quote.data.total) : null
+  // A repeated submission clears the price_changed error before the response arrives.
+  // Keep the accepted amount visible, even if the cached quote still has the old price.
+  const total = submit.isPending
+    ? submit.variables.expected_total
+    : available
+      ? changed
+        ? newTotal
+        : quote.data.total
+      : null
+  const showBreakdown = available && !changed && total === quote.data.total
   const canSubmit = !!total && validPeople && !submit.isPending
   const uncertain = submit.isError && (!error || error.status >= 500)
 
@@ -257,9 +325,12 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
         <Stack gap="lg">
           <div>
             <Title>Zahtjev za rezervaciju</Title>
-            <Text size="lg" fw={600} mt={4}>
-              {vessel.name} · {vessel.company.name}
-            </Text>
+            <Group gap="xs" mt="xs" wrap="nowrap">
+              <IconSailboat className={styles.icon} aria-hidden />
+              <Text size="lg">
+                <strong>{vessel.name}</strong> · {vessel.company.name}
+              </Text>
+            </Group>
           </div>
           <div className={styles.columns}>
             <Stack gap="xs">
@@ -275,7 +346,13 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               ) : busy.isError ? (
                 <LoadError retry={busy.refetch} pending={busy.isFetching} />
               ) : (
-                <RentalPeriodPicker
+                <RequestCalendar
+                  collapsible={
+                    validPeriod &&
+                    !fields?.start_date &&
+                    !fields?.end_date &&
+                    !(ready && !available)
+                  }
                   today={today}
                   busy={busy.data}
                   value={period}
@@ -301,11 +378,17 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
             <Stack gap="lg">
               <div>
                 <Title order={2}>Luka preuzimanja</Title>
-                <Text>{vessel.home_port.name} · matična luka plovila</Text>
+                <Group gap="xs" mt="xs" wrap="nowrap">
+                  <IconMapPin className={styles.icon} aria-hidden />
+                  <Text>
+                    <strong>{vessel.home_port.name}</strong> · matična luka plovila
+                  </Text>
+                </Group>
               </div>
               <TextInput
                 label="Broj putnika"
                 description={formatCapacity(max_people)}
+                leftSection={<IconUsers className={styles.icon} aria-hidden />}
                 size="md"
                 type="number"
                 inputMode="numeric"
@@ -335,6 +418,9 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                       services={services.data}
                       ids={ids}
                       invalid={!!fields?.services}
+                      hideSelectedPrices={
+                        stalePrices || changed || (submit.isPending && !showBreakdown)
+                      }
                       onChange={(next) => {
                         if (!overlap) submit.reset()
                         setIds(next)
@@ -370,7 +456,6 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               </Stack>
             </Stack>
           </div>
-          <Divider />
           {canQuote && quote.isError && !quoteError && (
             <LoadError retry={quote.refetch} pending={quote.isFetching} />
           )}
@@ -402,19 +487,22 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               slanje zahtjeva.
             </Alert>
           )}
-          <Group justify="space-between">
-            <div aria-live="polite">
-              <Text size="xl" fw={700}>
-                Ukupno {total ? formatPrice(total) : '—'}
+          <Paper className={styles.summary} bg="blue.0" p="md">
+            <Stack gap="xs" aria-live="polite">
+              {showBreakdown && (
+                <PriceBreakdown quote={quote.data} services={selected} itemize={!stalePrices} />
+              )}
+              <Text className={styles.total} size="xl" fw={700} c="blue.9">
+                Ukupno <span>{total ? formatPrice(total) : '—'}</span>
               </Text>
-              <Text c="dimmed" size="sm">
+              <Text c="gray.7" size="sm">
                 {total
                   ? '(izračun poslužitelja)'
                   : canQuote && !ready && !quote.isError
                     ? 'Izračun iznosa…'
                     : 'Iznos se prikazuje za dostupan termin.'}
               </Text>
-            </div>
+            </Stack>
             <Button
               type={changed ? 'button' : 'submit'}
               onClick={changed ? send : undefined}
@@ -430,7 +518,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                   ? 'Potvrdi iznos i pošalji'
                   : 'Pošalji zahtjev'}
             </Button>
-          </Group>
+          </Paper>
         </Stack>
       </fieldset>
     </form>
