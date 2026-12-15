@@ -27,7 +27,7 @@ import {
 } from '../../api/reservations'
 import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
-import { formatDateRange, formatDateTime, formatPrice } from '../../utils/format'
+import { formatDateRange, formatPrice } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import { LoadError } from '../public/LoadError'
 import { ReservationBadge } from './ReservationBadge'
@@ -40,7 +40,7 @@ function cancellationReason({ status, picked_up_at }: MyReservation) {
 }
 
 function ReservationSummary({ reservation }: { reservation: MyReservation }) {
-  const { vessel, services, picked_up_at, returned_at } = reservation
+  const { vessel, services } = reservation
   return (
     <Paper withBorder p="md" w="100%">
       <Stack gap="md">
@@ -62,26 +62,6 @@ function ReservationSummary({ reservation }: { reservation: MyReservation }) {
             <dt>Broj putnika</dt>
             <dd>{reservation.number_of_people}</dd>
           </div>
-          <div>
-            <dt>Cijena po danu</dt>
-            <dd>{formatPrice(reservation.daily_price)}</dd>
-          </div>
-          <div>
-            <dt>Datum izrade</dt>
-            <dd>{formatDateTime(reservation.created_at)}</dd>
-          </div>
-          {picked_up_at && (
-            <div>
-              <dt>Plovilo preuzeto</dt>
-              <dd>{formatDateTime(picked_up_at)}</dd>
-            </div>
-          )}
-          {returned_at && (
-            <div>
-              <dt>Plovilo vraćeno</dt>
-              <dd>{formatDateTime(returned_at)}</dd>
-            </div>
-          )}
         </dl>
         <Divider />
         <Stack gap="xs">
@@ -161,7 +141,12 @@ function Reservation({ id }: { id: number }) {
   const client = useQueryClient()
   const query = useQuery({
     queryKey: reservationKeys.myDetail(id),
-    queryFn: ({ signal }) => getMyReservation(id, signal),
+    queryFn: ({ signal }) =>
+      getMyReservation(id, signal).catch((error: unknown) => {
+        // Clear cached details so a later network failure cannot reveal them again.
+        if (isMissing(error) || (error instanceof ApiError && error.status === 403)) return null
+        throw error
+      }),
     retry: false,
   })
   const mutationKey = reservationKeys.myCancel(id)
@@ -183,7 +168,7 @@ function Reservation({ id }: { id: number }) {
       void client.cancelQueries({ queryKey: reservationKeys.my() })
       client.removeQueries({ queryKey: reservationKeys.my(), type: 'inactive' })
       if (updated) {
-        client.setQueryData<MyReservation>(reservationKeys.myDetail(id), (current) =>
+        client.setQueryData<MyReservation | null>(reservationKeys.myDetail(id), (current) =>
           current === booking ? updated : undefined,
         )
       }
@@ -196,14 +181,22 @@ function Reservation({ id }: { id: number }) {
     if (cancel.isSuccess || error) feedback.current?.focus()
   }, [cancel.isSuccess, error])
 
-  if (isMissing(query.error) || isMissing(error)) {
+  const canCancel = !query.isError && query.data?.can_cancel && !cancel.isSuccess
+  if (opened && !canCancel && !pending) setOpened(false)
+
+  if ((query.isSuccess && query.data === null) || isMissing(error)) {
     return <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
   }
   if (query.isPending) return <PageLoader />
 
-  // A confirmed POST is still authoritative if the subsequent read fails.
-  const unavailable = query.error instanceof ApiError && query.error.status < 500
-  const reservation = unavailable ? undefined : query.isError ? cancel.data : query.data
+  // Keep the last known details on transient failures, never on a denied request.
+  const unavailable =
+    query.data === null || (query.error instanceof ApiError && query.error.status < 500)
+  const reservation = unavailable
+    ? undefined
+    : query.isError
+      ? (cancel.data ?? query.data)
+      : query.data
   const conflict = error instanceof ApiError && error.code === 'invalid_status_transition'
   const feedbackMessage =
     cancel.isSuccess || (error && !conflict && reservation?.status === 'CANCELLED') ? (
@@ -225,12 +218,29 @@ function Reservation({ id }: { id: number }) {
           {feedbackMessage}
         </div>
       )}
-      {query.isError && <LoadError retry={query.refetch} pending={query.isFetching} />}
+      {query.isError && (
+        <LoadError
+          retry={query.refetch}
+          pending={query.isFetching}
+          message={
+            reservation
+              ? 'Osvježavanje nije uspjelo. Prikazani su posljednji poznati podaci o rezervaciji.'
+              : undefined
+          }
+        />
+      )}
       {reservation && (
         <>
           <Group gap="sm">
             <Title size="h2">Rezervacija #{reservation.id}</Title>
-            <ReservationBadge status={reservation.status} />
+            <Group gap="xs">
+              <ReservationBadge status={reservation.status} />
+              {reservation.status === 'CONFIRMED' && reservation.picked_up_at && (
+                <Text size="sm" fw={600}>
+                  Plovilo preuzeto
+                </Text>
+              )}
+            </Group>
           </Group>
           {reservation.status_note &&
             (reservation.status === 'REJECTED' || reservation.status === 'CANCELLED') && (
@@ -246,7 +256,11 @@ function Reservation({ id }: { id: number }) {
             <ReservationSummary reservation={reservation} />
             <Stack w={{ base: '100%', sm: 300, md: 340 }} style={{ flexShrink: 0 }}>
               <CompanyContact company={reservation.company} />
-              {reservation.can_cancel && !cancel.isSuccess ? (
+              {query.isError && reservation.can_cancel ? (
+                <Text c="gray.7" size="sm">
+                  Za otkazivanje najprije osvježite podatke.
+                </Text>
+              ) : canCancel ? (
                 <Button
                   color="red.9"
                   variant="outline"
@@ -267,7 +281,7 @@ function Reservation({ id }: { id: number }) {
             </Stack>
           </Flex>
           <Modal
-            opened={opened && (reservation.can_cancel || pending)}
+            opened={opened && (canCancel || pending)}
             onClose={() => setOpened(false)}
             title="Otkazati rezervaciju?"
             styles={{ title: { fontWeight: 700, fontSize: 'var(--mantine-font-size-lg)' } }}
@@ -298,12 +312,9 @@ function Reservation({ id }: { id: number }) {
                   disabled={pending || query.isFetching}
                   leftSection={pending && <Loader size="sm" />}
                   onClick={() => {
-                    if (!reservation.can_cancel || todayInZagreb() >= reservation.start_date) {
-                      setOpened(false)
-                      void query.refetch()
-                      return
+                    if (canCancel && !client.isMutating({ mutationKey })) {
+                      cancel.mutate(reservation)
                     }
-                    if (!client.isMutating({ mutationKey })) cancel.mutate(reservation)
                   }}
                 >
                   {pending ? 'Slanje zahtjeva…' : 'Da, otkaži'}

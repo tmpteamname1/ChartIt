@@ -90,6 +90,7 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   await open(p).waitFor()
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
   const content = await p.getByRole('main').innerText()
+  assert.doesNotMatch(content, /Cijena po danu|Datum izrade/)
   for (const value of [
     '#829',
     'Trogir',
@@ -171,6 +172,57 @@ test('a failed cancellation refreshes the status and requires a new confirmation
   assert(refreshed)
 })
 
+test('a fast device clock cannot override the server allowing cancellation', async (t) => {
+  let booking = reservation
+  let posts = 0
+  const p = await customer(t, {
+    [item]: (send) => send(booking),
+    [cancel]: (send) => {
+      posts++
+      booking = { ...booking, status: 'CANCELLED', can_cancel: false }
+      return send(booking)
+    },
+  })
+  await p.clock.setFixedTime(new Date('2027-06-12T10:00:00Z'))
+  await p.goto(detail)
+  await open(p).click()
+  await button(p, 'Da, otkaži').click()
+  await p.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(posts, 1)
+  await p.getByText('Otkazana', { exact: true }).waitFor()
+})
+
+test('a temporary refresh failure retains details until retry, a 404 hides them', async (t) => {
+  let status = 200
+  const p = await customer(t, {
+    [item]: (send) => send(status === 200 ? reservation : {}, status),
+  })
+  const refresh = () => p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await p.goto(detail)
+  await open(p).click()
+  await button(p, 'Da, otkaži').waitFor()
+  status = 503
+  await refresh()
+  await button(p, 'Pokušaj ponovno').waitFor()
+  assert(await p.getByText(/Prikazani su posljednji poznati podaci/).isVisible())
+  await p.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert(await p.getByText(reservation.company.email).isVisible())
+  assert(await p.getByText(/329,95/).isVisible())
+  assert.equal(await open(p).count(), 0)
+  status = 200
+  await button(p, 'Pokušaj ponovno').click()
+  await open(p).waitFor()
+  assert.equal(await p.getByRole('dialog').count(), 0)
+  status = 404
+  await refresh()
+  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  assert.equal(await p.getByText(reservation.company.email).count(), 0)
+  status = 503
+  await refresh()
+  await button(p, 'Pokušaj ponovno').waitFor()
+  assert.equal(await p.getByText(reservation.company.email).count(), 0)
+})
+
 test('a dialog left open until Zagreb midnight closes without submitting a cancellation', async (t) => {
   let canCancel = true
   let posts = 0
@@ -203,7 +255,16 @@ test('pickup day, collected vessel and terminal states have no cancellation butt
   booking = { ...booking, picked_up_at: '2027-06-05T11:00:00Z' }
   await p.reload()
   await p.getByText(/Otkazivanje nije dostupno nakon preuzimanja/).waitFor()
+  assert(await p.getByText('Plovilo preuzeto', { exact: true }).isVisible())
+  assert.doesNotMatch(await p.getByRole('main').innerText(), /\d{2}:\d{2}/)
   assert.equal(await open(p).count(), 0)
+  booking = { ...booking, status: 'COMPLETED', returned_at: '2027-06-15T10:00:00Z' }
+  await p.reload()
+  await p.getByText('Završeni najam').waitFor()
+  assert.doesNotMatch(
+    await p.getByRole('main').innerText(),
+    /Plovilo preuzeto|Plovilo vraćeno|\d{2}:\d{2}/,
+  )
   booking = {
     ...reservation,
     status: 'CANCELLED',
