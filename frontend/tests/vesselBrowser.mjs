@@ -43,9 +43,12 @@ before(async () => {
         enforce: 'pre',
         load(id) {
           if (!id.replaceAll('\\', '/').endsWith('/src/api/mocks/reservations.ts')) return
-          return `import {apiGet,apiPost} from '../client'
+          return `import {apiGet,apiPost,toQueryString} from '../client'
         export const reservationMock = {
           createReservationRequest: (data) => apiPost('/api/reservation-requests/',data),
+          getMyReservations: (filters, page, signal) => apiGet('/api/my-reservations/'+toQueryString({...filters,page}),signal),
+          getMyReservation: (id, signal) => apiGet('/api/my-reservations/'+id+'/',signal),
+          cancelMyReservation: (id) => apiPost('/api/my-reservations/'+id+'/cancel/',{}),
           getBusyPeriods: (id, signal) => apiGet('/api/vessels/'+id+'/busy-periods/',signal),
           getVesselServices: (id, signal) => apiGet('/api/vessels/'+id+'/services/',signal),
           getQuote: (params, signal) => apiGet('/api/reservation-quotes/?'+new URLSearchParams(params),signal),

@@ -203,6 +203,8 @@ test('direct return from login restores only this vessel, sends once and display
   const calls = []
   const response = Promise.withResolvers()
   const p = await customer(t, {
+    '/api/my-reservations/': (send) =>
+      send({ count: 1, results: [saved], next: null, previous: null }),
     [post]: async (send, _, route) => {
       calls.push(route.request().postDataJSON())
       await response.promise
@@ -234,6 +236,7 @@ test('direct return from login restores only this vessel, sends once and display
   assert.deepEqual(calls, [{ ...draft, vessel: 5, number_of_people: 4, expected_total: '185.00' }])
   await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).click()
   assert.equal(new URL(p.url()).pathname, '/moje-rezervacije')
+  await p.getByRole('row', { name: /Plovilo 5.*Zahtjev.*197,50/ }).waitFor()
 })
 
 test('incomplete and unavailable periods cannot send, stale quotes cannot unlock submission', async (t) => {
