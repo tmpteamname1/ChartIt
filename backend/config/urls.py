@@ -32,6 +32,7 @@ api_urlpatterns = [
     path('docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path('', include('fleet.urls')),
     path('', include('companies.urls')),
+    path('', include('weather.urls')),
     # Current user and logout (OAuth login, #44). Always available.
     path('auth/', include(auth_urlpatterns)),
     # Test login without OAuth (docs 4.7). When off the routes do not exist and answer 404.

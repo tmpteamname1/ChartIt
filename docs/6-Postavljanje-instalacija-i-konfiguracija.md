@@ -239,11 +239,12 @@ Varijable koje su već postavljene u okruženju (Docker, Render ili naredbeni re
 | `MEDIA_S3_ACCESS_KEY_ID` | da | prazno | Access Key ID API tokena za spremnik. |
 | `MEDIA_S3_SECRET_ACCESS_KEY` | da | prazno | Secret Access Key istog tokena. Postoji samo na Renderu. |
 | `FRONTEND_URL` | ne | prazno | Adresa frontenda na koju se korisnik vraća nakon neuspjele prijave. Lokalno `http://localhost:5173`; na Renderu prazno (frontend i backend su isti origin). |
+| `WEATHER_API_URL` | ne | `https://api.open-meteo.com/v1/forecast` | Bazni URL servisa prognoze (Open-Meteo, bez ključa). Mijenja se samo pri zamjeni pružatelja. |
 | `GOOGLE_CLIENT_ID` | ne | nema | OAuth Client ID iz Google Cloud Consolea (`xxx.apps.googleusercontent.com`). Lokalno ID klijenta "ChartIt Web Client (lokalno)", na Renderu ID produkcijskog klijenta. |
 | `GOOGLE_CLIENT_SECRET` | da | nema | OAuth Client Secret (`GOCSPX-...`) istog klijenta. Lokalno secret lokalnog klijenta; produkcijski secret postoji samo na Renderu. |
 | `ENABLE_TEST_LOGIN` | ne | `False` | Uključuje testnu prijavu (odjeljak [Testna prijava](#testna-prijava)). Samo lokalno. |
 
-Varijable koje će se dodati s kasnijim zadacima (slanje e-pošte, ključ za vremensku prognozu) upisuju se u ovu tablicu i u `.env.example` u istom PR-u u kojem se uvode. `.env.example` sadrži samo primjere i vrijednosti za lokalni razvoj, nikad stvarne tajne.
+Varijable koje će se dodati s kasnijim zadacima (slanje e-pošte) upisuju se u ovu tablicu i u `.env.example` u istom PR-u u kojem se uvode. `.env.example` sadrži samo primjere i vrijednosti za lokalni razvoj, nikad stvarne tajne.
 
 #### Frontend
 
@@ -277,7 +278,7 @@ Cijela konfiguracija Rendera nalazi se u `render.yaml` (Render Blueprint) u kori
 | Postavljeni podsustav | Infrastruktura i izvor koda | Izgradnja i pokretanje | Konfiguracija i varijable okruženja |
 | --- | --- | --- | --- |
 | Klijentski dio | Dio web servisa `chartit` (Render, besplatni plan, regija Frankfurt); mapa `frontend/`, grana `main` | `npm ci && npm run build`; Vite sprema build u `backend/frontend_dist`, odakle ga poslužuje WhiteNoise | Nema varijabli; API se poziva relativnim putanjama |
-| Poslužiteljski dio | Web servis `chartit`; mapa `backend/`, grana `main`, `PYTHON_VERSION` i `NODE_VERSION` iz `render.yaml` | Build: `pip install -r requirements.txt` i `collectstatic`. Start: `python manage.py migrate`, zatim `gunicorn config.wsgi` | `DJANGO_*`, `DATABASE_*`, `GOOGLE_*`, `MEDIA_S3_*` (odjeljak [Varijable okruženja na Renderu](#varijable-okruženja-na-renderu)) |
+| Poslužiteljski dio | Web servis `chartit`; mapa `backend/`, grana `main`, `PYTHON_VERSION` i `NODE_VERSION` iz `render.yaml` | Build: `pip install -r requirements.txt` i `collectstatic`. Start: `python manage.py migrate`, zatim `gunicorn config.wsgi` | `DJANGO_*`, `DATABASE_*`, `GOOGLE_*`, `MEDIA_S3_*`, `WEATHER_*` (odjeljak [Varijable okruženja na Renderu](#varijable-okruženja-na-renderu)) |
 | Baza podataka | `chartit-db`, PostgreSQL 17 (ista glavna verzija kao u `docker-compose.yml` i CI-ju), besplatni plan, regija Frankfurt | Migracije se izvršavaju u start naredbi pri svakom postavljanju (besplatni plan nema zasebnu pre-deploy naredbu) | `DATABASE_URL` (interni URL, povezuje Render), `DATABASE_SSLMODE=require` |
 | Pohrana fotografija | Spremnik `chartit-media`, Cloudflare R2, jurisdikcija EU | Nema izgradnje; Django koristi spremnik kada je postavljen `MEDIA_S3_BUCKET` | `MEDIA_S3_*` (odjeljak [Medijske datoteke](#medijske-datoteke-fotografije-plovila)) |
 
@@ -304,6 +305,7 @@ Health check je `/api/health/`: promet prelazi na novu verziju tek kada ona odgo
 | `GOOGLE_CLIENT_ID` | `render.yaml`, ID produkcijskog klijenta `ChartIt Web Client`. Nije tajna. |
 | `GOOGLE_CLIENT_SECRET` | Upisuje se ručno u Render > `chartit` > Environment (`sync: false`). Render ne traži vrijednost za postojeći Blueprint, pa se nakon dodavanja u `render.yaml` mora postaviti ručno. |
 | `MEDIA_S3_BUCKET`, `MEDIA_S3_ENDPOINT_URL`, `MEDIA_S3_PUBLIC_URL`, `MEDIA_S3_ACCESS_KEY_ID`, `MEDIA_S3_SECRET_ACCESS_KEY` | Upisuju se ručno (`sync: false`) prema odjeljku [Postavljanje spremnika](#postavljanje-spremnika-cloudflare-r2). Ključevi su tajne; ostale tri vrijednosti nisu, ali su na istom mjestu kao i ključevi. Dok `MEDIA_S3_BUCKET` nije postavljen, fotografije se spremaju na disk servisa i gube se. |
+| `WEATHER_API_URL` | `render.yaml`, adresa Open-Meteo API-ja. Nije tajna. |
 
 `DJANGO_DEBUG` nije postavljen, pa je `False`, a time su uključeni i preusmjeravanje na HTTPS, sigurni kolačići i HSTS. Render prekida TLS i prosljeđuje zahtjeve sa zaglavljem `X-Forwarded-Proto`, prema kojem Django prepoznaje HTTPS.
 
@@ -402,6 +404,40 @@ Prijava Google računom koristi OAuth 2.0. Aplikacija je registrirana u Google C
 Redirect URI uvijek pokazuje na Django (backend), ne na Vite poslužitelj. Promjena na Googleu može se primijeniti tek nakon nekoliko minuta.
 
 Varijable `GOOGLE_CLIENT_ID` i `GOOGLE_CLIENT_SECRET` opisane su u tablici [Popis varijabli](#popis-varijabli). Lokalno se postavljaju u `.env`, a na Renderu prema odjeljku [Varijable okruženja na Renderu](#varijable-okruženja-na-renderu).
+
+### Prognoza vremena
+
+Uz detalje plovila prikazuje se prognoza za matičnu luku i odabrani termin (F-16, AS-06). Dohvaća je poslužitelj, a ne preglednik (ADR-05), uz privremenu pohranu i ograničeno čekanje. Pristup vanjskom servisu izdvojen je u `backend/weather/providers.py` iza sučelja `WeatherProvider`, pa je zamjena pružatelja promjena jedne datoteke (C-01).
+
+#### Odabir pružatelja
+
+Uvjeti: besplatno za nekomercijalnu uporabu, bez računa i ključa, dnevna prognoza za barem tjedan dana unaprijed, upit po koordinatama. Uvjeti korištenja provjereni su na službenim stranicama pružatelja u prosincu 2026.
+
+| Pružatelj | Besplatno | Prednosti | Nedostaci |
+| --- | --- | --- | --- |
+| **Open-Meteo** (odabran) | Nekomercijalno: manje od 10 000 poziva dnevno, 5 000 na sat i 600 u minuti | Bez ključa, računa i kartice; prognoza do 16 dana; WMO kodovi; parametar `timezone` | Komercijalna uporaba traži plaćenu pretplatu. Licenca CC BY 4.0 traži navođenje izvora. Dijeljene adrese platformi (npr. Render) mogu dobiti ograničenje ranije. |
+
+Odabran je Open-Meteo jer zadovoljava sve navedene uvjete, a ne traži ključ, pa nema nove tajne ni koraka postavljanja na Renderu. Projekt je nekomercijalan (studentski), pa su uvjeti korištenja ispunjeni. Doseg prognoze je danas + 15 dana; za dane dalje od toga odgovor ima vrijednosti `null`.
+
+**Navođenje izvora (CC BY 4.0):** uz prikaz prognoze u korisničkom sučelju mora stajati "Weather data by Open-Meteo.com" s poveznicom na https://open-meteo.com/. Prikaz je dio zasebnog zadatka na frontendu.
+
+#### Ponašanje poslužitelja
+
+| Svojstvo | Vrijednost |
+| --- | --- |
+| Endpoint | `GET /api/vessels/<id>/weather/?start_date=...&end_date=...` (javno, opisan u `/api/docs/`) |
+| Vrijeme čekanja | `timeout=3` s za spajanje i za svako čekanje na odgovor; istek, greška mreže, odgovor 5xx ili neočekivan oblik daju `503 weather_unavailable` |
+| Privremena pohrana | Django cache, odgovor za luku i dan pohranjuje se 1 sat; neuspjeli pozivi se ne pohranjuju |
+| Pohrana na Renderu | zadani `LocMemCache`, vlastit za svaki proces: dovoljan za jednu instancu s jednim gunicorn workerom; pri više instanci ili workera prelazi se na zajednički cache |
+| Vremenska zona | `Europe/Zagreb` (Django `TIME_ZONE` i upit prema pružatelju) |
+
+Privremena pohrana se prazni pri svakom ponovnom pokretanju servisa, što je prihvatljivo jer se prognoza ionako osvježava svakih sat vremena.
+
+#### Zamjena pružatelja
+
+1. U `providers.py` dodati klasu koja nasljeđuje `WeatherProvider` i vraća `{datum: {temperature_max, temperature_min, wind_speed_max, condition}}`.
+2. U `services.py` promijeniti `get_provider()`.
+3. Po potrebi promijeniti `WEATHER_API_URL`.
 
 ### Pristup i administracija
 

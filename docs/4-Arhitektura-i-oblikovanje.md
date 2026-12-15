@@ -23,7 +23,7 @@ Dijagrami, odluke i mapa stranica opisuju dogovoreno oblikovanje sustava. Presje
 
 **PlantUML izvor:** [izvor](./puml/4-1-chartit-system-CMP.puml)
 
-Prva predaja sadržavala je Django aplikacije `accounts` za prijavu i ovlasti, `companies` za podatke o tvrtkama, `fleet` za javni katalog i čitanje flote vlasnika te zajednički kod API-ja u `config`. Aplikacija `reservations` sadržavala je kostur i migraciju koja uključuje proširenje `btree_gist`. Usluge rezervacija, obavijesti, statistike i prognoze pripadaju planiranom oblikovanju. Klijentski dio organiziran je prema skupinama ruta, a moduli u `frontend/src/api/` u prvoj su predaji za javnu pretragu i ekran flote vraćali probne podatke. [Mapa stranica](#48-mapa-stranica-i-ruta-klijentske-aplikacije)
+Prva predaja sadržavala je Django aplikacije `accounts` za prijavu i ovlasti, `companies` za podatke o tvrtkama, `fleet` za javni katalog i čitanje flote vlasnika te zajednički kod API-ja u `config`. Aplikacija `reservations` sadržavala je kostur i migraciju koja uključuje proširenje `btree_gist`. Nakon predaje dodana je aplikacija `weather` s uslugom prognoze (ADR-05). Usluge rezervacija, obavijesti i statistike pripadaju planiranom oblikovanju. Klijentski dio organiziran je prema skupinama ruta, a moduli u `frontend/src/api/` u prvoj su predaji za javnu pretragu i ekran flote vraćali probne podatke. [Mapa stranica](#48-mapa-stranica-i-ruta-klijentske-aplikacije)
 
 | Komponenta | Odgovornost | Razlog za ovu granicu |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ Prva predaja sadržavala je Django aplikacije `accounts` za prijavu i ovlasti, `
 | Javni dio (pretraga i detalji plovila)| Pretraga plovila, detalji i pregled slobodnih termina. F-01, F-02 | Sadržaj dostupan bez prijave odvojen je od funkcionalnosti koje zahtijevaju autentifikaciju. |
 | Administracija platforme | Pregled i izmjena tvrtki, vlasnika, korisnika, kategorija i luka. F-19, F-22, F-23 | Upravljanje platformom kao cjelinom odvojeno je od poslovanja pojedinih tvrtki. |
 | REST API | Prima zahtjeve od web-klijenta i odgovara na njih. | Odgovornosti izložene putem HTTP-a odvojene su od poslovne logike pojedinih domena. |
-| Usluga vremenske prognoze | Komunicira s vanjskom uslugom za vremenske prognoze. F-16, NF-06| Komunikacija s vanjskim API-jem za prognozu odvojena je od ostatka sustava, uz mogućnost privremene pohrane i obrade nedostupnosti. |
+| Usluga vremenske prognoze | Komunicira s vanjskom uslugom za vremenske prognoze (Django aplikacija `weather`, pružatelj Open-Meteo iza sučelja `WeatherProvider`). Vraća dnevnu prognozu za matičnu luku plovila. F-16, NF-06 | Komunikacija s vanjskim API-jem za prognozu odvojena je od ostatka sustava, uz privremenu pohranu (1 sat) i ograničeno čekanje (timeout 3 s), a nedostupnost servisa postaje odgovor `503 weather_unavailable`. Zamjena pružatelja je promjena jedne datoteke. |
 | Upravljanje tvrtkama | Komponenta preko koje se upravlja tvrtkama i djelatnicima (stvaranje, izmjena, deaktivacija). F-19, F-20, F-21| Podaci o tvrtkama i njihovim djelatnicima odvojeni su od ponude plovila koju tvrtke nude. |
 | Statistika i izvještaj | Komponenta preko koje se računa, prikazuje i izvozi statistika. F-15| Agregacija i izvoz podataka odvojeni su od operativne obrade rezervacija. |
 | Autentifikacija i korisnici | Komponenta koja je u komunikaciji s OAuth poslužiteljem. Prijava, odjava i stvaranje korisnika (django-allauth, ADR-06). F-18 | Identitet i uloge korisnika odvojeni su od komunikacije s vanjskim OAuth pružateljem i od poslovnih podataka. |
@@ -144,7 +144,7 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 | Kontekst i cilj | Detalji plovila prikazuju vremensku prognozu za lokaciju i razdoblje najma (F-16). Vanjski servis može biti nedostupan, a korisnik tada mora dobiti obavijest (NF-06), dok stranica mora ostati brza (NF-05). |
 | Kriteriji odluke | Ključ vanjskog servisa ne smije biti izložen u pregledniku; nedostupnost servisa ne smije zaustaviti prikaz detalja plovila; mogućnost zamjene pružatelja bez promjene klijenta. |
 | Razmatrane alternative | Izravan poziv iz preglednika: manje koda na poslužitelju, ali ključ je izložen, nema privremene pohrane i svaki klijent ovisi o formatu vanjskog servisa. Dohvat putem poslužitelja (usluga vremenske prognoze): dodatna komponenta, ali omogućuje privremenu pohranu, jedinstven format odgovora i kontroliranu obradu pogrešaka. |
-| Odluka i obrazloženje | Odabrati dohvat putem poslužitelja, uz privremenu pohranu odgovora za lokaciju i datum te zaseban zahtjev klijenta, tako da se detalji plovila prikazuju i kad prognoza nije dostupna. Kartografske pločice dohvaćaju se izravno iz preglednika jer ne zahtijevaju ključ. Prihvaća se dodatno opterećenje poslužitelja i moguće kašnjenje prognoze zbog privremene pohrane. |
+| Odluka i obrazloženje | Odabrati dohvat putem poslužitelja, uz privremenu pohranu odgovora za lokaciju i datum te zaseban zahtjev klijenta, tako da se detalji plovila prikazuju i kad prognoza nije dostupna. Kartografske pločice dohvaćaju se izravno iz preglednika jer ne zahtijevaju ključ. Prihvaća se dodatno opterećenje poslužitelja i moguće kašnjenje prognoze zbog privremene pohrane. Odabrani pružatelj (Open-Meteo) ne traži ključ, ali je uvjet zadržan za slučaj zamjene pružatelja (poglavlje 6). |
 | Status | Prihvaćeno. |
 
 ### ADR-06: OAuth pružatelj, biblioteka i način održavanja prijave
@@ -159,7 +159,7 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 
 ## 4.6 Zajednička pravila oblikovanja (engl. Cross-cutting concerns)
 
-U prvoj predaji bili su ostvareni autentifikacija i provjera ovlasti, izolacija tvrtki pri čitanju flote, osnovni oblik grešaka API-ja, ograničenja modela kataloga i straničenje. Mjesta primjene vezana uz rezervaciju, obavijesti, kartu i prognozu pripadaju planiranom oblikovanju. Dodatna polja domenskih grešaka uvedena su nakon prve predaje. [Rezultati ispitivanja](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati)
+U prvoj predaji bili su ostvareni autentifikacija i provjera ovlasti, izolacija tvrtki pri čitanju flote, osnovni oblik grešaka API-ja, ograničenja modela kataloga i straničenje. Mjesta primjene vezana uz rezervaciju, obavijesti i kartu pripadaju planiranom oblikovanju. Dodatna polja domenskih grešaka uvedena su nakon prve predaje. [Rezultati ispitivanja](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati)
 
 | Aspekt | Mehanizam | Pravilo | Mjesto primjene
 | --- | --- | --- | --- |
@@ -505,6 +505,7 @@ Na kod `price_changed` obrazac zahtjeva trebat će prikazati novi iznos i ponudi
 | 405 | `method_not_allowed` | Metoda nije podržana na tom endpointu. |
 | 409 | prema domenskoj iznimci | Sukob s postojećim stanjem (`DomainError`), npr. promijenjena cijena (`price_changed`) ili preklapanje termina (uvodi se s rezervacijama). |
 | 500 | – | Neočekivana greška poslužitelja; odgovor ne sadrži tehničke detalje. |
+| 503 | `weather_unavailable` | Servis prognoze nije dostupan, nije odgovorio u zadanom vremenu (timeout 3 s) ili je vratio neočekivan odgovor (`GET /api/vessels/<id>/weather/`). Klijent prikazuje obavijest V-02, a ostatak stranice radi normalno. |
 
 DRF uz prijavu sesijom po zadanom vraća 403 i kada korisnik nije prijavljen. Razred `config.authentication.SessionAuthentication` zato vraća 401, kako bi klijent razlikovao „prijavi se” od „nemaš ovlast”.
 

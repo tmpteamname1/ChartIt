@@ -101,6 +101,7 @@ INSTALLED_APPS = [
     'companies',
     'reservations',
     'fleet',
+    'weather',
 ]
 
 MIDDLEWARE = [
@@ -263,6 +264,10 @@ AUTHENTICATION_BACKENDS = [
 # Empty on Render (frontend and backend share one origin). Locally http://localhost:5173,
 # because Django runs on :8000 and the React app on :5173.
 FRONTEND_URL = env('FRONTEND_URL', default='')
+
+# Weather forecast provider (ADR-05, docs chapter 6, "Prognoza vremena").
+# Open-Meteo needs no key; the URL is configurable only to swap the provider or in tests.
+WEATHER_API_URL = env('WEATHER_API_URL', default='https://api.open-meteo.com/v1/forecast')
 
 ACCOUNT_LOGIN_METHODS = {'email'}
 ACCOUNT_SIGNUP_FIELDS = ['email*']

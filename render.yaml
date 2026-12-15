@@ -60,6 +60,9 @@ services:
         sync: false
       - key: MEDIA_S3_SECRET_ACCESS_KEY
         sync: false
+      # Open-Meteo forecast API (ADR-05, #172). No key needed, so not a secret.
+      - key: WEATHER_API_URL
+        value: https://api.open-meteo.com/v1/forecast
 
 databases:
   # Free databases expire 30 days after creation (14-day grace period, then deleted).
