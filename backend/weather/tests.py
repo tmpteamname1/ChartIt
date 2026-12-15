@@ -213,6 +213,10 @@ class WeatherApiTests(TestCase):
             with self.subTest(start=start, end=end):
                 response = self.get(start, end)
                 self.assertEqual(response.status_code, 400)
+                # format iz 4.9: greške validacije idu po poljima
+                body = response.json()
+                self.assertEqual(body['code'], 'invalid')
+                self.assertTrue(body['errors'])
 
     def test_period_of_31_days_is_allowed(self):
         self.assertEqual(self.get('2027-06-01', '2027-07-01').status_code, 200)
@@ -260,9 +264,9 @@ class ProviderTests(TestCase):
         self.assertEqual(result[date(2027, 6, 13)]['wind_speed_max'], 20.1)
         self.assertEqual(mock_get.call_args.kwargs['timeout'], 3)
 
-        def test_provider_raises_weather_unavailable(self):
-            with (
-                patch('weather.providers.requests.get', side_effect=requests.ConnectionError),
-                self.assertRaises(WeatherUnavailable),
-            ):
-                OpenMeteoProvider().get_daily(43.5, 16.4, date(2027, 6, 12), date(2027, 6, 13))
+    def test_provider_raises_weather_unavailable(self):
+        with (
+            patch('weather.providers.requests.get', side_effect=requests.ConnectionError),
+            self.assertRaises(WeatherUnavailable),
+        ):
+            OpenMeteoProvider().get_daily(43.5, 16.4, date(2027, 6, 12), date(2027, 6, 13))

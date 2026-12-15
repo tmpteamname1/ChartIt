@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from .providers import OpenMeteoProvider, WeatherProvider
 
-FORECAST_DAYS = 16  # Open-Meteo: danas + 15 dana (potvrditi u dokumentaciji)
+FORECAST_DAYS = 16  # Open-Meteo: danas + 15 dana
 CACHE_SECONDS = 3600
 EMPTY_DAY = {
     'temperature_max': None,

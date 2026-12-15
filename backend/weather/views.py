@@ -1,19 +1,14 @@
-from datetime import date, timedelta
+from datetime import timedelta
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import (
-    OpenApiParameter,
-    OpenApiResponse,
-    extend_schema,
-    inline_serializer,
-)
+from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from config.api import DomainError
 from fleet.models import Vessel
 
 from . import services
@@ -21,7 +16,7 @@ from .providers import WeatherUnavailable
 
 MAX_DAYS = 31
 
-# Serijalizatori služe samo za dokumentaciju (/api/docs/), ne za izračun odgovora.
+# Serijalizatori odgovora služe samo za dokumentaciju (/api/docs/).
 PortSerializer = inline_serializer(
     'WeatherPort',
     {'id': serializers.IntegerField(), 'name': serializers.CharField()},
@@ -48,19 +43,39 @@ WeatherSerializer = inline_serializer(
     },
 )
 
-ErrorSerializer = inline_serializer(
-    'WeatherError',
-    {
-        'detail': serializers.CharField(),
-        'code': serializers.CharField(),
-        'errors': serializers.JSONField(allow_null=True),
-    },
-)
 
+class WeatherQuerySerializer(serializers.Serializer):
+    """Parametri upita; greške idu u 400 po poljima (format iz 4.9)."""
 
-def _error(code, detail, http_status):
-    # Oblik greške prema 4.9: detail, code, errors.
-    return Response({'detail': detail, 'code': code, 'errors': None}, status=http_status)
+    start_date = serializers.DateField(
+        required=False,
+        help_text='Prvi dan (GGGG-MM-DD). Obavezan uz end_date.',
+        error_messages={'invalid': 'Datum mora biti u obliku GGGG-MM-DD.'},
+    )
+    end_date = serializers.DateField(
+        required=False,
+        help_text='Zadnji dan, uključivo.',
+        error_messages={'invalid': 'Datum mora biti u obliku GGGG-MM-DD.'},
+    )
+
+    def validate(self, attrs):
+        start = attrs.get('start_date')
+        end = attrs.get('end_date')
+        if start is None and end is None:
+            return attrs
+        if start is None:
+            raise serializers.ValidationError({'start_date': ['Navedite oba datuma ili nijedan.']})
+        if end is None:
+            raise serializers.ValidationError({'end_date': ['Navedite oba datuma ili nijedan.']})
+        if start > end:
+            raise serializers.ValidationError(
+                {'end_date': ['end_date ne smije biti prije start_date.']}
+            )
+        if (end - start).days + 1 > MAX_DAYS:
+            raise serializers.ValidationError(
+                {'end_date': [f'Razdoblje je najviše {MAX_DAYS} dana.']}
+            )
+        return attrs
 
 
 class VesselWeatherView(APIView):
@@ -75,22 +90,12 @@ class VesselWeatherView(APIView):
             'unutar dosega (null ako je cijelo razdoblje izvan dosega). '
             'Razdoblje je najviše 31 dan.'
         ),
-        parameters=[
-            OpenApiParameter(
-                'start_date',
-                OpenApiTypes.DATE,
-                description='Prvi dan (GGGG-MM-DD). Obavezan uz end_date.',
-            ),
-            OpenApiParameter('end_date', OpenApiTypes.DATE, description='Zadnji dan, uključivo.'),
-        ],
+        parameters=[WeatherQuerySerializer],
         responses={
             200: WeatherSerializer,
-            400: OpenApiResponse(ErrorSerializer, description='Neispravni datumi.'),
+            400: OpenApiResponse(description='Neispravni datumi (greške po poljima).'),
             404: OpenApiResponse(description='Plovilo ne postoji ili nije aktivno.'),
-            503: OpenApiResponse(
-                ErrorSerializer,
-                description='weather_unavailable: servis prognoze nije dostupan.',
-            ),
+            503: OpenApiResponse(description='weather_unavailable: servis prognoze nije dostupan.'),
         },
     )
     def get(self, request, pk):
@@ -98,27 +103,20 @@ class VesselWeatherView(APIView):
             Vessel.objects.select_related('home_port'), pk=pk, is_active=True
         )
 
-        start_raw = request.query_params.get('start_date')
-        end_raw = request.query_params.get('end_date')
-        if (start_raw is None) != (end_raw is None):
-            return _error('invalid', 'Navedite oba datuma ili nijedan.', 400)
-
-        if start_raw is None:
+        query = WeatherQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        start = query.validated_data.get('start_date')
+        end = query.validated_data.get('end_date')
+        if start is None:
             start = timezone.localdate()
             end = start + timedelta(days=6)
-        else:
-            try:
-                start = date.fromisoformat(start_raw)
-                end = date.fromisoformat(end_raw)
-            except ValueError:
-                return _error('invalid', 'Datum mora biti u obliku GGGG-MM-DD.', 400)
-            if start > end:
-                return _error('invalid', 'start_date ne smije biti nakon end_date.', 400)
-            if (end - start).days + 1 > MAX_DAYS:
-                return _error('invalid', f'Razdoblje je najviše {MAX_DAYS} dana.', 400)
 
         try:
             body = services.get_forecast(vessel.home_port, start, end)
-        except WeatherUnavailable:
-            return _error('weather_unavailable', 'Prognoza trenutačno nije dostupna.', 503)
+        except WeatherUnavailable as exc:
+            raise DomainError(
+                'Prognoza trenutačno nije dostupna.',
+                'weather_unavailable',
+                status_code=503,
+            ) from exc
         return Response(body)

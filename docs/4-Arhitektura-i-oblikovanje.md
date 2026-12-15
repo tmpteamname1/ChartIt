@@ -33,7 +33,7 @@ Prva predaja sadržavala je Django aplikacije `accounts` za prijavu i ovlasti, `
 | Javni dio (pretraga i detalji plovila)| Pretraga plovila, detalji i pregled slobodnih termina. F-01, F-02 | Sadržaj dostupan bez prijave odvojen je od funkcionalnosti koje zahtijevaju autentifikaciju. |
 | Administracija platforme | Pregled i izmjena tvrtki, vlasnika, korisnika, kategorija i luka. F-19, F-22, F-23 | Upravljanje platformom kao cjelinom odvojeno je od poslovanja pojedinih tvrtki. |
 | REST API | Prima zahtjeve od web-klijenta i odgovara na njih. | Odgovornosti izložene putem HTTP-a odvojene su od poslovne logike pojedinih domena. |
-| Usluga vremenske prognoze | Komunicira s vanjskom uslugom za vremenske prognoze (Django aplikacija `weather`, pružatelj Open-Meteo iza sučelja `WeatherProvider`). Vraća dnevnu prognozu za matičnu luku plovila. F-16, NF-06 | Komunikacija s vanjskim API-jem za prognozu odvojena je od ostatka sustava, uz privremenu pohranu (1 sat) i ograničeno čekanje (3 s), a nedostupnost servisa postaje odgovor `503 weather_unavailable`. Zamjena pružatelja je promjena jedne datoteke. |
+| Usluga vremenske prognoze | Komunicira s vanjskom uslugom za vremenske prognoze (Django aplikacija `weather`, pružatelj Open-Meteo iza sučelja `WeatherProvider`). Vraća dnevnu prognozu za matičnu luku plovila. F-16, NF-06 | Komunikacija s vanjskim API-jem za prognozu odvojena je od ostatka sustava, uz privremenu pohranu (1 sat) i ograničeno čekanje (timeout 3 s), a nedostupnost servisa postaje odgovor `503 weather_unavailable`. Zamjena pružatelja je promjena jedne datoteke. |
 | Upravljanje tvrtkama | Komponenta preko koje se upravlja tvrtkama i djelatnicima (stvaranje, izmjena, deaktivacija). F-19, F-20, F-21| Podaci o tvrtkama i njihovim djelatnicima odvojeni su od ponude plovila koju tvrtke nude. |
 | Statistika i izvještaj | Komponenta preko koje se računa, prikazuje i izvozi statistika. F-15| Agregacija i izvoz podataka odvojeni su od operativne obrade rezervacija. |
 | Autentifikacija i korisnici | Komponenta koja je u komunikaciji s OAuth poslužiteljem. Prijava, odjava i stvaranje korisnika (django-allauth, ADR-06). F-18 | Identitet i uloge korisnika odvojeni su od komunikacije s vanjskim OAuth pružateljem i od poslovnih podataka. |
@@ -144,7 +144,7 @@ Dijagram prikazuje ostvarenu prijavu Google računom (UC-10). Pri učitavanju ap
 | Kontekst i cilj | Detalji plovila prikazuju vremensku prognozu za lokaciju i razdoblje najma (F-16). Vanjski servis može biti nedostupan, a korisnik tada mora dobiti obavijest (NF-06), dok stranica mora ostati brza (NF-05). |
 | Kriteriji odluke | Ključ vanjskog servisa ne smije biti izložen u pregledniku; nedostupnost servisa ne smije zaustaviti prikaz detalja plovila; mogućnost zamjene pružatelja bez promjene klijenta. |
 | Razmatrane alternative | Izravan poziv iz preglednika: manje koda na poslužitelju, ali ključ je izložen, nema privremene pohrane i svaki klijent ovisi o formatu vanjskog servisa. Dohvat putem poslužitelja (usluga vremenske prognoze): dodatna komponenta, ali omogućuje privremenu pohranu, jedinstven format odgovora i kontroliranu obradu pogrešaka. |
-| Odluka i obrazloženje | Odabrati dohvat putem poslužitelja, uz privremenu pohranu odgovora za lokaciju i datum te zaseban zahtjev klijenta, tako da se detalji plovila prikazuju i kad prognoza nije dostupna. Kartografske pločice dohvaćaju se izravno iz preglednika jer ne zahtijevaju ključ. Prihvaća se dodatno opterećenje poslužitelja i moguće kašnjenje prognoze zbog privremene pohrane. |
+| Odluka i obrazloženje | Odabrati dohvat putem poslužitelja, uz privremenu pohranu odgovora za lokaciju i datum te zaseban zahtjev klijenta, tako da se detalji plovila prikazuju i kad prognoza nije dostupna. Kartografske pločice dohvaćaju se izravno iz preglednika jer ne zahtijevaju ključ. Prihvaća se dodatno opterećenje poslužitelja i moguće kašnjenje prognoze zbog privremene pohrane. Odabrani pružatelj (Open-Meteo) ne traži ključ, ali je uvjet zadržan za slučaj zamjene pružatelja (poglavlje 6). |
 | Status | Prihvaćeno. |
 
 ### ADR-06: OAuth pružatelj, biblioteka i način održavanja prijave
@@ -505,7 +505,7 @@ Na kod `price_changed` obrazac zahtjeva trebat će prikazati novi iznos i ponudi
 | 405 | `method_not_allowed` | Metoda nije podržana na tom endpointu. |
 | 409 | prema domenskoj iznimci | Sukob s postojećim stanjem (`DomainError`), npr. promijenjena cijena (`price_changed`) ili preklapanje termina (uvodi se s rezervacijama). |
 | 500 | – | Neočekivana greška poslužitelja; odgovor ne sadrži tehničke detalje. |
-| 503 | `weather_unavailable` | Servis prognoze nije dostupan, nije odgovorio unutar 3 s ili je vratio neočekivan odgovor (`GET /api/vessels/<id>/weather/`). Klijent prikazuje obavijest V-02, a ostatak stranice radi normalno. |
+| 503 | `weather_unavailable` | Servis prognoze nije dostupan, nije odgovorio u zadanom vremenu (timeout 3 s) ili je vratio neočekivan odgovor (`GET /api/vessels/<id>/weather/`). Klijent prikazuje obavijest V-02, a ostatak stranice radi normalno. |
 
 DRF uz prijavu sesijom po zadanom vraća 403 i kada korisnik nije prijavljen. Razred `config.authentication.SessionAuthentication` zato vraća 401, kako bi klijent razlikovao „prijavi se” od „nemaš ovlast”.
 

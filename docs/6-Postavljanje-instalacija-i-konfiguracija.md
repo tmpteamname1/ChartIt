@@ -419,9 +419,9 @@ Odabran je Open-Meteo jer zadovoljava sve navedene uvjete, a ne traži ključ, p
 | Svojstvo | Vrijednost |
 | --- | --- |
 | Endpoint | `GET /api/vessels/<id>/weather/?start_date=...&end_date=...` (javno, opisan u `/api/docs/`) |
-| Vrijeme čekanja | najviše 3 s; istek, greška mreže, odgovor 5xx ili neočekivan oblik daju `503 weather_unavailable` |
+| Vrijeme čekanja | `timeout=3` s za spajanje i za svako čekanje na odgovor; istek, greška mreže, odgovor 5xx ili neočekivan oblik daju `503 weather_unavailable` |
 | Privremena pohrana | Django cache, odgovor za luku i dan pohranjuje se 1 sat; neuspjeli pozivi se ne pohranjuju |
-| Pohrana na Renderu | zadani `LocMemCache`, dovoljan za jednu instancu; pri više instanci prelazi se na zajednički cache |
+| Pohrana na Renderu | zadani `LocMemCache`, vlastit za svaki proces: dovoljan za jednu instancu s jednim gunicorn workerom; pri više instanci ili workera prelazi se na zajednički cache |
 | Vremenska zona | `Europe/Zagreb` (Django `TIME_ZONE` i upit prema pružatelju) |
 
 Privremena pohrana se prazni pri svakom ponovnom pokretanju servisa, što je prihvatljivo jer se prognoza ionako osvježava svakih sat vremena.
