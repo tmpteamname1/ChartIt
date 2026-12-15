@@ -31,6 +31,7 @@ import {
   getBusyPeriods,
   getQuote,
   getVesselServices,
+  invalidateBooking,
   reservationKeys,
   type VesselService,
 } from '../../api/reservations'
@@ -127,17 +128,7 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
     retry: false,
     // An offline submission must fail visibly, never resume silently on reconnect.
     networkMode: 'always',
-    onSuccess: () => {
-      for (const queryKey of [
-        reservationKeys.my(),
-        reservationKeys.company(),
-        reservationKeys.schedule(),
-        reservationKeys.busyPeriods(id),
-        reservationKeys.quotes(id),
-      ]) {
-        void client.invalidateQueries({ queryKey })
-      }
-    },
+    onSuccess: () => invalidateBooking(client, id),
     onError: (error) => {
       if (!(error instanceof ApiError)) return
       if (error.code === 'price_changed') {

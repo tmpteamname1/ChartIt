@@ -1,7 +1,214 @@
-import { Title } from '@mantine/core'
+import {
+  Button,
+  Container,
+  Group,
+  NativeSelect,
+  Pagination,
+  Paper,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core'
+import { useMediaQuery } from '@mantine/hooks'
+import { IconChevronRight } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { Link, Navigate, useSearchParams } from 'react-router'
+import { PAGE_SIZE } from '../../api/catalog'
+import { ApiError, toQueryString } from '../../api/client'
+import {
+  getMyReservations,
+  reservationKeys,
+  RESERVATION_STATUS_LABELS,
+  type MyReservation,
+  type ReservationStatus,
+} from '../../api/reservations'
+import PageLoader from '../../components/PageLoader'
+import { formatDateRange, formatPrice } from '../../utils/format'
+import { LoadError } from '../public/LoadError'
+import { ReservationBadge } from './ReservationBadge'
 
-function MyReservationsPage() {
-  return <Title order={1}>Moje rezervacije</Title>
+const statuses = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
+  value,
+  label,
+}))
+
+function isStatus(value: string | null): value is ReservationStatus {
+  return value !== null && Object.hasOwn(RESERVATION_STATUS_LABELS, value)
 }
 
-export default MyReservationsPage
+function ReservationList({ rows, search }: { rows: MyReservation[]; search: string }) {
+  const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
+  const items = rows.map(({ id, vessel, start_date, end_date, status, total_price }) => {
+    const dates = formatDateRange(start_date, end_date)
+    const price = formatPrice(total_price)
+    const badge = <ReservationBadge status={status} />
+    const link = (
+      <Button
+        component={Link}
+        to={`/moje-rezervacije/${id}${search}`}
+        variant={mobile ? 'light' : 'subtle'}
+        c="blue.9"
+        px="sm"
+        mih={44}
+        aria-label={`Detalji rezervacije #${id} · ${vessel.name}`}
+        rightSection={<IconChevronRight size={16} aria-hidden />}
+      >
+        {mobile ? 'Detalji rezervacije' : 'Detalji'}
+      </Button>
+    )
+    return mobile ? (
+      <Paper key={id} component="article" withBorder p="md">
+        <Stack gap="xs">
+          <Group justify="space-between" gap="xs">
+            {badge}
+            <Text fw={700} c="blue.9">
+              {price}
+            </Text>
+          </Group>
+          <div>
+            <Title order={2} size="h4">
+              {vessel.name}
+            </Title>
+            <Text size="sm" c="gray.7">
+              {dates}
+            </Text>
+          </div>
+          {link}
+        </Stack>
+      </Paper>
+    ) : (
+      <Table.Tr key={id}>
+        <Table.Th scope="row">{vessel.name}</Table.Th>
+        <Table.Td style={{ whiteSpace: 'nowrap' }}>{dates}</Table.Td>
+        <Table.Td>{badge}</Table.Td>
+        <Table.Td
+          ta="right"
+          fw={600}
+          style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+        >
+          {price}
+        </Table.Td>
+        <Table.Td ta="right">{link}</Table.Td>
+      </Table.Tr>
+    )
+  })
+
+  if (mobile) return <Stack gap="sm">{items}</Stack>
+  return (
+    <Paper withBorder style={{ overflow: 'hidden' }}>
+      <Table
+        horizontalSpacing="xs"
+        verticalSpacing="xs"
+        highlightOnHover
+        aria-label="Moje rezervacije"
+      >
+        <Table.Thead bg="gray.0">
+          <Table.Tr>
+            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Termin</Table.Th>
+            <Table.Th>Status</Table.Th>
+            <Table.Th ta="right">Iznos</Table.Th>
+            <Table.Th aria-label="Radnje" />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>{items}</Table.Tbody>
+      </Table>
+    </Paper>
+  )
+}
+
+export default function MyReservationsPage() {
+  const [params, setParams] = useSearchParams()
+  const rawStatus = params.get('status')
+  const status = isStatus(rawStatus) ? rawStatus : undefined
+  const rawPage = params.get('page') ?? ''
+  const page =
+    /^[1-9]\d*$/.test(rawPage) && Number.isSafeInteger(Number(rawPage)) ? Number(rawPage) : 1
+  const filters = { status }
+  const query = useQuery({
+    queryKey: reservationKeys.myList(filters, page),
+    queryFn: ({ signal }) => getMyReservations(filters, page, signal),
+    retry: false,
+  })
+  const pages = Math.ceil((query.data?.count ?? 0) / PAGE_SIZE)
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [status, page])
+
+  // Cancelling the last match can remove the page the customer came from.
+  if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {
+    return <Navigate replace to={'/moje-rezervacije' + toQueryString(filters)} />
+  }
+
+  return (
+    <Container size="lg" px={0} style={{ overflowWrap: 'anywhere' }}>
+      <Stack gap="lg">
+        <Group justify="space-between">
+          <Title size="h2">Moje rezervacije</Title>
+          <NativeSelect
+            label="Filtriraj prema statusu"
+            w={{ base: '100%', sm: 240 }}
+            size="md"
+            styles={{ input: { minHeight: 44 } }}
+            data={[{ value: '', label: 'Svi statusi' }, ...statuses]}
+            value={status ?? ''}
+            onChange={({ currentTarget }) =>
+              setParams(toQueryString({ status: currentTarget.value }))
+            }
+          />
+        </Group>
+        {query.isPending ? (
+          <PageLoader />
+        ) : query.isError ? (
+          <LoadError retry={query.refetch} pending={query.isFetching} />
+        ) : query.data.count === 0 ? (
+          <Paper withBorder p="xl">
+            <Stack align="center" ta="center">
+              {status ? (
+                <>
+                  <Text>Nema rezervacija za odabrani status.</Text>
+                  <Button mih={44} onClick={() => setParams({})}>
+                    Prikaži sve statuse
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Text>Još nemate rezervacija. Pronađite plovilo za najam.</Text>
+                  <Button component={Link} to="/" mih={44}>
+                    Pretraži plovila
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </Paper>
+        ) : (
+          <>
+            <ReservationList
+              rows={query.data.results}
+              search={toQueryString({ status, page: page > 1 ? page : undefined })}
+            />
+            {pages > 1 && (
+              <Pagination
+                role="navigation"
+                aria-label="Stranice rezervacija"
+                layout="responsive"
+                size="xl"
+                total={pages}
+                formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
+                value={page}
+                onChange={(page) => setParams(toQueryString({ status, page }))}
+                getItemProps={(page) => ({ 'aria-label': `Stranica ${page}` })}
+                getControlProps={(control) => ({
+                  'aria-label': control === 'previous' ? 'Prethodna stranica' : 'Sljedeća stranica',
+                })}
+              />
+            )}
+          </>
+        )}
+      </Stack>
+    </Container>
+  )
+}

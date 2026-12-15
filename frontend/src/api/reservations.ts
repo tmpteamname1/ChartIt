@@ -1,4 +1,5 @@
 // Reservation API contracts (#156–#159, #162). Dates are YYYY-MM-DD and amounts are decimal strings.
+import type { QueryClient } from '@tanstack/react-query'
 import type { Company, NamedRef, VesselListItem } from './catalog'
 import { reservationMock } from './mocks/reservations'
 
@@ -132,6 +133,7 @@ export const reservationKeys = {
   myList: (filters: MyReservationFilters = {}, page = 1) =>
     [...reservationKeys.my(), 'list', filters, page] as const,
   myDetail: (id: number) => [...reservationKeys.my(), 'detail', id] as const,
+  myCancel: (id: number) => [...reservationKeys.my(), 'cancel', id] as const,
   company: () => [...reservationKeys.all, 'company'] as const,
   companyList: (filters: CompanyReservationFilters = {}, page = 1) =>
     [...reservationKeys.company(), 'list', filters, page] as const,
@@ -141,6 +143,18 @@ export const reservationKeys = {
     [...reservationKeys.all, 'customer', email.trim().toLowerCase()] as const,
   schedule: () => [...reservationKeys.all, 'schedule'] as const,
   scheduleRange: (from: string, to: string) => [...reservationKeys.schedule(), from, to] as const,
+}
+
+export function invalidateBooking(client: QueryClient, vesselId: number) {
+  for (const queryKey of [
+    reservationKeys.my(),
+    reservationKeys.company(),
+    reservationKeys.schedule(),
+    reservationKeys.busyPeriods(vesselId),
+    reservationKeys.quotes(vesselId),
+  ]) {
+    void client.invalidateQueries({ queryKey })
+  }
 }
 
 // GET /api/vessels/<id>/busy-periods/
