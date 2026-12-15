@@ -6,6 +6,7 @@ import {
   detail,
   dates,
   service,
+  tiles,
   vessel,
   setup,
   button,
@@ -14,6 +15,8 @@ import {
 } from './vesselBrowser.mjs'
 
 const searchDetail = detail + '?from=search'
+const portTile = 'https://tile.openstreetmap.org/13/4470/2994.png'
+const mapStyles = /\/(?:PortMapView|leaflet)-[^/]+\.css$/
 const back = (page) => page.getByRole('link', { name: /Natrag na rezultate/ })
 const total = (page) => page.getByText('Procjena ukupno').waitFor()
 const refresh = (page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
@@ -61,6 +64,176 @@ test('company links restore the fleet page even in a fresh document', async (t) 
   await p.getByRole('link', { name: /Natrag na tvrtku/ }).click()
   await p.waitForURL(origin + company)
   await p.getByRole('heading', { name: 'Plovila tvrtke' }).waitFor()
+})
+
+test('only vessel details load the map and mark the seeded port on a narrow screen', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  const requests = []
+  p.on('request', (request) => requests.push(request.url()))
+  await p.goto('/')
+  const card = p.getByRole('link', { name: 'Plovilo 5' })
+  await card.waitFor()
+  assert(
+    !requests.some(
+      (url) =>
+        url.includes('PortMapView') ||
+        mapStyles.test(url) ||
+        url.includes('tile.openstreetmap.org'),
+    ),
+  )
+  await card.click()
+  const map = p.locator('.leaflet-container')
+  await map.locator('.leaflet-tile-loaded').first().waitFor()
+  assert(requests.some((url) => url.includes('PortMapView')))
+  assert(requests.includes(portTile))
+  const label = map.getByText('Split', { exact: true })
+  await label.waitFor()
+  assert(
+    await label.evaluate(
+      (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+    ),
+    'the short port name should fit on one line',
+  )
+  const marker = map.getByAltText('Split')
+  await marker.evaluate((img) => img.decode())
+  const credit = map.getByRole('link', { name: 'OpenStreetMap contributors' })
+  assert.equal(await credit.getAttribute('href'), 'https://www.openstreetmap.org/copyright')
+  assert.equal(await credit.getAttribute('target'), '_blank')
+  const rel = (await credit.getAttribute('rel')) ?? ''
+  assert(rel.includes('noopener') && rel.includes('noreferrer'))
+  await credit.waitFor()
+  assert.equal(await map.getByRole('button').count(), 0)
+  assert(await map.evaluate((el) => getComputedStyle(el).touchAction === 'auto'))
+  await map.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const before = await p.evaluate(() => scrollY)
+  await map.hover()
+  await p.mouse.wheel(0, 100)
+  await p.waitForFunction((y) => scrollY > y, before)
+})
+
+test('failed map module import recovers on retry and does not poison other vessels', async (t) => {
+  const blockChunk = (route) => route.abort()
+
+  // Retry after a failed chunk import on the same page.
+  const p1 = await setup(t)
+  const message1 = p1.getByText('Karta trenutačno nije dostupna.')
+  await p1.route('**/PortMapView*.js', blockChunk)
+  await p1.goto(detail + dates)
+  await message1.waitFor()
+  await total(p1)
+  assert(await action(p1).isEnabled())
+  await p1.unroute('**/PortMapView*.js', blockChunk)
+  await button(p1, 'Pokušaj ponovno').click()
+  await p1.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message1.count(), 0)
+
+  // Unblock the chunk and navigate to another vessel without clicking retry first.
+  const p2 = await setup(t)
+  const message2 = p2.getByText('Karta trenutačno nije dostupna.')
+  await p2.route('**/PortMapView*.js', blockChunk)
+  await p2.goto(detail + dates)
+  await message2.waitFor()
+  await p2.unroute('**/PortMapView*.js', blockChunk)
+  await p2.getByRole('link', { name: '‹ Na pretragu' }).click()
+  await p2.getByRole('link', { name: /Plovilo 6/ }).click()
+  await p2.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message2.count(), 0)
+})
+
+for (const recovery of ['retry', 'another vessel']) {
+  test(
+    'failed map styles are fetched again before displaying the map on ' + recovery,
+    async (t) => {
+      const p = await setup(t)
+      let requests = 0
+      await p.route(mapStyles, (route) => (++requests === 1 ? route.abort() : route.fallback()))
+      await p.goto(detail + dates)
+      await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+      await total(p)
+      assert(await action(p).isEnabled())
+      if (recovery === 'retry') {
+        await button(p, 'Pokušaj ponovno').click()
+      } else {
+        await p.getByRole('link', { name: '‹ Na pretragu' }).click()
+        await p.getByRole('link', { name: /Plovilo 6/ }).click()
+      }
+
+      const map = p.locator('.leaflet-container')
+      await map.locator('.leaflet-tile-loaded').first().waitFor()
+      assert.equal(requests, 2)
+      const bounds = await map.boundingBox()
+      for (const element of [
+        map.getByAltText('Split'),
+        map.locator('.leaflet-control-attribution'),
+      ]) {
+        await element.waitFor()
+        const box = await element.boundingBox()
+        assert(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width)
+        assert(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height)
+      }
+    },
+  )
+}
+
+test('a failed port tile requires retry even if the surrounding tiles load', async (t) => {
+  const p = await setup(t)
+  await p.route(portTile, (route) => route.abort(), { times: 1 })
+  await p.goto(detail + dates)
+  await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+  await total(p)
+  await button(p, 'Pokušaj ponovno').click()
+  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  assert(await action(p).isEnabled())
+})
+
+test('missing edge tiles leave the port visible', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.route(tiles, (route) =>
+    route.request().url() === portTile ? route.fallback() : route.abort(),
+  )
+  await p.goto(detail)
+  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  await p.clock.fastForward(7000)
+  assert(await p.locator('.leaflet-container').isVisible())
+})
+
+test('blocked map tiles leave booking usable and retry restores just the map', async (t) => {
+  const p = await setup(t)
+  const blockTiles = (route) => route.abort()
+  await p.route(tiles, blockTiles)
+  await p.goto(detail + dates)
+  const message = p.getByText('Karta trenutačno nije dostupna.')
+  await message.waitFor()
+  await p.getByText('Split · mjesto preuzimanja plovila').waitFor()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  assert(await action(p).isEnabled())
+  await p.unroute(tiles, blockTiles)
+  await button(p, 'Pokušaj ponovno').click()
+  await p.locator('.leaflet-tile-loaded').first().waitFor()
+  assert.equal(await message.count(), 0)
+  assert(await p.getByText(/185,00/).isVisible())
+  assert(await action(p).isEnabled())
+})
+
+test('tiles get a separate timeout after a slow map import without blocking the quote', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.route('**/PortMapView*.js', async (route) => {
+    await p.clock.fastForward(5000)
+    await route.fallback()
+  })
+  await p.route(portTile, () => {})
+  await p.goto(detail + dates, { waitUntil: 'domcontentloaded' })
+  await total(p)
+  await p.locator('.leaflet-tile-loaded').first().waitFor()
+  await p.clock.fastForward(2000)
+  assert(await p.locator('.leaflet-container').isVisible())
+  await p.clock.fastForward(5000)
+  await p.getByText('Karta trenutačno nije dostupna.').waitFor()
+  assert(await action(p).isEnabled())
 })
 
 test('gallery uses sort order, thumbnails and wraparound navigation', async (t) => {
