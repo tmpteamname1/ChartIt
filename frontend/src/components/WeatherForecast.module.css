@@ -11,6 +11,11 @@
 .day {
   position: relative;
   flex: 1 0 7rem;
+  overflow-wrap: break-word;
   text-align: center;
   scroll-snap-align: start;
+}
+
+.measurement {
+  white-space: nowrap;
 }

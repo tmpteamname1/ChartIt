@@ -32,12 +32,32 @@ test('seven days by default, then selected dates including return and missing da
   assert.equal(await block.getByText(/danas i idućih/).count(), 0)
 })
 
+for (const { clock, until, notices } of [
+  { clock: '2027-06-06', until: '2027-06-11', notices: [] },
+  { clock: '2027-06-04', until: '2027-06-10', notices: ['Za 11. 6. prognoza još nije dostupna.'] },
+]) {
+  test('default dates follow the server when the device shows ' + clock, async (t) => {
+    const page = await setup(t, {
+      [endpoint]: (send, params) => send(forecast(params, until)),
+    })
+    await page.clock.setFixedTime(new Date(clock + 'T12:00:00Z'))
+    await page.goto(detail)
+    const block = weather(page)
+    await block.getByRole('listitem').nth(6).waitFor()
+    assert.equal(await block.getByText('Split · 5.–11. 6. 2027.').count(), 1)
+    assert.deepEqual(await block.getByText(/^Za /).allTextContents(), notices)
+  })
+}
+
 test('out-of-range dates are distinct from a service failure', async (t) => {
   const page = await setup(t)
   await page.goto(detail + '?start_date=2027-12-29&end_date=2028-01-03')
   const block = weather(page)
   await block.getByText('Split · 29. 12. 2027. – 3. 1. 2028.').waitFor()
-  await block.getByText(/Prognoza za odabrane datume još nije dostupna/).waitFor()
+  await block
+    .getByRole('status')
+    .filter({ hasText: 'Prognoza za odabrane datume još nije dostupna' })
+    .waitFor()
   assert.equal(await block.getByRole('button').count(), 0)
   assert.equal(await block.getByRole('listitem').count(), 0)
 })
@@ -67,7 +87,7 @@ for (const failure of ['503', 'network']) {
       })
       await page.goto(detail + dates)
       const block = weather(page)
-      await block.getByText('Prognoza trenutačno nije dostupna.').waitFor()
+      await block.getByRole('alert').getByText('Prognoza trenutačno nije dostupna.').waitFor()
       await page.getByText('Procjena ukupno').waitFor()
       assert(await action(page).isEnabled())
       assert(await day(page, 14).isEnabled())
@@ -80,23 +100,20 @@ for (const failure of ['503', 'network']) {
 }
 
 test('a pending default forecast does not block date selection or overwrite newer results', async (t) => {
-  let release
-  const pending = new Promise((resolve) => {
-    release = resolve
-  })
+  const pending = Promise.withResolvers()
   const page = await setup(t, {
-    [endpoint]: async (send, params) => {
-      if (!params.has('start_date')) await pending
-      return send(forecast(params))
+    [endpoint]: (send, params) => {
+      if (params.has('start_date')) return send(forecast(params))
+      pending.resolve(() => send(forecast(params)))
     },
   })
   await page.goto(detail)
   const block = weather(page)
   await block.getByText('Učitavanje prognoze...').waitFor()
+  const finishDefault = await pending.promise
   await day(page, 12).click()
   await day(page, 13).click()
   await block.getByText('sunčano').first().waitFor()
-  release()
-  await page.getByText('Procjena ukupno').waitFor()
+  await finishDefault()
   assert.deepEqual(await block.locator('time').allTextContents(), ['12. 6.', '13. 6.'])
 })

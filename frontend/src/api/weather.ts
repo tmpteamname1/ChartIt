@@ -1,5 +1,6 @@
 // Weather forecast API contract (#172, #173). Dates are YYYY-MM-DD and decimals are strings.
 
+import { todayInZagreb } from '../utils/rentalPeriod'
 import type { NamedRef } from './catalog'
 import { apiGet, toQueryString } from './client'
 
@@ -22,15 +23,6 @@ export interface WeatherForecast {
   days: WeatherDay[]
 }
 
-const zagrebDate = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Zagreb',
-  dateStyle: 'short',
-})
-
-function todayZagreb(): string {
-  return zagrebDate.format(new Date())
-}
-
 export const weatherKeys = {
   all: ['weather'] as const,
   vessel: (vesselId: number) => [...weatherKeys.all, 'vessel', vesselId] as const,
@@ -38,7 +30,7 @@ export const weatherKeys = {
     const start = period?.start_date || null
     const end = period?.end_date || null
     return start === null && end === null
-      ? ([...weatherKeys.vessel(vesselId), null, null, todayZagreb()] as const)
+      ? ([...weatherKeys.vessel(vesselId), null, null, todayInZagreb()] as const)
       : ([...weatherKeys.vessel(vesselId), start, end] as const)
   },
 }
