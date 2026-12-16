@@ -22,8 +22,15 @@ import { IconCalendar, IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import 'dayjs/locale/hr'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router' //citanje i mijenjanje parametra u URL adresi
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { useLocation, useSearchParams } from 'react-router'
 import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
 import {
   PAGE_SIZE,
@@ -148,26 +155,53 @@ function FilterPanel({
   )
 }
 
+// Zagreb midnight always falls on a full UTC hour. Also check on return from a sleeping tab.
+function watchDayChange(check: () => void) {
+  const hour = 3_600_000
+  let timer: number
+  function schedule() {
+    timer = window.setTimeout(
+      () => {
+        check()
+        schedule()
+      },
+      hour - (Date.now() % hour),
+    )
+  }
+  schedule()
+  document.addEventListener('visibilitychange', check)
+  return () => {
+    window.clearTimeout(timer)
+    document.removeEventListener('visibilitychange', check)
+  }
+}
+
+interface FilterDraft {
+  key: string
+  params: URLSearchParams
+  error?: { start?: string; end?: string }
+}
+
 function HomePage() {
   //parametri url adrese, mijenjanje tih parametra
+  const { key } = useLocation()
   const [urlParams, setSearchParams] = useSearchParams()
-  const searchParams = searchFilters(urlParams)
+  const today = useSyncExternalStore(watchDayChange, todayInZagreb)
+  const searchParams = searchFilters(urlParams, today)
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const [opened, panel] = useDisclosure()
   const startField = useRef<HTMLButtonElement>(null)
   const endField = useRef<HTMLButtonElement>(null)
-  const [dateError, setDateError] = useState<{ start?: string; end?: string }>({})
   const filters = readFilters(searchParams) //spremamo aktivne filtere u filters
-  const [draftState, setDraftState] = useState<{ url: string; params: URLSearchParams } | null>(
-    null,
-  )
-  const draftSearchParams =
-    draftState?.url === searchParams.toString() ? draftState.params : searchParams
+  const ignoredPeriod =
+    !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
+  const [draftState, setDraftState] = useState<FilterDraft | null>(null)
+  const draft = draftState?.key === key ? draftState : null
+  const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
-  const today = todayInZagreb()
   const start = draftFilters.start_date
   const end = draftFilters.end_date
-  const earliestEnd = dayjs(start || today)
+  const earliestEnd = dayjs(start && start >= today ? start : today)
     .add(1, 'day')
     .format('YYYY-MM-DD')
   const dateProps = {
@@ -213,14 +247,13 @@ function HomePage() {
   const vesselsQuery = useQuery({
     queryKey: catalogKeys.vessels(filters),
     queryFn: ({ signal }) => getVessels(filters, signal),
-    // Never label cards from a previous period as available for new dates.
+    // Only keep the previous catalogue when neither search checks availability.
     placeholderData: (data, previous) => {
-      const period = previous?.queryKey[2]
-      if (period?.start_date === filters.start_date && period?.end_date === filters.end_date)
-        return data
+      if (!filters.start_date && !previous?.queryKey[2].start_date) return data
     },
     retry: (count, error) =>
-      !(error instanceof ApiError && error.code === 'not_found') && count < 3,
+      !(error instanceof ApiError && (error.status === 400 || error.code === 'not_found')) &&
+      count < 3,
   })
 
   useEffect(() => {
@@ -240,28 +273,26 @@ function HomePage() {
     }
   }, [filters.page, setSearchParams, vesselsQuery.error])
 
-  //primamo key i vrijednost npr ('port', '3');
-  //key naziv filtera koji zalimo mijenjati a value je nova vrijednost
-  const updateFilter = (key: keyof VesselFilters, value: string | number | null) => {
-    if (key === 'start_date' || key === 'end_date') setDateError({})
+  const updateFilter = (field: keyof VesselFilters, value: string | number | null) => {
     setDraftState((current) => {
-      const currentParams = current?.url === searchParams.toString() ? current.params : searchParams
-      const next = new URLSearchParams(currentParams) //kopiramo postoji url kako ga ne bi izgubili
+      const active = current?.key === key ? current : null
+      const next = new URLSearchParams(active?.params ?? searchParams)
       if (value === null || value === '') {
-        next.delete(key)
+        next.delete(field)
       } else {
-        next.set(key, String(value))
+        next.set(field, String(value))
       }
-      if (key === 'start_date' && value && end && String(value) >= end) {
+      const previousEnd = next.get('end_date')
+      if (field === 'start_date' && value && previousEnd && String(value) >= previousEnd) {
         next.delete('end_date')
       }
-      return { url: searchParams.toString(), params: next }
+      const error = field === 'start_date' || field === 'end_date' ? undefined : active?.error
+      return { key, params: next, error }
     })
   }
 
   const closeFilters = () => {
     panel.close()
-    setDateError({})
     setDraftState(null)
   }
 
@@ -269,15 +300,13 @@ function HomePage() {
     event.preventDefault()
     const currentDay = todayInZagreb()
     if ((start || end) && !searchPeriod(draftSearchParams, currentDay).start_date) {
-      if (!start || start < currentDay) {
-        setDateError({
-          start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.',
-        })
-        startField.current?.focus()
-      } else {
-        setDateError({ end: 'Odaberite kraj termina.' })
-        endField.current?.focus()
-      }
+      const needsStart = !start || start < currentDay
+      const error = needsStart
+        ? { start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.' }
+        : { end: 'Odaberite kraj termina.' }
+      setDraftState({ key, params: draftSearchParams, error })
+      const field = needsStart ? startField : endField
+      field.current?.focus()
       return
     }
     const next = new URLSearchParams(draftSearchParams)
@@ -289,13 +318,18 @@ function HomePage() {
       next.delete('search')
     }
     closeFilters()
-    setSearchParams(next)
+    if (next.toString() === urlParams.toString()) {
+      void vesselsQuery.refetch({ cancelRefetch: false })
+    } else {
+      setSearchParams(next)
+    }
   }
 
   //primjena stranice
   const updatePage = (page: number) => {
+    closeFilters()
     setSearchParams((current) => {
-      const next = new URLSearchParams(current)
+      const next = searchFilters(current)
       if (page === 1) {
         next.delete('page')
       } else {
@@ -309,7 +343,11 @@ function HomePage() {
     closeFilters()
     setSearchParams({})
   } //brise sve parametre
-  const results = vesselsQuery.data //sprema dohvacene podatke o plovlima u results
+  const results = filters.start_date && vesselsQuery.isError ? undefined : vesselsQuery.data
+  // The two dates are a single filter. Ordering and pagination don't narrow the result set.
+  const filterCount = Object.entries(filters).filter(
+    ([name, value]) => value !== undefined && !['end_date', 'ordering', 'page'].includes(name),
+  ).length
   const pageCount = results ? Math.ceil(results.count / PAGE_SIZE) : 0 //ukupan broj stranica
   const lookupsFailed = portsQuery.isError || categoriesQuery.isError || companiesQuery.isError
 
@@ -335,7 +373,7 @@ function HomePage() {
             leftSection={<IconAdjustmentsHorizontal size={20} aria-hidden />}
             onClick={panel.open}
           >
-            Filtri
+            {filterCount ? `Filtri (${filterCount})` : 'Filtri'}
           </Button>
         )}
         <FilterPanel mobile={mobile} opened={opened} onClose={closeFilters}>
@@ -350,7 +388,7 @@ function HomePage() {
                   minDate={today}
                   value={start ?? null}
                   onChange={(value) => updateFilter('start_date', value)}
-                  error={dateError.start}
+                  error={draft?.error?.start}
                 />
               </Grid.Col>
               <Grid.Col span={{ base: 12, sm: 6, lg: 4 }}>
@@ -363,7 +401,7 @@ function HomePage() {
                   defaultDate={earliestEnd}
                   value={end ?? null}
                   onChange={(value) => updateFilter('end_date', value)}
-                  error={dateError.end}
+                  error={draft?.error?.end}
                 />
               </Grid.Col>
               <Grid.Col span={{ base: 12, sm: 6, lg: 4 }}>
@@ -470,6 +508,11 @@ function HomePage() {
             </Group>
           </form>
         </FilterPanel>
+        {ignoredPeriod && (
+          <Alert color="yellow" title="Termin nije primijenjen" role="status">
+            Prikazujemo rezultate bez provjere dostupnosti. Odaberite novi početak i kraj termina.
+          </Alert>
+        )}
         {lookupsFailed && (
           <Alert color="red" mt="md" title="Filtre nije moguće učitati" role="alert">
             <Group justify="space-between" align="center">
@@ -500,7 +543,7 @@ function HomePage() {
               </Title>
             </div>{' '}
             {/*samo ako rezz postoji i daje odredeni broj  */}
-            {results && (
+            {results && !(filters.start_date && vesselsQuery.isFetching) && (
               <Text c="dimmed" size="sm" aria-live="polite">
                 {resultSummary(results.count, filters)}
               </Text>
@@ -513,7 +556,7 @@ function HomePage() {
             </Text>
           )}
 
-          {vesselsQuery.isPending && (
+          {(vesselsQuery.isPending || (vesselsQuery.isFetching && !results)) && (
             <div className={styles.loading} role="status" aria-live="polite">
               <Text c="dimmed">Učitavanje rezultata…</Text>
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
@@ -529,10 +572,14 @@ function HomePage() {
             </div>
           )}
 
-          {vesselsQuery.isError && !results && (
+          {vesselsQuery.isError && !vesselsQuery.isFetching && !results && (
             <Alert color="red" title="Pretraga nije uspjela" role="alert">
               <Group justify="space-between" align="center">
-                <Text size="sm">Podatke nije moguće učitati. Pokušajte ponovno kasnije.</Text>
+                <Text size="sm">
+                  {vesselsQuery.error instanceof ApiError && vesselsQuery.error.status === 400
+                    ? 'Provjerite odabrane filtre pa ponovno pokrenite pretragu.'
+                    : 'Podatke nije moguće učitati. Pokušajte ponovno kasnije.'}
+                </Text>
                 <Button size="xs" variant="light" onClick={() => void vesselsQuery.refetch()}>
                   Pokušaj ponovno
                 </Button>

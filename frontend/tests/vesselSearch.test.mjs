@@ -71,7 +71,7 @@ test('mobile filters discard edits on close and changing pickup invalidates an e
   })
   await p.setViewportSize({ width: 320, height: 640 })
   await p.goto('/' + dates)
-  await button(p, 'Filtri').click()
+  await button(p, 'Filtri (1)').click()
   await start(p).click()
   await day(p, '2027-06-13').click({ trial: true })
   const box = await day(p, '2027-06-13').boundingBox()
@@ -95,6 +95,7 @@ test('mobile filters discard edits on close and changing pickup invalidates an e
   await button(p, 'Ukloni filtre').click()
   await card(p, 5).waitFor()
   assert.equal(p.url(), origin + '/')
+  await p.getByRole('button', { name: 'Filtri', exact: true }).waitFor()
 })
 
 test('changing dates hides previous results until the API responds and preserves dates on page two', async (t) => {
@@ -142,10 +143,81 @@ test('invalid URL periods never reach the API or vessel links', async (t) => {
     'end_date=2027-06-17',
     'start_date=2027-06-04&end_date=2027-06-09',
     'start_date=2027-06-12&end_date=2027-06-12',
+    'start_date=2027-06-17&end_date=2027-06-12',
     'start_date=2027-06-12&end_date=2027-06-31',
   ]) {
     await p.goto('/?people=2&' + invalid)
+    await p.getByText('Termin nije primijenjen').waitFor()
     assert.equal(await card(p, 813).getAttribute('href'), '/plovila/813?people=2&from=search')
     assert.deepEqual(requests.at(-1), { people: '2' })
   }
+  await button(p, 'Pretraži').click()
+  await p.waitForURL(origin + '/?people=2')
+  await p.getByText('Termin nije primijenjen').waitFor({ state: 'hidden' })
+})
+
+test('a repeated search rechecks availability and a failed refresh cannot confirm stale results', async (t) => {
+  let requests = 0
+  let response = 'available'
+  const p = await setup(t, {
+    [api]: (send) => {
+      requests++
+      if (response === 'available') return send(list(813))
+      if (response === 'error') return send({ code: 'invalid', detail: 'Provjerite termin.' }, 400)
+      return send(list())
+    },
+  })
+  await p.goto('/' + dates)
+  await card(p, 813).waitFor()
+  const initialRequests = requests
+  const initialHistory = await p.evaluate(() => history.length)
+  response = 'error'
+  await button(p, 'Pretraži').click()
+  await p.getByText('Pretraga nije uspjela').waitFor()
+  assert.equal(requests, initialRequests + 1)
+  assert.equal(await p.evaluate(() => history.length), initialHistory)
+  assert.equal(await p.getByText(/slobodno/).count(), 0)
+  assert.equal(await card(p, 813).count(), 0)
+  response = 'busy'
+  await button(p, 'Pokušaj ponovno').click()
+  await p.getByText('Promijenite termin ili filtre.').waitFor()
+  assert.equal(requests, initialRequests + 2)
+})
+
+test('returning to an earlier search restores its dates without the invalid draft', async (t) => {
+  const p = await setup(t)
+  await p.goto('/' + dates)
+  await end(p).click()
+  await day(p, '2027-06-17').click()
+  await button(p, 'Pretraži').click()
+  await p.getByText('41 plovilo slobodno 12.–17. 6.').waitFor()
+  await button(p, 'Ukloni datum početka').click()
+  await button(p, 'Pretraži').click()
+  await p.getByText('Odaberite početak termina.').waitFor()
+  assert(await start(p).evaluate((element) => element === document.activeElement))
+  await p.goBack()
+  await p.getByText('41 plovilo slobodno 12.–13. 6.').waitFor()
+  assert.equal(await p.getByText('Odaberite početak termina.').count(), 0)
+  assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
+  assert.match(await end(p).innerText(), /13\. 6\. 2027\./)
+})
+
+test('Zagreb midnight expires an applied period and keeps the remaining filters', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(list(813))
+    },
+  })
+  await p.clock.install({ time: new Date('2027-06-12T21:59:30Z') })
+  await p.goto('/' + dates + '&people=2')
+  await p.getByText('1 plovilo slobodno 12.–13. 6.').waitFor()
+  await p.clock.fastForward(35_000)
+  await p.getByText('Termin nije primijenjen').waitFor()
+  assert.equal(await card(p, 813).getAttribute('href'), '/plovila/813?people=2&from=search')
+  assert.deepEqual(requests.at(-1), { people: '2' })
+  await start(p).click()
+  assert(await day(p, '2027-06-12').isDisabled())
+  assert(await day(p, '2027-06-13').isEnabled())
 })

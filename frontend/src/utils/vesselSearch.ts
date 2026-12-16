@@ -18,12 +18,12 @@ const filters = new Set<string>([
   'end_date',
 ] satisfies (keyof VesselFilters)[])
 
-export function searchFilters(search: string | URLSearchParams) {
+export function searchFilters(search: string | URLSearchParams, today = todayInZagreb()) {
   const params = new URLSearchParams(search)
   for (const key of [...params.keys()]) {
     if (!filters.has(key)) params.delete(key)
   }
-  const period = searchPeriod(params, todayInZagreb())
+  const period = searchPeriod(params, today)
   if (period.start_date) {
     params.set('start_date', period.start_date)
     params.set('end_date', period.end_date)

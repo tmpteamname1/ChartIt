@@ -1,11 +1,13 @@
 import type { BusyPeriod } from '../api/reservations'
 import { formatDate } from './format.ts'
 
+const zagrebDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Zagreb',
+  dateStyle: 'short',
+})
+
 export function todayInZagreb() {
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Europe/Zagreb',
-    dateStyle: 'short',
-  }).format(new Date())
+  return zagrebDate.format(new Date())
 }
 
 // Busy periods cover one calendar year (#156). Its last boundary is return-only.
