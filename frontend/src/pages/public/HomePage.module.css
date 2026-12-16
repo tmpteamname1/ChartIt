@@ -8,10 +8,6 @@
   max-width: 700px;
 }
 
-.filters {
-  background: var(--mantine-color-body);
-}
-
 .resultsHeading {
   min-height: 58px;
 }
@@ -25,13 +21,31 @@
   background: var(--mantine-color-gray-0);
 }
 
+@media (width < 48em) {
+  .filters :global(.mantine-Input-input),
+  .actions button {
+    min-height: 44px;
+  }
+
+  .actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .day {
+    width: 44px;
+    height: 44px;
+  }
+
+  .filters .calendar {
+    /* Leave room for seven 44px targets even at 320px. */
+    padding-inline: clamp(0px, 50vw - 160px, 16px);
+  }
+}
+
 @media (max-width: 36em) {
   .homePage {
     padding-inline: var(--mantine-spacing-sm);
-  }
-
-  .filters {
-    padding: var(--mantine-spacing-sm);
   }
 
   .resultsHeading {

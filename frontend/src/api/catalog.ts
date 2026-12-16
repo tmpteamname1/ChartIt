@@ -76,8 +76,10 @@ export const PAGE_SIZE = 20
 export type VesselOrdering =
   'name' | '-name' | 'daily_price' | '-daily_price' | 'length_m' | '-length_m'
 
-// Query parameters of GET /api/vessels/ (#75).
+// Query parameters of GET /api/vessels/ (#75, #156).
 export interface VesselFilters {
+  start_date?: string
+  end_date?: string
   port?: number
   category?: number
   company?: number
@@ -104,7 +106,9 @@ export async function getVessels(
   filters: VesselFilters,
   signal?: AbortSignal,
 ): Promise<Paginated<VesselListItem>> {
-  return apiGet<Paginated<VesselListItem>>(`/api/vessels/${toQueryString(filters)}`, signal)
+  const { start_date, end_date, ...rest } = filters
+  const query = toQueryString(start_date && end_date ? filters : rest)
+  return apiGet<Paginated<VesselListItem>>(`/api/vessels/${query}`, signal)
 }
 
 // GET /api/categories/ (not paginated)

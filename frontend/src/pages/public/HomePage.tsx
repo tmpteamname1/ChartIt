@@ -4,6 +4,7 @@ import {
   Container, //sirina stranice
   Grid,
   Group,
+  Modal,
   NumberInput,
   Paper,
   Pagination,
@@ -15,8 +16,13 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { keepPreviousData, useQuery } from '@tanstack/react-query' //za dohvacivanje backenda
-import { useEffect, useState, type FormEvent } from 'react'
+import { DatePickerInput } from '@mantine/dates'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
+import { IconCalendar, IconAdjustmentsHorizontal } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
+import dayjs from 'dayjs'
+import 'dayjs/locale/hr'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router' //citanje i mijenjanje parametra u URL adresi
 import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
 import {
@@ -30,6 +36,9 @@ import {
   type VesselOrdering,
 } from '../../api/catalog'
 import { ApiError } from '../../api/client'
+import { formatDate } from '../../utils/format'
+import { searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
+import { resultSummary, searchFilters } from '../../utils/vesselSearch'
 import styles from './HomePage.module.css'
 
 const ORDERING_VALUES: VesselOrdering[] = [
@@ -95,6 +104,8 @@ function readFilters(searchParams: URLSearchParams): VesselFilters {
   const search = searchParams.get('search')?.trim()
   //ako nije null trimaj
   return {
+    start_date: searchParams.get('start_date') ?? undefined,
+    end_date: searchParams.get('end_date') ?? undefined,
     port: positiveInteger(searchParams.get('port')),
     category: positiveInteger(searchParams.get('category')),
     company: positiveInteger(searchParams.get('company')),
@@ -107,17 +118,77 @@ function readFilters(searchParams: URLSearchParams): VesselFilters {
   }
 }
 
+function FilterPanel({
+  mobile,
+  opened,
+  onClose,
+  children,
+}: {
+  mobile: boolean
+  opened: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  if (!mobile)
+    return (
+      <Paper p="lg" radius="md" withBorder>
+        {children}
+      </Paper>
+    )
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title="Filtri"
+      fullScreen
+      closeButtonProps={{ 'aria-label': 'Zatvori filtre', size: 44 }}
+    >
+      {children}
+    </Modal>
+  )
+}
+
 function HomePage() {
   //parametri url adrese, mijenjanje tih parametra
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [urlParams, setSearchParams] = useSearchParams()
+  const searchParams = searchFilters(urlParams)
+  const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
+  const [opened, panel] = useDisclosure()
+  const startField = useRef<HTMLButtonElement>(null)
+  const endField = useRef<HTMLButtonElement>(null)
+  const [dateError, setDateError] = useState<{ start?: string; end?: string }>({})
   const filters = readFilters(searchParams) //spremamo aktivne filtere u filters
-  const [draftState, setDraftState] = useState(() => ({
-    url: searchParams.toString(),
-    params: new URLSearchParams(searchParams),
-  }))
+  const [draftState, setDraftState] = useState<{ url: string; params: URLSearchParams } | null>(
+    null,
+  )
   const draftSearchParams =
-    draftState.url === searchParams.toString() ? draftState.params : searchParams
+    draftState?.url === searchParams.toString() ? draftState.params : searchParams
   const draftFilters = readFilters(draftSearchParams)
+  const today = todayInZagreb()
+  const start = draftFilters.start_date
+  const end = draftFilters.end_date
+  const earliestEnd = dayjs(start || today)
+    .add(1, 'day')
+    .format('YYYY-MM-DD')
+  const dateProps = {
+    locale: 'hr',
+    valueFormat: 'D. M. YYYY.',
+    placeholder: 'Odaberite datum',
+    clearable: true,
+    leftSection: <IconCalendar size={18} aria-hidden />,
+    getDayAriaLabel: formatDate,
+    ariaLabels: {
+      previousMonth: 'Prethodni mjesec',
+      nextMonth: 'Sljedeći mjesec',
+      previousYear: 'Prethodna godina',
+      nextYear: 'Sljedeća godina',
+      previousDecade: 'Prethodno desetljeće',
+      nextDecade: 'Sljedeće desetljeće',
+    },
+    withCellSpacing: !mobile,
+    popoverProps: { withinPortal: !mobile, classNames: { dropdown: styles.calendar } },
+    classNames: { day: styles.day },
+  }
 
   //dohvacanje sa backenda
   //pocetna luka sprem u portsQuery
@@ -142,7 +213,12 @@ function HomePage() {
   const vesselsQuery = useQuery({
     queryKey: catalogKeys.vessels(filters),
     queryFn: ({ signal }) => getVessels(filters, signal),
-    placeholderData: keepPreviousData,
+    // Never label cards from a previous period as available for new dates.
+    placeholderData: (data, previous) => {
+      const period = previous?.queryKey[2]
+      if (period?.start_date === filters.start_date && period?.end_date === filters.end_date)
+        return data
+    },
     retry: (count, error) =>
       !(error instanceof ApiError && error.code === 'not_found') && count < 3,
   })
@@ -167,20 +243,43 @@ function HomePage() {
   //primamo key i vrijednost npr ('port', '3');
   //key naziv filtera koji zalimo mijenjati a value je nova vrijednost
   const updateFilter = (key: keyof VesselFilters, value: string | number | null) => {
+    if (key === 'start_date' || key === 'end_date') setDateError({})
     setDraftState((current) => {
-      const currentParams = current.url === searchParams.toString() ? current.params : searchParams
+      const currentParams = current?.url === searchParams.toString() ? current.params : searchParams
       const next = new URLSearchParams(currentParams) //kopiramo postoji url kako ga ne bi izgubili
       if (value === null || value === '') {
         next.delete(key)
       } else {
         next.set(key, String(value))
       }
+      if (key === 'start_date' && value && end && String(value) >= end) {
+        next.delete('end_date')
+      }
       return { url: searchParams.toString(), params: next }
     })
   }
 
+  const closeFilters = () => {
+    panel.close()
+    setDateError({})
+    setDraftState(null)
+  }
+
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const currentDay = todayInZagreb()
+    if ((start || end) && !searchPeriod(draftSearchParams, currentDay).start_date) {
+      if (!start || start < currentDay) {
+        setDateError({
+          start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.',
+        })
+        startField.current?.focus()
+      } else {
+        setDateError({ end: 'Odaberite kraj termina.' })
+        endField.current?.focus()
+      }
+      return
+    }
     const next = new URLSearchParams(draftSearchParams)
     next.delete('page') //krecemo od prve stranice
     const search = next.get('search')?.trim()
@@ -189,6 +288,7 @@ function HomePage() {
     } else {
       next.delete('search')
     }
+    closeFilters()
     setSearchParams(next)
   }
 
@@ -206,7 +306,7 @@ function HomePage() {
   }
 
   const clearFilters = () => {
-    setDraftState({ url: searchParams.toString(), params: new URLSearchParams() })
+    closeFilters()
     setSearchParams({})
   } //brise sve parametre
   const results = vesselsQuery.data //sprema dohvacene podatke o plovlima u results
@@ -228,9 +328,44 @@ function HomePage() {
           </Text>
         </header>
 
-        <Paper className={styles.filters} p="lg" radius="md" withBorder>
-          <form onSubmit={applyFilters}>
+        {mobile && (
+          <Button
+            variant="light"
+            mih={44}
+            leftSection={<IconAdjustmentsHorizontal size={20} aria-hidden />}
+            onClick={panel.open}
+          >
+            Filtri
+          </Button>
+        )}
+        <FilterPanel mobile={mobile} opened={opened} onClose={closeFilters}>
+          <form onSubmit={applyFilters} className={styles.filters}>
             <Grid>
+              <Grid.Col span={{ base: 12, sm: 6, lg: 4 }}>
+                <DatePickerInput
+                  {...dateProps}
+                  ref={startField}
+                  label="Termin od"
+                  clearButtonProps={{ 'aria-label': 'Ukloni datum početka' }}
+                  minDate={today}
+                  value={start ?? null}
+                  onChange={(value) => updateFilter('start_date', value)}
+                  error={dateError.start}
+                />
+              </Grid.Col>
+              <Grid.Col span={{ base: 12, sm: 6, lg: 4 }}>
+                <DatePickerInput
+                  {...dateProps}
+                  ref={endField}
+                  label="Termin do"
+                  clearButtonProps={{ 'aria-label': 'Ukloni datum završetka' }}
+                  minDate={earliestEnd}
+                  defaultDate={earliestEnd}
+                  value={end ?? null}
+                  onChange={(value) => updateFilter('end_date', value)}
+                  error={dateError.end}
+                />
+              </Grid.Col>
               <Grid.Col span={{ base: 12, sm: 6, lg: 4 }}>
                 <TextInput
                   label="Pretraga po nazivu"
@@ -327,32 +462,32 @@ function HomePage() {
                 />
               </Grid.Col>
             </Grid>
-            <Group justify="space-between" mt="md">
+            <Group justify="space-between" mt="md" className={styles.actions}>
               <Button type="button" variant="subtle" onClick={clearFilters}>
                 Ukloni filtre
               </Button>
-              <Button type="submit">Pretraži</Button>
+              <Button type="submit">{mobile ? 'Primijeni filtre' : 'Pretraži'}</Button>
             </Group>
           </form>
-          {lookupsFailed && (
-            <Alert color="red" mt="md" title="Filtre nije moguće učitati" role="alert">
-              <Group justify="space-between" align="center">
-                <Text size="sm">Podatke nije moguće učitati. Pokušajte ponovno.</Text>
-                <Button
-                  size="xs"
-                  variant="light"
-                  onClick={() => {
-                    void portsQuery.refetch()
-                    void categoriesQuery.refetch()
-                    void companiesQuery.refetch()
-                  }}
-                >
-                  Pokušaj ponovno
-                </Button>
-              </Group>
-            </Alert>
-          )}
-        </Paper>
+        </FilterPanel>
+        {lookupsFailed && (
+          <Alert color="red" mt="md" title="Filtre nije moguće učitati" role="alert">
+            <Group justify="space-between" align="center">
+              <Text size="sm">Podatke nije moguće učitati. Pokušajte ponovno.</Text>
+              <Button
+                size="xs"
+                variant="light"
+                onClick={() => {
+                  void portsQuery.refetch()
+                  void categoriesQuery.refetch()
+                  void companiesQuery.refetch()
+                }}
+              >
+                Pokušaj ponovno
+              </Button>
+            </Group>
+          </Alert>
+        )}
 
         <section aria-labelledby="search-results-title">
           <Group className={styles.resultsHeading} justify="space-between" align="end" mb="md">
@@ -367,7 +502,7 @@ function HomePage() {
             {/*samo ako rezz postoji i daje odredeni broj  */}
             {results && (
               <Text c="dimmed" size="sm" aria-live="polite">
-                {results.count} {results.count === 1 ? 'plovilo' : 'plovila'}
+                {resultSummary(results.count, filters)}
               </Text>
             )}
           </Group>
@@ -411,7 +546,11 @@ function HomePage() {
                 {' '}
                 {/*aako su uvjeti zadovoljeni prikazi paper poruku */}
                 <Title order={3}>Nema plovila za odabrane kriterije</Title>
-                <Text c="dimmed">Promijenite filtre ili ih uklonite pa pokušajte ponovno.</Text>
+                <Text c="dimmed">
+                  {filters.start_date
+                    ? 'Promijenite termin ili filtre.'
+                    : 'Promijenite filtre ili ih uklonite pa pokušajte ponovno.'}
+                </Text>
                 <Button variant="light" onClick={clearFilters}>
                   Ukloni filtre
                 </Button>
