@@ -15,6 +15,29 @@ const list = (...ids) => ({
 })
 const api = '/api/vessels/'
 
+test('keyboard selection moves from pickup to the first possible return and back to the field', async (t) => {
+  const p = await setup(t)
+  await p.goto('/')
+  const focused = p.locator(':focus')
+  await start(p).press('Enter')
+  await day(p, '2027-06-05').and(focused).waitFor()
+  await p.keyboard.press('Enter')
+  await day(p, '2027-06-06').and(focused).waitFor()
+  await p.keyboard.press('ArrowRight')
+  await p.keyboard.press('Enter')
+  await end(p).and(focused).waitFor()
+  assert.match(await end(p).innerText(), /7\. 6\. 2027\./)
+  // An existing return remains valid when moving pickup forward by one day.
+  await start(p).press('Enter')
+  await day(p, '2027-06-05').and(focused).waitFor()
+  await p.keyboard.press('ArrowRight')
+  await p.keyboard.press('Enter')
+  await start(p).and(focused).waitFor()
+  assert.equal(await end(p).getAttribute('aria-expanded'), 'false')
+  await button(p, 'Pretraži').click()
+  await p.getByText('41 plovilo slobodno 6.–7. 6.').waitFor()
+})
+
 test('only a complete period is applied, resets pagination and survives reload and details', async (t) => {
   const requests = []
   const p = await setup(t, {
@@ -29,6 +52,10 @@ test('only a complete period is applied, resets pagination and survives reload a
   assert(await day(p, '2027-06-04').isDisabled())
   assert(await day(p, '2027-06-05').isEnabled())
   await day(p, '2027-06-12').click()
+  await day(p, '2027-06-13').waitFor()
+  assert.equal(await end(p).getAttribute('aria-expanded'), 'true')
+  assert(await day(p, '2027-06-12').isDisabled())
+  await p.keyboard.press('Escape')
   await p.getByRole('dialog').waitFor({ state: 'hidden' })
   await button(p, 'Pretraži').click()
   await p.getByText('Odaberite kraj termina.').waitFor()
@@ -80,22 +107,68 @@ test('mobile filters discard edits on close and changing pickup invalidates an e
   assert(calendar.x >= 0 && calendar.x + calendar.width <= 320)
   await day(p, '2027-06-13').click()
   assert.match(await end(p).innerText(), /Odaberite datum/)
+  await p.keyboard.press('Escape')
   await button(p, 'Zatvori filtre').click()
   await button(p, 'Filtri').click()
   assert.match(await end(p).innerText(), /13\. 6\. 2027\./)
   await start(p).click()
   await day(p, '2027-06-30').click()
-  await p.getByRole('table').waitFor({ state: 'hidden' })
-  await end(p).click()
+  assert.equal(await end(p).getAttribute('aria-expanded'), 'true')
   await day(p, '2027-07-01').click()
   await button(p, 'Primijeni filtre').click()
   await p.getByRole('dialog').waitFor({ state: 'hidden' })
   await p.getByText('Promijenite termin ili filtre.').waitFor()
-  await p.getByText('0 plovila slobodno 30. 6. – 1. 7.').waitFor()
+  await p.getByText('0 plovila slobodno 30. 6. – 1. 7. 2027.').waitFor()
   await button(p, 'Ukloni filtre').click()
   await card(p, 5).waitFor()
   assert.equal(p.url(), origin + '/')
   await p.getByRole('button', { name: 'Filtri', exact: true }).waitFor()
+})
+
+test('mobile summary reflects applied filters and actions stay visible at both ends of the form', async (t) => {
+  const p = await setup(t, {
+    '/api/ports/': (send) => send([{ id: 82, name: 'Split' }]),
+    '/api/categories/': (send) => send([{ id: 63, name: 'Jedrilica' }]),
+  })
+  await p.setViewportSize({ width: 320, height: 568 })
+  await p.goto('/' + dates + '&port=82&category=63&people=4&ordering=name&page=2')
+  const applied = p.getByText('Split · Jedrilica · Najmanje 4 osobe', { exact: true })
+  await applied.waitFor()
+  await p.getByText('41 plovilo slobodno 12.–13. 6. 2027.').waitFor()
+  await button(p, 'Filtri (4)').click()
+  const apply = button(p, 'Primijeni filtre')
+  // Wait for the opening transition to settle without scrolling to the action bar.
+  await start(p).click({ trial: true })
+  const checkActions = async () => {
+    for (const action of [apply, button(p, 'Ukloni filtre')]) {
+      const box = await action.boundingBox()
+      assert(box.y >= 0 && box.y + box.height <= 568 && box.height >= 44, JSON.stringify(box))
+      assert(box.x >= 0 && box.x + box.width <= 320, JSON.stringify(box))
+    }
+  }
+  await checkActions()
+  await p.getByLabel('Najmanje osoba').fill('5')
+  await p.getByRole('combobox', { name: 'Sortiranje' }).scrollIntoViewIfNeeded()
+  await checkActions()
+  await button(p, 'Zatvori filtre').click()
+  await applied.waitFor()
+  await button(p, 'Filtri (4)').click()
+  await p.getByLabel('Najmanje osoba').fill('5')
+  await apply.click()
+  await p.getByText('Split · Jedrilica · Najmanje 5 osoba', { exact: true }).waitFor()
+  assert.equal(new URL(p.url()).searchParams.has('page'), false)
+})
+
+test('calendar month navigation stays usable above the sticky header in landscape', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 667, height: 375 })
+  await p.goto('/?start_date=2027-12-30&end_date=2028-01-03')
+  await button(p, 'Filtri (1)').click()
+  await end(p).click()
+  await button(p, 'Sljedeći mjesec').click()
+  await day(p, '2028-02-29').click()
+  await button(p, 'Primijeni filtre').click()
+  await p.waitForURL(origin + '/?start_date=2027-12-30&end_date=2028-02-29')
 })
 
 test('changing dates hides previous results until the API responds and preserves dates on page two', async (t) => {

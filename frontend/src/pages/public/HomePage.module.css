@@ -4,12 +4,16 @@
 
 .intro {
   display: grid;
-  gap: var(--mantine-spacing-xs);
-  max-width: 700px;
+  gap: 4px;
 }
 
-.resultsHeading {
-  min-height: 58px;
+.summary {
+  overflow-wrap: anywhere;
+}
+
+.calendar {
+  max-height: calc(100dvh - 12px);
+  overflow-y: auto;
 }
 
 .loading {
@@ -22,14 +26,45 @@
 }
 
 @media (width < 48em) {
+  .intro {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--mantine-spacing-xs);
+  }
+
+  .filterTitle {
+    font-weight: 700;
+    font-size: var(--mantine-font-size-lg);
+  }
+
+  .filterPanel {
+    scroll-padding-block: 80px;
+  }
+
+  .filterPanel .filterBody {
+    padding-bottom: 0;
+  }
+
   .filters :global(.mantine-Input-input),
   .actions button {
     min-height: 44px;
   }
 
-  .actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
+  .filters .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-inline: calc(-1 * var(--mantine-spacing-md));
+    padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+    padding-bottom: max(var(--mantine-spacing-sm), env(safe-area-inset-bottom));
+    background: var(--mantine-color-body);
+    border-top: 1px solid var(--mantine-color-default-border);
+  }
+
+  .actions button[type='submit'] {
+    flex: 1;
   }
 
   .day {
@@ -40,17 +75,5 @@
   .filters .calendar {
     /* Leave room for seven 44px targets even at 320px. */
     padding-inline: clamp(0px, 50vw - 160px, 16px);
-  }
-}
-
-@media (max-width: 36em) {
-  .homePage {
-    padding-inline: var(--mantine-spacing-sm);
-  }
-
-  .resultsHeading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: var(--mantine-spacing-xs);
   }
 }

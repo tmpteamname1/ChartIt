@@ -810,7 +810,9 @@ test('reopening cached vessel details scrolls to top on mobile', async (t) => {
   await p.setViewportSize({ width: 375, height: 667 })
   await p.goto('/')
   const card = p.getByRole('link', { name: /Plovilo 5/ })
-  await card.scrollIntoViewIfNeeded()
+  // The compact search header can leave the first card fully visible without scrolling.
+  const scrollToCard = () => card.evaluate((link) => link.scrollIntoView({ block: 'center' }))
+  await scrollToCard()
   await card.click()
   await p.waitForURL(origin + searchDetail)
   const heading = p.getByRole('heading', { level: 1, name: 'Plovilo 5' })
@@ -821,7 +823,7 @@ test('reopening cached vessel details scrolls to top on mobile', async (t) => {
 
   await back(p).click()
   await p.waitForURL(origin + '/')
-  await card.scrollIntoViewIfNeeded()
+  await scrollToCard()
   assert((await p.evaluate(() => window.scrollY)) > 0)
   await card.click()
   await p.waitForURL(origin + searchDetail)
