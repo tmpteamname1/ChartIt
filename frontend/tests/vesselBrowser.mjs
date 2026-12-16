@@ -10,6 +10,26 @@ export const detail = '/plovila/5'
 export const dates = '?start_date=2027-06-12&end_date=2027-06-13'
 export const service = { id: 1, name: 'Završno čišćenje', price: '35.00' }
 export const tiles = 'https://tile.openstreetmap.org/**'
+export function forecast(params, until = '2027-06-20') {
+  const start = params.get('start_date') ?? '2027-06-05'
+  const end = params.get('end_date') ?? '2027-06-11'
+  const days = []
+  for (let time = Date.parse(start); time <= Date.parse(end); time += 86400000) {
+    const date = new Date(time).toISOString().slice(0, 10)
+    days.push({
+      date,
+      temperature_max: date <= until ? '27.5' : null,
+      temperature_min: date <= until ? '19.0' : null,
+      wind_speed_max: date <= until ? '12.0' : null,
+      condition: date <= until ? 'sunčano' : null,
+    })
+  }
+  return {
+    port: { id: 1, name: 'Split' },
+    forecast_until: start > until ? null : end < until ? end : until,
+    days,
+  }
+}
 const serveTile = (route) =>
   route.fulfill({
     contentType: 'image/svg+xml',
@@ -94,6 +114,7 @@ export async function setup(t, overrides = {}) {
     }
     const send = (json, status = 200) => route.fulfill({ status, json })
     if (overrides[path]) return overrides[path](send, url.searchParams, route)
+    if (path.endsWith('/weather/')) return send(forecast(url.searchParams))
     switch (path) {
       case '/api/auth/me/':
         return send({}, 401)
