@@ -375,8 +375,9 @@ function HomePage() {
     setSearchParams({})
   } //brise sve parametre
   // Cached availability (including an empty list) can change between visits.
+  const availabilityPaused = Boolean(filters.start_date) && vesselsQuery.isPaused
   const results =
-    filters.start_date && (vesselsQuery.isFetching || vesselsQuery.isError)
+    filters.start_date && (vesselsQuery.fetchStatus !== 'idle' || vesselsQuery.isError)
       ? undefined
       : vesselsQuery.data
   // The two dates are a single filter. Ordering and pagination don't narrow the result set.
@@ -620,23 +621,30 @@ function HomePage() {
             </Text>
           )}
 
-          {(vesselsQuery.isPending || (vesselsQuery.isFetching && !results)) && (
-            <div className={styles.loading} role="status" aria-live="polite">
-              <Text c="dimmed">Učitavanje rezultata…</Text>
-              <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
-                {Array.from({ length: 6 }, (_, index) => (
-                  <Paper key={index} p="sm" withBorder>
-                    <Skeleton height={150} />
-                    <Skeleton height={18} mt="md" width="65%" />
-                    <Skeleton height={14} mt="sm" />
-                    <Skeleton height={14} mt="xs" width="45%" />
-                  </Paper>
-                ))}
-              </SimpleGrid>
-            </div>
+          {availabilityPaused && (
+            <Alert color="yellow" role="status">
+              Nema veze s poslužiteljem. Dostupnost ćemo provjeriti kad se veza obnovi.
+            </Alert>
           )}
 
-          {vesselsQuery.isError && !vesselsQuery.isFetching && !results && (
+          {!availabilityPaused &&
+            (vesselsQuery.isPending || (vesselsQuery.isFetching && !results)) && (
+              <div className={styles.loading} role="status" aria-live="polite">
+                <Text c="dimmed">Učitavanje rezultata…</Text>
+                <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <Paper key={index} p="sm" withBorder>
+                      <Skeleton height={150} />
+                      <Skeleton height={18} mt="md" width="65%" />
+                      <Skeleton height={14} mt="sm" />
+                      <Skeleton height={14} mt="xs" width="45%" />
+                    </Paper>
+                  ))}
+                </SimpleGrid>
+              </div>
+            )}
+
+          {vesselsQuery.isError && !vesselsQuery.isFetching && !availabilityPaused && !results && (
             <Alert color="red" title="Pretraga nije uspjela" role="alert">
               <Group justify="space-between" align="center">
                 <Text size="sm">

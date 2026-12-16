@@ -317,6 +317,39 @@ test('a repeated search rechecks availability and a failed refresh cannot confir
   assert.equal(requests, initialRequests + 2)
 })
 
+for (const back of [false, true]) {
+  test(`offline ${back ? 'Back' : 'repeat search'} hides availability until reconnection`, async (t) => {
+    let busy = false
+    const p = await setup(t, {
+      [api]: (send, params) => {
+        if (params.get('end_date') === '2027-06-17') return send(list(6))
+        return send(busy ? list() : list(813))
+      },
+    })
+    await p.goto('/' + dates)
+    await card(p, 813).waitFor()
+    if (back) {
+      await end(p).click()
+      await day(p, '2027-06-17').click()
+      await button(p, 'Pretraži').click()
+      await card(p, 6).waitFor()
+    }
+    busy = true
+    await p.context().setOffline(true)
+    await p.waitForFunction(() => !navigator.onLine)
+    if (back) await p.goBack()
+    else await button(p, 'Pretraži').click()
+    const notice = p.getByText(/Nema veze s poslužiteljem/)
+    await notice.waitFor()
+    assert.equal(await p.getByText(/slobodno/).count(), 0)
+    assert.equal(await p.getByRole('article').count(), 0)
+    assert.equal(await p.getByText('Učitavanje rezultata…').count(), 0)
+    await p.context().setOffline(false)
+    await p.getByText('Promijenite termin ili filtre.').waitFor()
+    assert.equal(await notice.count(), 0)
+  })
+}
+
 test('returning to an earlier search restores its dates without the invalid draft', async (t) => {
   const p = await setup(t)
   await p.goto('/' + dates)
