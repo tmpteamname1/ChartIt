@@ -49,6 +49,41 @@ for (const { clock, until, notices } of [
   })
 }
 
+test('changing dates shows the port and temperature from the same forecast', async (t) => {
+  const page = await setup(t, {
+    [endpoint]: (send, params) => {
+      const data = forecast(params)
+      if (params.has('start_date')) {
+        data.port = { id: 2, name: 'Zadar' }
+        data.days[0].temperature_max = '18.2'
+      }
+      return send(data)
+    },
+  })
+  await page.goto(detail)
+  const block = weather(page)
+  await block.getByRole('listitem').first().waitFor()
+  await block.getByText('Split · 5.–11. 6. 2027.').waitFor()
+  await day(page, 12).click()
+  await day(page, 13).click()
+  await block.getByText('18,2 °C').waitFor()
+  assert.equal(await block.getByText('Zadar · 12.–13. 6. 2027.').count(), 1)
+})
+
+test('empty days within range allow retry, identical days outside range do not', async (t) => {
+  const empty = forecast(new URLSearchParams(), '2027-06-04')
+  let response = { ...empty, forecast_until: '2027-06-11' }
+  const page = await setup(t, { [endpoint]: (send) => send(response) })
+  await page.goto(detail)
+  const block = weather(page)
+  await block.getByRole('alert').getByText('Prognoza trenutačno nije dostupna.').waitFor()
+  assert.equal(await block.getByText(/Servis daje prognozu/).count(), 0)
+  response = empty
+  await button(block, 'Pokušaj ponovno').click()
+  await block.getByRole('status').filter({ hasText: 'Servis daje prognozu' }).waitFor()
+  assert.equal(await block.getByRole('button').count(), 0)
+})
+
 test('out-of-range dates are distinct from a service failure', async (t) => {
   const page = await setup(t)
   await page.goto(detail + '?start_date=2027-12-29&end_date=2028-01-03')
@@ -99,21 +134,23 @@ for (const failure of ['503', 'network']) {
   )
 }
 
-test('a pending default forecast does not block date selection or overwrite newer results', async (t) => {
-  const pending = Promise.withResolvers()
+test('selecting dates cancels the pending default forecast and shows the new dates', async (t) => {
+  let pending
   const page = await setup(t, {
-    [endpoint]: (send, params) => {
+    [endpoint]: (send, params, route) => {
       if (params.has('start_date')) return send(forecast(params))
-      pending.resolve(() => send(forecast(params)))
+      pending = route.request()
     },
   })
   await page.goto(detail)
   const block = weather(page)
   await block.getByText('Učitavanje prognoze...').waitFor()
-  const finishDefault = await pending.promise
   await day(page, 12).click()
+  // Strict Mode can already have cancelled an earlier request on mount.
+  assert.equal(pending.failure(), null)
+  const cancelled = page.waitForEvent('requestfailed', (request) => request === pending)
   await day(page, 13).click()
+  assert.equal((await cancelled).failure().errorText, 'net::ERR_ABORTED')
   await block.getByText('sunčano').first().waitFor()
-  await finishDefault()
   assert.deepEqual(await block.locator('time').allTextContents(), ['12. 6.', '13. 6.'])
 })

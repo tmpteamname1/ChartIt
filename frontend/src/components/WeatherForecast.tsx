@@ -57,14 +57,6 @@ function missingRanges(days: WeatherDay[], end: string) {
 }
 
 function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
-  if (!days.some(hasWeather)) {
-    return (
-      <Text role="status">
-        Prognoza za odabrane datume još nije dostupna. Servis daje prognozu samo nekoliko dana
-        unaprijed.
-      </Text>
-    )
-  }
   return (
     <>
       <ul className={styles.days} aria-label="Prognoza po danima" tabIndex={0}>
@@ -114,7 +106,7 @@ export function WeatherForecast({ vesselId, portName, period }: WeatherForecastP
     <Stack component="section" aria-label="Vremenska prognoza" gap="xs">
       <Title order={2}>Vremenska prognoza</Title>
       <Text>
-        {portName} · {range(start, end)}
+        {forecast.data?.port.name ?? portName} · {range(start, end)}
       </Text>
       {!period && <Text size="sm">Prognoza se odnosi na danas i idućih šest dana.</Text>}
       {forecast.isPending ? (
@@ -122,12 +114,18 @@ export function WeatherForecast({ vesselId, portName, period }: WeatherForecastP
           <VisuallyHidden>Učitavanje prognoze...</VisuallyHidden>
           <Skeleton height={132} />
         </div>
-      ) : forecast.isError ? (
+      ) : forecast.isError ||
+        (forecast.data.forecast_until !== null && !forecast.data.days.some(hasWeather)) ? (
         <LoadError
           message="Prognoza trenutačno nije dostupna."
           pending={forecast.isFetching}
           retry={forecast.refetch}
         />
+      ) : forecast.data.forecast_until === null ? (
+        <Text role="status">
+          Prognoza za odabrane datume još nije dostupna. Servis daje prognozu samo nekoliko dana
+          unaprijed.
+        </Text>
       ) : (
         <ForecastDays key={start + end} days={forecast.data.days} end={end} />
       )}
