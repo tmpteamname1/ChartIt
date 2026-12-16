@@ -266,7 +266,9 @@ class ReservationAdminTests(ReservationTests):
 
     def test_status_cannot_be_changed_even_by_superuser(self):
         url = f'/admin/reservations/reservation/{self.reservation.pk}/change/'
-        self.client.post(url, {'status': Status.CONFIRMED})
+        response = self.client.post(url, {'status': Status.CONFIRMED})
+        # first the response, otherwise a 404 or 500 would leave the status unchanged too
+        self.assertEqual(response.status_code, 403)
         self.reservation.refresh_from_db()
         self.assertEqual(self.reservation.status, Status.REQUESTED)
 
@@ -275,3 +277,27 @@ class ReservationAdminTests(ReservationTests):
         url = f'/admin/reservations/reservation/{self.reservation.pk}/delete/'
         self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 403)
         self.assertTrue(Reservation.objects.filter(pk=self.reservation.pk).exists())
+
+    def test_inline_loads_services_with_one_query(self):
+        for name in ('Skiper', 'Čišćenje', 'Gorivo'):
+            service = Service.objects.create(company=self.company, name=name, price='10.00')
+            SelectedService.objects.create(
+                reservation=self.reservation, service=service, price_at_booking='10.00'
+            )
+        request = RequestFactory().get('/')
+        request.user = self.admin_user
+        queryset = SelectedServiceInline(Reservation, admin.site).get_queryset(request)
+        with self.assertNumQueries(1):
+            # str(service) reads service.company, which must not cost a query per row
+            labels = [str(selected.service) for selected in queryset]
+        self.assertEqual(len(labels), 3)
+
+    def test_list_loads_vessel_company_with_one_query(self):
+        self.make_reservation(date(2027, 8, 1), date(2027, 8, 8), vessel=self.other_vessel)
+        request = RequestFactory().get('/')
+        request.user = self.admin_user
+        model_admin = ReservationAdmin(Reservation, admin.site)
+        queryset = model_admin.get_changelist_instance(request).get_queryset(request)
+        with self.assertNumQueries(1):
+            labels = [str(reservation.vessel) for reservation in queryset]
+        self.assertEqual(len(labels), 2)

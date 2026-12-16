@@ -12,18 +12,23 @@ class DateRange(Func):
     output_field = DateRangeField()
 
 
+class ReservationStatus(models.TextChoices):
+    # Module level (not nested in Reservation) because the class body of Meta below
+    # cannot see names of the enclosing class. Use it as Reservation.Status elsewhere.
+    REQUESTED = 'REQUESTED', 'Zahtjev'
+    CONFIRMED = 'CONFIRMED', 'Potvrđena'
+    REJECTED = 'REJECTED', 'Odbijena'
+    CANCELLED = 'CANCELLED', 'Otkazana'
+    COMPLETED = 'COMPLETED', 'Završeni najam'
+
+
 class Reservation(models.Model):
     """Reservation of a vessel for a period (ER diagram, 4.3.1).
 
     Status changes go through the reservation service only, never directly (4.6).
     """
 
-    class Status(models.TextChoices):
-        REQUESTED = 'REQUESTED', 'Zahtjev'
-        CONFIRMED = 'CONFIRMED', 'Potvrđena'
-        REJECTED = 'REJECTED', 'Odbijena'
-        CANCELLED = 'CANCELLED', 'Otkazana'
-        COMPLETED = 'COMPLETED', 'Završeni najam'
+    Status = ReservationStatus
 
     customer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -89,7 +94,7 @@ class Reservation(models.Model):
                         RangeOperators.OVERLAPS,
                     ),
                 ],
-                condition=Q(status__in=['REQUESTED', 'CONFIRMED']),
+                condition=Q(status__in=[ReservationStatus.REQUESTED, ReservationStatus.CONFIRMED]),
             ),
             models.CheckConstraint(
                 condition=Q(start_date__lt=F('end_date')),

@@ -10,8 +10,6 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
 
-    initial = True
-
     dependencies = [
         ('fleet', '0005_service_unavailability'),
         ('reservations', '0001_btree_gist'),
