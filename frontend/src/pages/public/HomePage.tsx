@@ -20,7 +20,7 @@ import {
 import { DatePickerInput } from '@mantine/dates'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { IconCalendar, IconAdjustmentsHorizontal, IconSearch } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
+import { hashKey, useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import 'dayjs/locale/hr'
 import {
@@ -255,9 +255,9 @@ function HomePage() {
     queryFn: ({ signal }) => getCompanies(signal),
   })
 
-  //plovila
+  const vesselsKey = catalogKeys.vessels(filters)
   const vesselsQuery = useQuery({
-    queryKey: catalogKeys.vessels(filters),
+    queryKey: vesselsKey,
     queryFn: ({ signal }) => getVessels(filters, signal),
     // Only keep the previous catalogue when neither search checks availability.
     placeholderData: (data, previous) => {
@@ -345,10 +345,14 @@ function HomePage() {
       next.delete('search')
     }
     closeFilters()
-    if (next.toString() === urlParams.toString()) {
+    // Reordering URL parameters does not change the query key, so React Query
+    // will not fetch again on its own. Replace equivalent URLs without adding history.
+    const sameSearch = hashKey(catalogKeys.vessels(readFilters(next))) === hashKey(vesselsKey)
+    if (sameSearch) {
       void vesselsQuery.refetch({ cancelRefetch: false })
-    } else {
-      setSearchParams(next)
+    }
+    if (next.toString() !== urlParams.toString()) {
+      setSearchParams(next, { replace: sameSearch })
     }
   }
 
@@ -370,7 +374,11 @@ function HomePage() {
     closeFilters()
     setSearchParams({})
   } //brise sve parametre
-  const results = filters.start_date && vesselsQuery.isError ? undefined : vesselsQuery.data
+  // Cached availability (including an empty list) can change between visits.
+  const results =
+    filters.start_date && (vesselsQuery.isFetching || vesselsQuery.isError)
+      ? undefined
+      : vesselsQuery.data
   // The two dates are a single filter. Ordering and pagination don't narrow the result set.
   const filterCount = Object.entries(filters).filter(
     ([name, value]) => value !== undefined && !['end_date', 'ordering', 'page'].includes(name),
@@ -585,7 +593,7 @@ function HomePage() {
                   Rezultati pretrage
                 </Title>
               )}
-              {results && !(filters.start_date && vesselsQuery.isFetching) && (
+              {results && (
                 <Group
                   gap="xs"
                   wrap="nowrap"

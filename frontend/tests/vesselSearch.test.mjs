@@ -229,6 +229,66 @@ test('invalid URL periods never reach the API or vessel links', async (t) => {
   await p.getByText('Termin nije primijenjen').waitFor({ state: 'hidden' })
 })
 
+test('reselecting the same pickup rechecks availability once without adding history', async (t) => {
+  const requests = []
+  let busy = false
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(busy ? list() : list(813))
+    },
+  })
+  await p.goto('/' + dates)
+  await card(p, 813).waitFor()
+  const initialRequests = requests.length
+  const initialHistory = await p.evaluate(() => history.length)
+  busy = true
+  await button(p, 'Ukloni datum početka').click()
+  await start(p).click()
+  await day(p, '2027-06-12').click()
+  assert.equal(requests.length, initialRequests)
+  await button(p, 'Pretraži').click()
+  await p.getByText('Promijenite termin ili filtre.').waitFor()
+  assert.equal(requests.length, initialRequests + 1)
+  assert.deepEqual(requests.at(-1), { start_date: '2027-06-12', end_date: '2027-06-13' })
+  assert.equal(await p.evaluate(() => history.length), initialHistory)
+  assert.equal(await card(p, 813).count(), 0)
+})
+
+for (const initiallyEmpty of [true, false]) {
+  test(`Back hides the cached ${initiallyEmpty ? 'empty state' : 'cards'} until availability is refreshed`, async (t) => {
+    const pending = Promise.withResolvers()
+    let refreshing = false
+    const p = await setup(t, {
+      [api]: async (send, params) => {
+        if (params.get('end_date') === '2027-06-17') return send(list(6))
+        if (!refreshing) return send(initiallyEmpty ? list() : list(813))
+        await pending.promise
+        return send(initiallyEmpty ? list(813) : list())
+      },
+    })
+    const empty = p.getByText('Nema plovila za odabrane kriterije')
+    const vessel = card(p, 813)
+    await p.goto('/' + dates)
+    await (initiallyEmpty ? empty : vessel).waitFor()
+    await end(p).click()
+    await day(p, '2027-06-17').click()
+    await button(p, 'Pretraži').click()
+    await card(p, 6).waitFor()
+    refreshing = true
+    try {
+      await p.goBack()
+      await p.getByText('Učitavanje rezultata…').waitFor()
+      assert.equal(await empty.count(), 0)
+      assert.equal(await p.getByRole('article').count(), 0)
+      assert.equal(await p.getByText(/slobodno/).count(), 0)
+    } finally {
+      pending.resolve()
+    }
+    await (initiallyEmpty ? vessel : empty).waitFor()
+  })
+}
+
 test('a repeated search rechecks availability and a failed refresh cannot confirm stale results', async (t) => {
   let requests = 0
   let response = 'available'
