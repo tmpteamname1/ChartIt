@@ -140,7 +140,7 @@ function VesselDetailsPage() {
             </Group>
             <div className={styles.columns}>
               <VesselInformation key={`information-${vessel.id}`} vessel={vessel} />
-              <VesselRental key={rentalKey} vesselId={vessel.id} />
+              <VesselRental key={rentalKey} vesselId={vessel.id} portName={vessel.home_port.name} />
             </div>
           </>
         )}

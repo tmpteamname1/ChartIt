@@ -14,6 +14,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
+import { WeatherForecast } from '../../components/WeatherForecast'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { conflict, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import {
@@ -60,7 +61,7 @@ function PriceEstimate({ quote, services }: { quote: Quote; services: VesselServ
   )
 }
 
-export function VesselRental({ vesselId }: { vesselId: number }) {
+export function VesselRental({ vesselId, portName }: { vesselId: number; portName: string }) {
   const { status, user } = useAuth()
   const navigate = useNavigate()
   const { state } = useLocation()
@@ -195,7 +196,7 @@ export function VesselRental({ vesselId }: { vesselId: number }) {
           </Alert>
         )}
       </Stack>
-      {/* #176: forecast for vesselId and period. */}
+      <WeatherForecast vesselId={vesselId} portName={portName} period={complete ? period : null} />
       <Stack gap="xs">
         <Title order={2}>Dodatne usluge</Title>
         {(serviceError || serviceWarning) && (

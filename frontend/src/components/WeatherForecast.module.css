@@ -1,0 +1,21 @@
+.days {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  margin: 0;
+  padding: 0 0 var(--mantine-spacing-xs);
+  list-style: none;
+}
+
+.day {
+  position: relative;
+  flex: 1 0 7rem;
+  overflow-wrap: break-word;
+  text-align: center;
+  scroll-snap-align: start;
+}
+
+.measurement {
+  white-space: nowrap;
+}
