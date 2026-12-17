@@ -279,7 +279,10 @@ export default function RequestsPage() {
   const [viewing, setViewing] = useState<CompanyReservation | null>(null)
   const [rejecting, setRejecting] = useState<CompanyReservation | null>(null)
   const [reason, setReason] = useState('')
-  const [success, setSuccess] = useState<'confirmed' | 'rejected' | null>(null)
+  const [success, setSuccess] = useState<{
+    kind: 'confirmed' | 'rejected'
+    reservation: CompanyReservation
+  } | null>(null)
   const [conflict, setConflict] = useState(false)
   const [actionError, setActionError] = useState(false)
   const page = pageFromParams(searchParams)
@@ -303,7 +306,7 @@ export default function RequestsPage() {
     }) => (kind === 'confirmed' ? confirmReservation(id) : rejectReservation(id, reason)),
     onSuccess: (reservation, variables) => {
       invalidateBooking(queryClient, reservation.vessel.id)
-      setSuccess(variables.kind)
+      setSuccess({ kind: variables.kind, reservation })
       setConflict(false)
       setActionError(false)
       setRejecting(null)
@@ -337,12 +340,13 @@ export default function RequestsPage() {
     action.mutate({ id: request.id, kind: 'confirmed', reason: '' })
   }
 
-  if (
-    !requestsQuery.data &&
-    requestsQuery.error instanceof ApiError &&
-    requestsQuery.error.status === 404 &&
-    page > 1
-  ) {
+  function closeReject() {
+    if (action.isPending) return
+    setRejecting(null)
+    setActionError(false)
+  }
+
+  if (requestsQuery.error instanceof ApiError && requestsQuery.error.status === 404 && page > 1) {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
@@ -353,6 +357,9 @@ export default function RequestsPage() {
   return (
     <Stack gap="lg">
       <Title order={1}>Zahtjevi za rezervaciju</Title>
+      <Text c="dimmed" size="sm">
+        Poredano prema početku najma, od najranijeg termina.
+      </Text>
 
       {conflict && (
         <Alert color="orange" icon={<IconAlertTriangle aria-hidden />} role="alert">
@@ -364,27 +371,39 @@ export default function RequestsPage() {
           Radnju nije bilo moguće završiti. Pokušajte ponovno.
         </Alert>
       )}
-      {success === 'confirmed' && (
+      {success?.kind === 'confirmed' && (
         <Alert
           color="teal"
           icon={<IconCheck aria-hidden />}
           role="status"
           title="Zahtjev je potvrđen"
         >
-          Korisnik će dobiti obavijest e-poštom.{' '}
-          <Anchor component={Link} to="/tvrtka/raspored">
-            Otvori raspored
-          </Anchor>
+          <Stack gap={4}>
+            <Text>
+              #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
+              {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
+            </Text>
+            <Text>Korisnik će dobiti obavijest e-poštom.</Text>
+            <Anchor component={Link} to="/tvrtka/raspored">
+              Otvori raspored
+            </Anchor>
+          </Stack>
         </Alert>
       )}
-      {success === 'rejected' && (
+      {success?.kind === 'rejected' && (
         <Alert
           color="teal"
           icon={<IconCheck aria-hidden />}
           role="status"
           title="Zahtjev je odbijen"
         >
-          Termin je ponovno slobodan, a korisnik će dobiti obavijest e-poštom.
+          <Stack gap={4}>
+            <Text>
+              #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
+              {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
+            </Text>
+            <Text>Termin je ponovno slobodan, a korisnik će dobiti obavijest e-poštom.</Text>
+          </Stack>
         </Alert>
       )}
 
@@ -456,7 +475,7 @@ export default function RequestsPage() {
             />
           )}
           <Text size="sm" c="dimmed">
-            Korisnik će nakon potvrde ili odbijanja dobiti obavijest e-poštom.
+            Nakon potvrde ili odbijanja korisnik prima obavijest e-poštom.
           </Text>
         </Stack>
       )}
@@ -468,15 +487,54 @@ export default function RequestsPage() {
         centered
         size="lg"
       >
-        {viewing && <ReservationDetails reservation={viewing} />}
+        {viewing && (
+          <Stack gap="md">
+            <ReservationDetails reservation={viewing} />
+            <Group justify="end" gap="sm">
+              <Button
+                variant="default"
+                onClick={() => setViewing(null)}
+                disabled={action.isPending}
+              >
+                Zatvori
+              </Button>
+              <Button
+                color="red"
+                variant="light"
+                onClick={() => {
+                  const request = viewing
+                  setViewing(null)
+                  startReject(request)
+                }}
+                disabled={action.isPending}
+              >
+                Odbij
+              </Button>
+              <Button
+                color="teal"
+                onClick={() => {
+                  const request = viewing
+                  setViewing(null)
+                  startConfirm(request)
+                }}
+                loading={action.isPending}
+                disabled={action.isPending}
+              >
+                Potvrdi
+              </Button>
+            </Group>
+          </Stack>
+        )}
       </Modal>
 
       <Modal
         opened={rejecting !== null}
-        onClose={() => {
-          if (!action.isPending) setRejecting(null)
-        }}
-        title="Odbiti zahtjev za rezervaciju?"
+        onClose={closeReject}
+        title={
+          rejecting
+            ? `Odbiti zahtjev korisnika ${customerName(rejecting)}?`
+            : 'Odbiti zahtjev za rezervaciju?'
+        }
         centered
         closeOnEscape={!action.isPending}
         closeOnClickOutside={!action.isPending}
@@ -490,8 +548,8 @@ export default function RequestsPage() {
             </div>
             <Textarea
               label="Razlog odbijanja"
-              description="Termin će ponovno biti slobodan, a korisnik će dobiti obavijest e-poštom."
-              placeholder="Unesite razlog koji će korisnik vidjeti"
+              description="Termin će se osloboditi. Korisnik će primiti obavijest."
+              placeholder="Upišite razlog"
               value={reason}
               onChange={(event) => setReason(event.currentTarget.value)}
               required
@@ -504,14 +562,11 @@ export default function RequestsPage() {
                 Zahtjev nije odbijen. Provjerite vezu i pokušajte ponovno.
               </Alert>
             )}
-            <Text size="sm" c="dimmed">
-              Nakon odbijanja ovaj termin bit će dostupan za druge rezervacije.
-            </Text>
             <Group justify="end" gap="sm">
               <Button
                 data-autofocus
                 variant="default"
-                onClick={() => setRejecting(null)}
+                onClick={closeReject}
                 disabled={action.isPending}
               >
                 Odustani
