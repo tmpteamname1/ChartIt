@@ -5,7 +5,8 @@
 '           plovila: agregat Reservation (s dijelovima RentalPeriod i
 '           SelectedService), servis ReservationService, referencirane
 '           elemente ponude (Vessel, AdditionalService) te sučelja
-'           ReservationRepository, FleetCatalog i ReservationNotifier
+'           ReservationRepository, FleetCatalog, CustomerDirectory i
+'           ReservationNotifier
 '           (trajnost i slanje e-pošte su apstrahirani). Slojevi su razdvojeni
 '           na aplikacijski i domenski.
 ' Praćenje: Model je polazište za implementaciju aplikacije reservations.
@@ -14,7 +15,7 @@
 '
 ' Diagram level: Structural / Domain Design
 ' Diagram type:  Class Diagram
-' Version:       1.1
+' Version:       1.2
 ' ==============================================================================
 
 @startuml
@@ -135,6 +136,10 @@ package "Domenski sloj" {
     +findServices(companyId: ID, ids: ID [0..*]): AdditionalService [0..*]
   }
 
+  interface CustomerDirectory <<Repository>> {
+    +findByEmail(email: String): ID [0..1]
+  }
+
   interface ReservationNotifier <<Port>> {
     +notifyConfirmed(reservation: Reservation): void
     +notifyRejected(reservation: Reservation): void
@@ -161,6 +166,7 @@ Reservation ..> AdditionalService : preuzima cijene ►
 ReservationService ..> Reservation : stvara / mijenja ►
 ReservationService ..> ReservationRepository : učitava / sprema ►
 ReservationService ..> FleetCatalog : dohvaća ponudu ►
+ReservationService ..> CustomerDirectory : pronalazi korisnika po e-pošti ►
 ReservationService ..> ReservationNotifier : šalje obavijesti ►
 ReservationRepository ..> Reservation : vraća / sprema ►
 FleetCatalog ..> Vessel : vraća ►
@@ -217,6 +223,9 @@ note bottom of ReservationService
   sprječava preklapanje pri istodobnim zahtjevima.
   createRequest() odbija zahtjev ako se totalPrice()
   razlikuje od iznosa koji je korisnik pregledao.
+  createForCustomer() pronalazi korisnika po adresi
+  e-pošte (CustomerDirectory); račun mora biti aktivan
+  i u ulozi KORISNIK.
 
   Provjera dopuštenja je u aplikacijskom sloju:
   - createRequest(), cancel(): korisnik, samo vlastite
