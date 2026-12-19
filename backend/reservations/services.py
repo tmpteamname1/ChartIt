@@ -61,7 +61,8 @@ class ReservationNotifier(Protocol):
 
     def notify_rejected(self, reservation: Reservation) -> None: ...
 
-    def notify_cancelled(self, reservation: Reservation) -> None: ...
+    def notify_cancelled(self, reservation: Reservation, by_customer: bool) -> None:
+        """by_customer: cancelled by the customer (True) or by the company (False)."""
 
 
 class ReservationService:
@@ -100,7 +101,9 @@ class ReservationService:
         if customer is None or not customer.is_active:
             raise invalid('customer_email', 'Ne postoji aktivan račun s tom adresom e-pošte.')
         if customer.role != User.Role.KORISNIK:
-            raise invalid('customer_email', 'Račun s tom adresom e-pošte nije u ulozi korisnika.')
+            raise invalid(
+                'customer_email', 'Rezervacija se može stvoriti samo za korisnički račun.'
+            )
 
         with transaction.atomic():
             reservation, selected = self._build(
@@ -171,14 +174,16 @@ class ReservationService:
     def cancel(self, actor, reservation_id, reason=''):
         """Customers cancel their own reservations, staff those of their company's vessels."""
         with transaction.atomic():
-            if actor.role == User.Role.KORISNIK:
+            by_customer = actor.role == User.Role.KORISNIK
+            if by_customer:
                 reservation = self._load_for_customer(actor, reservation_id)
                 domain.cancel_by_customer(reservation, self.today(), reason)
             else:
                 reservation = self._load_for_staff(actor, reservation_id)
                 domain.cancel_by_staff(reservation, reason)
             self.repository.save(reservation)
-            self._notify(self.notifier.notify_cancelled, reservation)
+            # The e-mail says who cancelled (#160); processed_by doesn't change on cancel.
+            self._notify(self.notifier.notify_cancelled, reservation, by_customer)
         return reservation
 
     def record_pickup(self, employee, reservation_id):
@@ -210,10 +215,10 @@ class ReservationService:
             raise exceptions.NotFound()  # another company's reservation is 404 (ADR-02)
         return reservation
 
-    def _notify(self, send, reservation):
+    def _notify(self, send, reservation, *args):
         # Only after commit, so a rolled-back change sends nothing. robust: a failed send is
         # logged and doesn't affect the saved change (UC-05, 5a).
-        transaction.on_commit(lambda: send(reservation), robust=True)
+        transaction.on_commit(lambda: send(reservation, *args), robust=True)
 
 
 def _require_role(user, roles):
@@ -296,8 +301,12 @@ class LoggingReservationNotifier:
     def notify_rejected(self, reservation):
         logger.info('Reservation %s rejected', reservation.pk)
 
-    def notify_cancelled(self, reservation):
-        logger.info('Reservation %s cancelled', reservation.pk)
+    def notify_cancelled(self, reservation, by_customer):
+        logger.info(
+            'Reservation %s cancelled by %s',
+            reservation.pk,
+            'customer' if by_customer else 'company',
+        )
 
 
 def default_service():

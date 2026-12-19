@@ -1,7 +1,7 @@
 """ReservationService with in-memory fakes and with the Django implementations."""
 
 import threading
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from django.db import connection, transaction
@@ -83,8 +83,8 @@ class FakeNotifier:
     def notify_rejected(self, reservation):
         self.sent.append(('rejected', reservation.pk))
 
-    def notify_cancelled(self, reservation):
-        self.sent.append(('cancelled', reservation.pk))
+    def notify_cancelled(self, reservation, by_customer):
+        self.sent.append(('cancelled', reservation.pk, 'customer' if by_customer else 'company'))
 
 
 class FailingNotifier(FakeNotifier):
@@ -288,6 +288,14 @@ class FakeServiceTests(TestCase):
                 )
         self.assertEqual(self.repository.reservations, {})
 
+    def test_create_for_customer_staff_email_message(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.create_for_customer(email='user20@example.com')
+        self.assertEqual(
+            cm.exception.detail['customer_email'],
+            ['Rezervacija se može stvoriti samo za korisnički račun.'],
+        )
+
     def test_create_for_customer_vessel_of_other_company(self):
         self.assert_field_error('vessel', lambda: self.create_for_customer(vessel_id=13))
 
@@ -296,6 +304,38 @@ class FakeServiceTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True), self.assertRaises(PeriodUnavailable):
             self.create_for_customer()
         self.assertEqual(self.notifier.sent, [])
+
+    def test_total_over_limit(self):
+        # 2 days × 50 000 000.00 doesn't fit in total_price: 400, nothing saved or sent
+        self.vessel.daily_price = Decimal('50000000.00')
+        two_days = RentalPeriod(date(2027, 7, 1), date(2027, 7, 3))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assert_field_error(
+                'non_field_errors',
+                lambda: self.request(
+                    period=two_days, service_ids=[], expected_total='100000000.00'
+                ),
+            )
+            # a different expected_total doesn't turn it into price_changed
+            self.assert_field_error(
+                'non_field_errors',
+                lambda: self.request(period=two_days, service_ids=[], expected_total='1.00'),
+            )
+            self.assert_field_error(
+                'non_field_errors',
+                lambda: self.service.create_for_customer(
+                    self.employee, 'ana@example.com', 12, two_days, 4, []
+                ),
+            )
+        self.assertEqual(self.repository.reservations, {})
+        self.assertEqual(self.notifier.sent, [])
+
+    def test_total_at_limit(self):
+        self.vessel.daily_price = Decimal('49999999.99')
+        self.towels.price = Decimal('0.01')
+        two_days = RentalPeriod(date(2027, 7, 1), date(2027, 7, 3))
+        reservation = self.request(period=two_days, service_ids=[5], expected_total='99999999.99')
+        self.assertEqual(reservation.total_price, Decimal('99999999.99'))
 
     def test_create_for_customer_requires_staff(self):
         for actor in (self.customer, self.admin):
@@ -354,13 +394,28 @@ class FakeServiceTests(TestCase):
             with self.subTest(role=actor.role), self.assertRaises(PermissionDenied):
                 self.service.confirm(actor, reservation.pk)
 
+    def test_admin_cannot_cancel(self):
+        reservation = self.existing()
+        with self.assertRaises(PermissionDenied):
+            self.service.cancel(self.admin, reservation.pk)
+        self.assertEqual(reservation.status, Status.REQUESTED)
+
+    def test_staff_of_inactive_company(self):
+        reservation = self.existing()
+        self.company.is_active = False
+        with self.assertRaises(PermissionDenied):
+            self.service.confirm(self.employee, reservation.pk)
+        with self.assertRaises(PermissionDenied):
+            self.create_for_customer()
+        self.assertEqual(reservation.status, Status.REQUESTED)
+
     def test_customer_cancel(self):
         reservation = self.existing(Status.CONFIRMED)
         with self.captureOnCommitCallbacks(execute=True):
             self.service.cancel(self.customer, reservation.pk, 'Bolest')
         self.assertEqual(reservation.status, Status.CANCELLED)
         self.assertEqual(reservation.status_note, 'Bolest')
-        self.assertEqual(self.notifier.sent, [('cancelled', reservation.pk)])
+        self.assertEqual(self.notifier.sent, [('cancelled', reservation.pk, 'customer')])
 
     def test_customer_cancel_deadline(self):
         # today is 1.6.: a rental starting 2.6. can still be cancelled, one starting today can't
@@ -373,6 +428,19 @@ class FakeServiceTests(TestCase):
             self.service.cancel(self.customer, today.pk)
         self.assertEqual(today.status, Status.CONFIRMED)
 
+    def test_today_is_zagreb_date(self):
+        # 31.5. 22:30 UTC is already 1.6. 00:30 in Zagreb (CEST)
+        late = datetime(2027, 5, 31, 22, 30, tzinfo=UTC)
+        self.service.now = lambda: late
+        self.assertEqual(self.service.today(), date(2027, 6, 1))
+        # so a rental starting 31.5. is in the past ...
+        past = RentalPeriod(date(2027, 5, 31), date(2027, 6, 3))
+        self.assert_field_error('start_date', lambda: self.request(period=past))
+        # ... and one starting 1.6. can no longer be cancelled by the customer
+        starts_today = self.existing(Status.CONFIRMED, start=date(2027, 6, 1))
+        with self.assertRaises(InvalidStatusTransition):
+            self.service.cancel(self.customer, starts_today.pk)
+
     def test_customer_cannot_cancel_others_reservation(self):
         reservation = self.existing()
         with self.assertRaises(NotFound):
@@ -382,8 +450,10 @@ class FakeServiceTests(TestCase):
     def test_staff_cancel_before_and_after_pickup(self):
         # on the start day, before pickup: allowed for staff
         waiting = self.existing(Status.CONFIRMED, start=date(2027, 6, 1))
-        self.service.cancel(self.employee, waiting.pk, 'Kvar')
+        with self.captureOnCommitCallbacks(execute=True):
+            self.service.cancel(self.employee, waiting.pk, 'Kvar')
         self.assertEqual(waiting.status, Status.CANCELLED)
+        self.assertEqual(self.notifier.sent, [('cancelled', waiting.pk, 'company')])
 
         picked_up = self.existing(Status.CONFIRMED, picked_up_at=NOW)
         with self.assertRaises(InvalidStatusTransition):
@@ -546,6 +616,18 @@ class DjangoServiceTests(DjangoFixtureMixin, TestCase):
                 self.other_customer, self.vessel.pk, JULY, 4, [], Decimal('700.00')
             )
         self.assertEqual(Reservation.objects.count(), 1)
+
+    def test_too_long_period_is_400_not_data_error(self):
+        # without the limit check PostgreSQL raised DataError (numeric field overflow) -> 500
+        endless = RentalPeriod(date(2027, 7, 1), date(9999, 12, 31))
+        with self.assertRaises(ValidationError) as cm:
+            self.request(endless)
+        self.assertIn('non_field_errors', cm.exception.detail)
+        with self.assertRaises(ValidationError):
+            self.service.create_for_customer(
+                self.employee, 'ana@example.com', self.vessel.pk, endless, 2, []
+            )
+        self.assertFalse(Reservation.objects.exists())
 
     def test_transitions_are_saved(self):
         reservation = self.request()

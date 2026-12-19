@@ -122,6 +122,21 @@ class BuildReservationTests(SimpleTestCase):
         )
         self.assertEqual(reservation.status, Status.REQUESTED)
 
+    def test_total_limit(self):
+        # total_price has max_digits=10: 99 999 999.99 fits, one cent more doesn't
+        self.period = RentalPeriod(date(2027, 7, 1), date(2027, 7, 3))
+        vessel = make_vessel(daily_price=Decimal('49999999.99'))
+        self.towels.price = Decimal('0.01')
+        reservation, _ = self.build(vessel=vessel, services=[self.towels])
+        self.assertEqual(reservation.total_price, Decimal('99999999.99'))
+
+        self.towels.price = Decimal('0.02')
+        self.assert_invalid('non_field_errors', vessel=vessel, services=[self.towels])
+
+    def test_total_limit_long_period(self):
+        self.period = RentalPeriod(date(2027, 7, 1), date(9999, 12, 31))
+        self.assert_invalid('non_field_errors')
+
     def test_pickup_port_is_home_port(self):
         reservation, _ = self.build()
         self.assertEqual(reservation.pickup_port_id, 7)

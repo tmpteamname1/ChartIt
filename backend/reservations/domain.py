@@ -20,6 +20,16 @@ Status = Reservation.Status
 ACTIVE_STATUSES = (Status.REQUESTED, Status.CONFIRMED)
 
 
+def _max_value(field_name):
+    field = Reservation._meta.get_field(field_name)
+    whole_digits = field.max_digits - field.decimal_places
+    return Decimal(10) ** whole_digits - Decimal(1).scaleb(-field.decimal_places)
+
+
+# Largest total the total_price column can store (99999999.99).
+MAX_TOTAL_PRICE = _max_value('total_price')
+
+
 @dataclass(frozen=True)
 class RentalPeriod:
     """Half-open interval [start_date, end_date): end_date is the return day (4.7)."""
@@ -79,6 +89,12 @@ def build_reservation(
     total = daily_price * period.days() + sum(
         (Decimal(item.price_at_booking) for item in selected), Decimal(0)
     )
+    if total > MAX_TOTAL_PRICE:
+        # A very long period or a very high daily price; the column can't store it.
+        raise invalid(
+            'non_field_errors',
+            'Ukupni iznos rezervacije prelazi najveći dopušteni iznos. Odaberite kraće razdoblje.',
+        )
     reservation = Reservation(
         customer=customer,
         vessel=vessel,
