@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { chromium } from 'playwright'
+import { build } from 'vite'
+
+const origin = 'http://localhost:5173'
+const assets = new Map()
+let browser
+
+before(async () => {
+  const bundle = await build({
+    logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': JSON.stringify('development') },
+    build: { write: false },
+    plugins: [
+      {
+        name: 'company-reservations-test-api',
+        enforce: 'pre',
+        load(id) {
+          if (!id.replaceAll('\\', '/').endsWith('/src/api/mocks/reservations.ts')) return
+          return `import { apiGet, apiPost, toQueryString } from '../client'
+          export const reservationMock = {
+            getBusyPeriods: (id, signal) => apiGet('/api/vessels/' + id + '/busy-periods/', signal),
+            getVesselServices: (id, signal) => apiGet('/api/vessels/' + id + '/services/', signal),
+            getQuote: (params, signal) => apiGet('/api/reservation-quotes/' + toQueryString({ ...params, services: params.services?.join(',') }), signal),
+            createReservationRequest: (data) => apiPost('/api/reservation-requests/', data),
+            getMyReservations: (filters = {}, page = 1, signal) => apiGet('/api/my-reservations/' + toQueryString({ ...filters, page }), signal),
+            getMyReservation: (id, signal) => apiGet('/api/my-reservations/' + id + '/', signal),
+            cancelMyReservation: (id, reason = '') => apiPost('/api/my-reservations/' + id + '/cancel/', { reason }),
+            getCompanyReservations: (filters = {}, page = 1, signal) => apiGet('/api/company/reservations/' + toQueryString({ ...filters, page }), signal),
+            getCompanyReservationVessels: (signal) => apiGet('/api/company/reservation-vessels/', signal),
+            getCompanyReservation: (id, signal) => apiGet('/api/company/reservations/' + id + '/', signal),
+            companyAction: (id, action, reason = '') => apiPost('/api/company/reservations/' + id + '/' + action + '/', action === 'cancel' || action === 'reject' ? { reason } : undefined),
+            createCompanyReservation: (data) => apiPost('/api/company/reservations/', data),
+            lookupCustomer: (email, signal) => apiGet('/api/company/customers/lookup/' + toQueryString({ email }), signal),
+            getSchedule: (from, to, signal) => apiGet('/api/company/schedule/' + toQueryString({ from, to }), signal),
+          }`
+        },
+      },
+    ],
+  })
+  for (const file of bundle.output) assets.set('/' + file.fileName, file.code ?? file.source)
+  browser = await chromium.launch()
+})
+
+after(async () => browser?.close())
+
+function reservation(id, status = 'CONFIRMED', canCancel = true) {
+  return {
+    id,
+    status,
+    number_of_people: 4,
+    daily_price: '150.00',
+    total_price: '635.00',
+    status_note: '',
+    created_at: '2027-05-01T10:00:00Z',
+    picked_up_at: null,
+    returned_at: null,
+    start_date: '2027-06-10',
+    end_date: '2027-06-14',
+    vessel: { id: 5, name: 'Adria 38' },
+    pickup_port: { id: 1, name: 'Split' },
+    company: { id: 1, name: 'Adria', email: 'info@adria.example', phone: '+385123456' },
+    services: [],
+    can_cancel: canCancel,
+    customer: {
+      id: 88,
+      first_name: 'Ana',
+      last_name: 'Kovač',
+      email: 'ana@example.com',
+    },
+    processed_by: null,
+  }
+}
+
+const vessel = {
+  id: 5,
+  name: 'Adria 38',
+  home_port: { id: 1, name: 'Split' },
+  max_people: 6,
+  daily_price: '150.00',
+}
+
+const customer = {
+  id: 88,
+  first_name: 'Ana',
+  last_name: 'Kovač',
+  email: 'ana@example.com',
+}
+
+const service = { id: 8, name: 'Završno čišćenje', description: '', price: '35.00' }
+
+async function setup(t, options = {}) {
+  const page = await browser.newPage({ baseURL: origin })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  const calls = []
+  let bookings = options.bookings ?? [reservation(241)]
+  let available = options.available ?? true
+  let conflictOnce = options.conflictOnce ?? false
+  let cancellationReason
+  let createdPayload
+
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (/same key/.test(message.text())) errors.push(message.text())
+  })
+  t.after(async () => {
+    await page.close()
+    assert.deepEqual(errors, [])
+  })
+  await page.setViewportSize({ width: options.width ?? 1280, height: 900 })
+  await page.clock.setFixedTime(new Date('2027-06-05T12:00:00Z'))
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (!path.startsWith('/api/')) {
+      const contentType = path.endsWith('.js')
+        ? 'text/javascript'
+        : path.endsWith('.css')
+          ? 'text/css'
+          : 'text/html'
+      return route.fulfill({ contentType, body: assets.get(path) ?? assets.get('/index.html') })
+    }
+
+    const send = (json, status = 200) => route.fulfill({ status, json })
+    calls.push({ method: route.request().method(), path, params: url.searchParams })
+
+    if (path === '/api/auth/me/') {
+      return send({
+        id: 21,
+        first_name: 'Eva',
+        last_name: 'Djelatnik',
+        email: 'djelatnik@example.com',
+        role: 'DJELATNIK',
+      })
+    }
+    if (path === '/api/company/reservations/' && route.request().method() === 'GET') {
+      const status = url.searchParams.get('status')
+      const vesselId = url.searchParams.get('vessel')
+      const from = url.searchParams.get('start_date_from')
+      const to = url.searchParams.get('start_date_to')
+      const pageNumber = Number(url.searchParams.get('page') ?? 1)
+      const filtered = bookings.filter(
+        (item) =>
+          (!status || item.status === status) &&
+          (!vesselId || item.vessel.id === Number(vesselId)) &&
+          (!from || item.start_date >= from) &&
+          (!to || item.start_date <= to),
+      )
+      if (options.pageTwoReturns404WhenEmpty && pageNumber > 1 && filtered.length === 0) {
+        return send({ detail: 'Stranica ne postoji.', code: 'not_found', errors: null }, 404)
+      }
+      const count = options.pageTwo && pageNumber === 2 ? 21 : filtered.length
+      return send({ count, next: null, previous: null, results: filtered })
+    }
+    if (path === '/api/company/reservation-vessels/') return send([vessel])
+    if (path === '/api/vessels/5/services/') return send([service])
+    if (path === '/api/reservation-quotes/') {
+      const hasService = !!url.searchParams.get('services')
+      return send({
+        available,
+        days: 4,
+        daily_price: '150.00',
+        services_total: hasService ? '35.00' : '0.00',
+        total: hasService ? '635.00' : '600.00',
+      })
+    }
+    if (path === '/api/company/customers/lookup/') {
+      const email = url.searchParams.get('email')
+      if (email === 'djelatnik@example.com') {
+        return send(
+          {
+            detail: 'Rezervacija se može stvoriti samo za korisnički račun.',
+            code: 'invalid',
+            errors: { email: ['Rezervacija se može stvoriti samo za korisnički račun.'] },
+          },
+          400,
+        )
+      }
+      if (email !== customer.email) {
+        return send(
+          {
+            detail: 'Korisnik s tom adresom nije registriran.',
+            code: 'invalid',
+            errors: { email: ['Korisnik s tom adresom nije registriran.'] },
+          },
+          400,
+        )
+      }
+      return send(customer)
+    }
+    if (path === '/api/company/reservations/' && route.request().method() === 'POST') {
+      createdPayload = route.request().postDataJSON()
+      if (conflictOnce) {
+        conflictOnce = false
+        return send(
+          { detail: 'Termin nije dostupan.', code: 'period_unavailable', errors: null },
+          409,
+        )
+      }
+      const saved = {
+        ...reservation(300, 'CONFIRMED', true),
+        start_date: createdPayload.start_date,
+        end_date: createdPayload.end_date,
+        number_of_people: createdPayload.number_of_people,
+      }
+      bookings = [saved, ...bookings]
+      return send(saved, 201)
+    }
+    const cancelMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/cancel\/$/)
+    if (cancelMatch && route.request().method() === 'POST') {
+      cancellationReason = route.request().postDataJSON()?.reason
+      bookings = bookings.map((item) =>
+        item.id === Number(cancelMatch[1])
+          ? { ...item, status: 'CANCELLED', can_cancel: false, status_note: cancellationReason }
+          : item,
+      )
+      return send(bookings.find((item) => item.id === Number(cancelMatch[1])))
+    }
+    return send({ detail: `Unexpected endpoint ${path}`, code: 'not_found', errors: null }, 404)
+  })
+  return {
+    page,
+    calls,
+    get cancellationReason() {
+      return cancellationReason
+    },
+    get createdPayload() {
+      return createdPayload
+    },
+    setAvailable(value) {
+      available = value
+    },
+  }
+}
+
+test('URL filters, mobile cards and allowed cancellation work together', async (t) => {
+  const request = reservation(242, 'REQUESTED', true)
+  const app = await setup(t, { bookings: [reservation(241), request], pageTwo: true, width: 390 })
+  const { page } = app
+  await page.goto(
+    '/tvrtka/rezervacije?status=REQUESTED&vessel=5&start_date_from=2027-06-01&start_date_to=2027-06-30&page=2',
+  )
+
+  await page.getByText('Rezervacija #242').waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('page'), '2')
+  const listCall = app.calls.find((call) => call.path === '/api/company/reservations/')
+  assert.equal(listCall.params.get('status'), 'REQUESTED')
+  assert.equal(listCall.params.get('vessel'), '5')
+  assert.equal(listCall.params.get('start_date_from'), '2027-06-01')
+  assert.equal(listCall.params.get('start_date_to'), '2027-06-30')
+  assert.equal(listCall.params.get('page'), '2')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Potvrđena' }).click()
+  await page.getByText('Rezervacija #241').waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'CONFIRMED')
+  assert.equal(new URL(page.url()).searchParams.has('page'), false)
+
+  await page.getByRole('button', { name: 'Odaberi', exact: true }).click()
+  await page.getByText('Odabrano #241 · Adria 38').waitFor()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Termin će se osloboditi. Korisnik će primiti obavijest.').waitFor()
+  await page.waitForFunction(() => document.activeElement.textContent === 'Zadrži rezervaciju')
+  await dialog.getByLabel('Razlog otkazivanja').fill('Dvostruka rezervacija')
+  await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
+  await page
+    .getByRole('status')
+    .getByText(/Rezervacija #241 je otkazana/)
+    .waitFor()
+  assert.equal(app.cancellationReason, 'Dvostruka rezervacija')
+})
+
+test('new reservation requires a registered customer, an available quote and preserves data on conflict', async (t) => {
+  const app = await setup(t, { available: false, conflictOnce: true })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('heading', { name: 'Rezervacije tvrtke' }).waitFor()
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+
+  const email = dialog.getByLabel('Adresa e-pošte korisnika')
+  await email.fill('djelatnik@example.com')
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Rezervacija se može stvoriti samo za korisnički račun.').waitFor()
+  assert.equal(await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).isDisabled(), true)
+
+  await email.fill('ana@example.com')
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+  await dialog.getByRole('combobox', { name: 'Plovilo' }).click()
+  await page.getByRole('option', { name: 'Adria 38 · Split' }).click()
+  await dialog.getByLabel('Broj putnika').fill('3')
+
+  const period = dialog.getByLabel('Razdoblje najma')
+  await period.click()
+  await page.getByRole('button', { name: '10 lipnja 2027' }).click()
+  await page.getByRole('button', { name: '14 lipnja 2027' }).click()
+  await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+  await dialog.getByRole('heading', { name: 'Dodaj rezervaciju' }).click()
+  await dialog.getByLabel(/Završno čišćenje/).check()
+  await dialog.getByText('Poslužitelj računa iznos nakon odabira slobodnog termina.').waitFor()
+  assert.equal(await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).isDisabled(), true)
+
+  app.setAvailable(true)
+  await period.click()
+  await page.getByRole('button', { name: '11 lipnja 2027' }).click()
+  await page.getByRole('button', { name: '15 lipnja 2027' }).click()
+  await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+  await dialog.getByRole('heading', { name: 'Dodaj rezervaciju' }).click()
+  await dialog.getByText('635,00').waitFor()
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  await save.waitFor()
+  assert.equal(await save.isDisabled(), false)
+  await save.click()
+
+  await dialog.getByText(/Novi termin se preklapa/).waitFor()
+  assert.equal(await email.inputValue(), 'ana@example.com')
+  assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
+  assert.match(await period.textContent(), /11\. 6\. 2027\..*15\. 6\. 2027\./)
+  await period.click()
+  await page.getByRole('button', { name: '12 lipnja 2027' }).click()
+  await page.getByRole('button', { name: '16 lipnja 2027' }).click()
+  await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+  await dialog.getByRole('heading', { name: 'Dodaj rezervaciju' }).click()
+  await dialog.getByText('635,00').waitFor()
+  await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await page
+    .getByRole('status')
+    .getByText(/Rezervacija #300 je spremljena/)
+    .waitFor()
+  assert.deepEqual(app.createdPayload, {
+    customer_email: 'ana@example.com',
+    vessel: 5,
+    number_of_people: 3,
+    start_date: '2027-06-12',
+    end_date: '2027-06-16',
+    services: [8],
+  })
+})
+
+test('cancelling the last result on a later page returns to a valid page', async (t) => {
+  const request = reservation(242, 'REQUESTED', true)
+  const app = await setup(t, {
+    bookings: [request],
+    pageTwo: true,
+    pageTwoReturns404WhenEmpty: true,
+  })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije?status=REQUESTED&page=2')
+  const row = page.getByRole('row', { name: /#242/ })
+  await row.waitFor()
+
+  await row.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Razlog otkazivanja').fill('Termin nije dostupan')
+  await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
+
+  await page
+    .getByRole('status')
+    .getByText(/Rezervacija #242 je otkazana/)
+    .waitFor()
+  await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'REQUESTED')
+  assert.equal(new URL(page.url()).searchParams.has('page'), false)
+})
+
+test('a reservation that cannot be cancelled has no cancellation action', async (t) => {
+  const app = await setup(t, { bookings: [reservation(243, 'CONFIRMED', false)] })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const row = page.getByRole('row', { name: /#243/ })
+  await row.waitFor()
+  await row.getByRole('checkbox').check()
+  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+})
