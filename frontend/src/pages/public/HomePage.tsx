@@ -24,6 +24,7 @@ import dayjs from 'dayjs'
 import 'dayjs/locale/hr'
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -199,6 +200,7 @@ function HomePage() {
   const searchParams = searchFilters(urlParams, today)
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const [opened, panel] = useDisclosure()
+  const filterForm = useRef<HTMLFormElement>(null)
   const startField = useRef<HTMLButtonElement>(null)
   const endField = useRef<HTMLButtonElement>(null)
   const filters = readFilters(searchParams) //spremamo aktivne filtere u filters
@@ -395,7 +397,16 @@ function HomePage() {
   )
 
   const filtersInDialog = mobile && opened
-  const filterError = failedLookups.length > 0 && (
+  const hasFilterError = failedLookups.length > 0
+  useLayoutEffect(() => {
+    // A late lookup error shifts the form under the sticky actions while the user types.
+    const active = document.activeElement
+    if (filtersInDialog && hasFilterError && active && filterForm.current?.contains(active)) {
+      active.scrollIntoView({ block: 'nearest' })
+    }
+  }, [filtersInDialog, hasFilterError])
+
+  const filterError = hasFilterError && (
     <LoadError
       title="Filtre nije moguće učitati"
       message="Ponovno učitajte podatke za odabir filtara."
@@ -432,7 +443,7 @@ function HomePage() {
         </header>
         <FilterPanel mobile={mobile} opened={opened} onClose={closeFilters}>
           {filtersInDialog && filterError}
-          <form onSubmit={applyFilters} className={styles.filters}>
+          <form ref={filterForm} onSubmit={applyFilters} className={styles.filters}>
             <Grid rowGap={{ base: 'md', sm: 'sm' }}>
               <Grid.Col span={{ base: 12, sm: 6, md: 4 }}>
                 <DatePickerInput

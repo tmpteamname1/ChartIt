@@ -500,3 +500,33 @@ test('long vessel names wrap and search pagination has named keyboard controls',
   await button(pages, 'Prethodna stranica').press('Enter')
   await link.waitFor()
 })
+
+test('a late filter error leaves the focused mobile search field above the sticky actions', async (t) => {
+  const gate = Promise.withResolvers()
+  const p = await setup(t, {
+    '/api/ports/': async (send) => {
+      await gate.promise
+      return send({}, 503)
+    },
+  })
+  await p.setViewportSize({ width: 320, height: 480 })
+  await p.goto('/')
+  const dialog = p.getByRole('dialog')
+  const name = dialog.getByLabel('Pretraga po nazivu')
+  try {
+    await button(p, 'Filtri').click()
+    await name.fill('Mar')
+  } finally {
+    gate.resolve()
+  }
+  await dialog.getByRole('alert').waitFor({ timeout: 15000 })
+  assert.equal(await name.inputValue(), 'Mar')
+  assert.ok(await name.evaluate((el) => el === document.activeElement))
+  const field = await name.boundingBox()
+  const header = await dialog.locator('.mantine-Modal-header').boundingBox()
+  const actions = await button(dialog, 'Primijeni filtre').locator('..').boundingBox()
+  assert.ok(
+    field.y >= header.y + header.height && field.y + field.height <= actions.y,
+    JSON.stringify({ header, field, actions }),
+  )
+})
