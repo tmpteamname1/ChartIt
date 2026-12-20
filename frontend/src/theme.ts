@@ -68,7 +68,6 @@ export const theme = createTheme({
     Pagination: Pagination.extend({
       defaultProps: {
         radius: 'sm',
-        siblings: 0,
         getControlProps: (control) => ({ 'aria-label': paginationLabels[control] }),
       },
     }),

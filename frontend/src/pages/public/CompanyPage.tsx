@@ -6,7 +6,6 @@ import {
   Divider,
   EmptyState,
   Group,
-  Pagination,
   SimpleGrid,
   Stack,
   Text,
@@ -20,9 +19,12 @@ import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalo
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
+import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
+
+const profileLayout = { size: 'xl', maw: 1180, py: 'xl' } as const
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
@@ -74,7 +76,7 @@ function CompanyVessels({ companyId }: { companyId: number }) {
           )}
           {totalPages > 1 && (
             <Box component="nav" aria-label="Stranice plovila tvrtke" mx="auto">
-              <Pagination
+              <VesselPagination
                 total={totalPages}
                 value={page}
                 onChange={(next) => {
@@ -126,10 +128,12 @@ function CompanyPage() {
   if (isPending) return <PageLoader />
   if (!company)
     return (
-      <Stack mt="xl">
-        <Title order={1}>Profil tvrtke</Title>
-        <LoadError retry={refetch} pending={isFetching} />
-      </Stack>
+      <Container {...profileLayout}>
+        <Stack>
+          <Title order={1}>Profil tvrtke</Title>
+          <LoadError retry={refetch} pending={isFetching} />
+        </Stack>
+      </Container>
     )
 
   function goBack() {
@@ -139,7 +143,7 @@ function CompanyPage() {
   }
 
   return (
-    <Container size="xl" maw={1180} py="xl" style={{ overflowWrap: 'anywhere' }}>
+    <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
       <Stack gap="xl">
         <Stack gap="xs" align="start">
           <Anchor component="button" type="button" onClick={goBack}>

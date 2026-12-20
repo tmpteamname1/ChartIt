@@ -7,7 +7,6 @@ import {
   Modal,
   NumberInput,
   Paper,
-  Pagination,
   Select,
   SimpleGrid,
   Stack,
@@ -33,6 +32,7 @@ import {
 } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { LoadError } from '../../components/LoadError'
+import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
 import {
@@ -160,7 +160,7 @@ function FilterPanel({
       }}
       closeButtonProps={{ 'aria-label': 'Zatvori filtre', size: 44 }}
     >
-      {children}
+      <Stack gap="md">{children}</Stack>
     </Modal>
   )
 }
@@ -683,7 +683,7 @@ function HomePage() {
               </SimpleGrid>
               {pageCount > 1 && (
                 <Group justify="center" mt="xl">
-                  <Pagination
+                  <VesselPagination
                     total={pageCount}
                     value={filters.page ?? 1}
                     onChange={updatePage}

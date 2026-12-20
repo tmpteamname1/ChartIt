@@ -464,14 +464,19 @@ test('retry on a company profile recovers the failed section without losing comp
       profileFailed ? send({}, 503) : send({ ...vessel(5).company, address: 'Split' }),
     [api]: (send) => (fleetFailed ? send({}, 503) : send(list(813))),
   })
+  await p.setViewportSize({ width: 1600, height: 900 })
   await p.goto('/tvrtke/5')
   const retry = button(p.getByRole('alert'), 'Pokušaj ponovno')
   await retry.waitFor()
+  const errorBox = await p.getByRole('alert').boundingBox()
   profileFailed = false
   await retry.click()
   const heading = p.getByRole('heading', { name: 'Tvrtka 5' })
   await heading.waitFor()
   await retry.waitFor()
+  const profileBox = await p.locator('main dl').boundingBox()
+  assert.equal(errorBox.x, profileBox.x)
+  assert.equal(errorBox.width, profileBox.width)
   fleetFailed = false
   await retry.click()
   await card(p, 813).waitFor()
@@ -522,6 +527,9 @@ test('a late filter error leaves the focused mobile search field above the stick
   await dialog.getByRole('alert').waitFor({ timeout: 15000 })
   assert.equal(await name.inputValue(), 'Mar')
   assert.ok(await name.evaluate((el) => el === document.activeElement))
+  const alert = await dialog.getByRole('alert').boundingBox()
+  const form = await dialog.locator('form').boundingBox()
+  assert.ok(form.y >= alert.y + alert.height + 16)
   const field = await name.boundingBox()
   const header = await dialog.locator('.mantine-Modal-header').boundingBox()
   const actions = await button(dialog, 'Primijeni filtre').locator('..').boundingBox()
@@ -529,4 +537,24 @@ test('a late filter error leaves the focused mobile search field above the stick
     field.y >= header.y + header.height && field.y + field.height <= actions.y,
     JSON.stringify({ header, field, actions }),
   )
+})
+
+test('vessel pagination restores adjacent pages at the tablet breakpoint', async (t) => {
+  const p = await setup(t, {
+    [api]: (send) => send({ ...list(813), count: 200 }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto('/?page=5')
+  const pages = p.getByRole('navigation', { name: 'Stranice rezultata' })
+  const number = (name) => pages.getByRole('button', { name, exact: true })
+  await number('5').waitFor()
+  assert.equal(await number('4').count(), 0)
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  await p.setViewportSize({ width: 768, height: 640 })
+  await number('4').waitFor()
+  await number('6').waitFor()
+  await p.setViewportSize({ width: 767, height: 640 })
+  await number('6').waitFor({ state: 'detached' })
+  assert.ok(await number('5').isVisible())
+  assert.equal(new URL(p.url()).searchParams.get('page'), '5')
 })
