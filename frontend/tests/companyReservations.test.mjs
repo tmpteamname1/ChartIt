@@ -73,12 +73,30 @@ function reservation(id, status = 'CONFIRMED', canCancel = true) {
   }
 }
 
+function otherCompanyReservation(id = 921) {
+  return {
+    ...reservation(id),
+    vessel: { id: 6, name: 'Jadran 42' },
+    pickup_port: { id: 2, name: 'Zadar' },
+    company: { id: 2, name: 'Jadran', email: 'info@jadran.example', phone: '+385987654' },
+    customer: { id: 99, first_name: 'Luka', last_name: 'Marić', email: 'luka@example.com' },
+  }
+}
+
 const vessel = {
   id: 5,
   name: 'Adria 38',
   home_port: { id: 1, name: 'Split' },
   max_people: 6,
   daily_price: '150.00',
+}
+
+const otherVessel = {
+  id: 6,
+  name: 'Jadran 42',
+  home_port: { id: 2, name: 'Zadar' },
+  max_people: 8,
+  daily_price: '180.00',
 }
 
 const customer = {
@@ -95,9 +113,15 @@ async function setup(t, options = {}) {
   page.setDefaultTimeout(5000)
   const errors = []
   const calls = []
-  let bookings = options.bookings ?? [reservation(241)]
+  let sessionUserId = 21
+  const bookingsByUser = new Map([
+    [21, options.bookings ?? [reservation(241)]],
+    [22, options.otherCompanyBookings ?? [otherCompanyReservation()]],
+  ])
   let available = options.available ?? true
   let conflictOnce = options.conflictOnce ?? false
+  let cancelTransitionConflict = options.cancelTransitionConflict ?? false
+  let failNextListRequest = false
   let cancellationReason
   let createdPayload
 
@@ -128,20 +152,24 @@ async function setup(t, options = {}) {
 
     if (path === '/api/auth/me/') {
       return send({
-        id: 21,
-        first_name: 'Eva',
-        last_name: 'Djelatnik',
-        email: 'djelatnik@example.com',
+        id: sessionUserId,
+        first_name: sessionUserId === 21 ? 'Eva' : 'Mia',
+        last_name: 'Djelatnica',
+        email: sessionUserId === 21 ? 'eva@example.com' : 'mia@example.com',
         role: 'DJELATNIK',
       })
     }
     if (path === '/api/company/reservations/' && route.request().method() === 'GET') {
+      if (failNextListRequest) {
+        failNextListRequest = false
+        return send({ detail: 'Privremena pogreška.', code: 'server_error', errors: null }, 500)
+      }
       const status = url.searchParams.get('status')
       const vesselId = url.searchParams.get('vessel')
       const from = url.searchParams.get('start_date_from')
       const to = url.searchParams.get('start_date_to')
       const pageNumber = Number(url.searchParams.get('page') ?? 1)
-      const filtered = bookings.filter(
+      const filtered = (bookingsByUser.get(sessionUserId) ?? []).filter(
         (item) =>
           (!status || item.status === status) &&
           (!vesselId || item.vessel.id === Number(vesselId)) &&
@@ -154,7 +182,9 @@ async function setup(t, options = {}) {
       const count = options.pageTwo && pageNumber === 2 ? 21 : filtered.length
       return send({ count, next: null, previous: null, results: filtered })
     }
-    if (path === '/api/company/reservation-vessels/') return send([vessel])
+    if (path === '/api/company/reservation-vessels/') {
+      return send([sessionUserId === 21 ? vessel : otherVessel])
+    }
     if (path === '/api/vessels/5/services/') return send([service])
     if (path === '/api/reservation-quotes/') {
       const hasService = !!url.searchParams.get('services')
@@ -205,18 +235,39 @@ async function setup(t, options = {}) {
         end_date: createdPayload.end_date,
         number_of_people: createdPayload.number_of_people,
       }
-      bookings = [saved, ...bookings]
+      bookingsByUser.set(sessionUserId, [saved, ...(bookingsByUser.get(sessionUserId) ?? [])])
       return send(saved, 201)
     }
     const cancelMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/cancel\/$/)
     if (cancelMatch && route.request().method() === 'POST') {
       cancellationReason = route.request().postDataJSON()?.reason
-      bookings = bookings.map((item) =>
+      const currentBookings = bookingsByUser.get(sessionUserId) ?? []
+      if (cancelTransitionConflict) {
+        cancelTransitionConflict = false
+        bookingsByUser.set(
+          sessionUserId,
+          currentBookings.map((item) =>
+            item.id === Number(cancelMatch[1])
+              ? { ...item, can_cancel: false, picked_up_at: '2027-06-10T10:00:00Z' }
+              : item,
+          ),
+        )
+        return send(
+          {
+            detail: 'Preuzimanje je već evidentirano.',
+            code: 'invalid_status_transition',
+            errors: null,
+          },
+          409,
+        )
+      }
+      const updatedBookings = currentBookings.map((item) =>
         item.id === Number(cancelMatch[1])
           ? { ...item, status: 'CANCELLED', can_cancel: false, status_note: cancellationReason }
           : item,
       )
-      return send(bookings.find((item) => item.id === Number(cancelMatch[1])))
+      bookingsByUser.set(sessionUserId, updatedBookings)
+      return send(updatedBookings.find((item) => item.id === Number(cancelMatch[1])))
     }
     return send({ detail: `Unexpected endpoint ${path}`, code: 'not_found', errors: null }, 404)
   })
@@ -231,6 +282,12 @@ async function setup(t, options = {}) {
     },
     setAvailable(value) {
       available = value
+    },
+    setSessionUserId(id) {
+      sessionUserId = id
+    },
+    failNextListRequest() {
+      failNextListRequest = true
     },
   }
 }
@@ -377,4 +434,97 @@ test('a reservation that cannot be cancelled has no cancellation action', async 
   await row.waitFor()
   await row.getByRole('checkbox').check()
   assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+})
+
+test('switching company accounts clears the add-reservation customer and company data', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  await dialog.getByLabel('Adresa e-pošte korisnika').fill('ana@example.com')
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+
+  app.setSessionUserId(22)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('row', { name: /#921/ }).waitFor()
+  await dialog.waitFor({ state: 'hidden' })
+
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const nextDialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  assert.equal(await nextDialog.getByText(/Odabrani korisnik:/).count(), 0)
+  await nextDialog.getByRole('combobox', { name: 'Plovilo' }).click()
+  await page.getByRole('option', { name: 'Jadran 42 · Zadar' }).waitFor()
+  assert.equal(await page.getByRole('option', { name: 'Adria 38 · Split' }).count(), 0)
+})
+
+test('a cancel conflict refreshes can_cancel, keeps its message, and does not carry the reason to another row', async (t) => {
+  const app = await setup(t, {
+    bookings: [reservation(241), reservation(242)],
+    cancelTransitionConflict: true,
+  })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const firstRow = page.getByRole('row', { name: /#241/ })
+  await firstRow.waitFor()
+  await firstRow.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Razlog otkazivanja').fill('Djelatnik je već evidentirao preuzimanje')
+  await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
+
+  const conflictMessage = page
+    .locator('#root')
+    .getByRole('alert')
+    .getByText('Preuzimanje je već evidentirano.')
+  await conflictMessage.waitFor()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(app.cancellationReason, 'Djelatnik je već evidentirao preuzimanje')
+  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+
+  const secondRow = page.getByRole('row', { name: /#242/ })
+  await secondRow.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const nextDialog = page.getByRole('dialog')
+  assert.equal(await nextDialog.getByLabel('Razlog otkazivanja').inputValue(), '')
+  assert.equal(await conflictMessage.count(), 1)
+})
+
+test('an empty result still shows the background refresh error and retry action', async (t) => {
+  const app = await setup(t, { bookings: [] })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+
+  app.failNextListRequest()
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  const error = page.getByRole('alert').getByText('Osvježavanje rezervacija nije uspjelo.')
+  await error.waitFor()
+  await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  await error.waitFor({ state: 'hidden' })
+  await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+})
+
+test('the add-reservation dialog can be cancelled during an offline customer lookup', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  await dialog.getByLabel('Adresa e-pošte korisnika').fill('ana@example.com')
+  await page.context().setOffline(true)
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByRole('alert').getByText('Mrežna veza je prekinuta.').waitFor()
+  await dialog.getByRole('button', { name: 'Odustani' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  await page.context().setOffline(false)
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const reopened = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  assert.equal(await reopened.getByText(/Odabrani korisnik:/).count(), 0)
+  assert.equal(await reopened.getByRole('alert').count(), 0)
 })
