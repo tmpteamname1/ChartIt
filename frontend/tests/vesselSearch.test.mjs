@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatDate } from '../src/utils/format.ts'
+import { formatDate, formatDateRange } from '../src/utils/format.ts'
 import { button, dates, origin, setup, vessel } from './vesselBrowser.mjs'
 
 const start = (p) => p.getByLabel('Termin od', { exact: true })
@@ -13,6 +13,13 @@ const list = (...ids) => ({
   next: null,
   previous: null,
 })
+const countLabel = (p) => p.getByText(/^\d+ plovil[ao]$/)
+async function checkPeriod(p, count, start, end) {
+  await p.getByText(count, { exact: true }).waitFor()
+  await button(p, 'Ukloni termin: ' + formatDateRange('2027-' + start, '2027-' + end)).waitFor()
+  await p.getByText(/Dostupnost za odabrani termin/).waitFor()
+  assert.equal(await p.getByText(/slobodno/).count(), 0)
+}
 const api = '/api/vessels/'
 
 test('keyboard selection moves from pickup to the first possible return and back to the field', async (t) => {
@@ -35,7 +42,7 @@ test('keyboard selection moves from pickup to the first possible return and back
   await start(p).and(focused).waitFor()
   assert.equal(await end(p).getAttribute('aria-expanded'), 'false')
   await button(p, 'Pretraži').click()
-  await p.getByText('41 plovilo slobodno 6.–7. 6.').waitFor()
+  await checkPeriod(p, '41 plovilo', '06-06', '06-07')
 })
 
 test('only a complete period is applied, resets pagination and survives reload and details', async (t) => {
@@ -65,14 +72,13 @@ test('only a complete period is applied, resets pagination and survives reload a
   assert(await day(p, '2027-06-12').isDisabled())
   await day(p, '2027-06-17').click()
   await button(p, 'Pretraži').click()
-  const summary = p.getByText('1 plovilo slobodno 12.–17. 6.', { exact: true })
-  await summary.waitFor()
+  await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   const expected = { people: '3', start_date: '2027-06-12', end_date: '2027-06-17' }
   assert.deepEqual(requests.at(-1), expected)
   assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), expected)
   assert.equal(await card(p, 6).count(), 0)
   await p.reload()
-  await summary.waitFor()
+  await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
   assert.match(await end(p).innerText(), /17\. 6\. 2027\./)
   await card(p, 5).click()
@@ -82,13 +88,13 @@ test('only a complete period is applied, resets pagination and survives reload a
     from: 'search',
   })
   await p.getByRole('link', { name: /Natrag na rezultate/ }).click()
-  await summary.waitFor()
+  await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   await button(p, 'Ukloni filtre').click()
   await card(p, 6).waitFor()
   assert.equal(p.url(), origin + '/')
   assert.deepEqual(requests.at(-1), {})
   await p.goBack()
-  await summary.waitFor()
+  await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
 })
 
@@ -118,7 +124,7 @@ test('mobile filters discard edits on close and changing pickup invalidates an e
   await button(p, 'Primijeni filtre').click()
   await p.getByRole('dialog').waitFor({ state: 'hidden' })
   await p.getByText('Promijenite termin ili filtre.').waitFor()
-  await p.getByText('0 plovila slobodno 30. 6. – 1. 7. 2027.').waitFor()
+  await checkPeriod(p, '0 plovila', '06-30', '07-01')
   await button(p, 'Ukloni filtre').click()
   await card(p, 5).waitFor()
   assert.equal(p.url(), origin + '/')
@@ -132,9 +138,11 @@ test('mobile summary reflects applied filters and actions stay visible at both e
   })
   await p.setViewportSize({ width: 320, height: 568 })
   await p.goto('/' + dates + '&port=82&category=63&people=4&ordering=name&page=2')
-  const applied = p.getByText('Split · Jedrilica · Najmanje 4 osobe', { exact: true })
+  const applied = button(p, 'Ukloni broj osoba: Najmanje 4 osobe')
+  await button(p, 'Ukloni luku: Split').waitFor()
+  await button(p, 'Ukloni kategoriju: Jedrilica').waitFor()
   await applied.waitFor()
-  await p.getByText('41 plovilo slobodno 12.–13. 6. 2027.').waitFor()
+  await checkPeriod(p, '41 plovilo', '06-12', '06-13')
   await button(p, 'Filtri (4)').click()
   const apply = button(p, 'Primijeni filtre')
   // Wait for the opening transition to settle without scrolling to the action bar.
@@ -151,11 +159,13 @@ test('mobile summary reflects applied filters and actions stay visible at both e
   await p.getByRole('combobox', { name: 'Sortiranje' }).scrollIntoViewIfNeeded()
   await checkActions()
   await button(p, 'Zatvori filtre').click()
+  await button(p, 'Ukloni luku: Split').waitFor()
+  await button(p, 'Ukloni kategoriju: Jedrilica').waitFor()
   await applied.waitFor()
   await button(p, 'Filtri (4)').click()
   await p.getByLabel('Najmanje osoba').fill('5')
   await apply.click()
-  await p.getByText('Split · Jedrilica · Najmanje 5 osoba', { exact: true }).waitFor()
+  await button(p, 'Ukloni broj osoba: Najmanje 5 osoba').waitFor()
   assert.equal(new URL(p.url()).searchParams.has('page'), false)
 })
 
@@ -191,11 +201,11 @@ test('changing dates hides previous results until the API responds and preserves
   try {
     await p.getByText('Učitavanje rezultata…').waitFor()
     assert.equal(await card(p, 5).count(), 0)
-    assert.equal(await p.getByText(/slobodno/).count(), 0)
+    assert.equal(await countLabel(p).count(), 0)
   } finally {
     pending.resolve()
   }
-  await p.getByText('21 plovilo slobodno 12.–17. 6.').waitFor()
+  await checkPeriod(p, '21 plovilo', '06-12', '06-17')
   await p.getByRole('button', { name: '2', exact: true }).click()
   await card(p, 813).waitFor()
   const expected = { start_date: '2027-06-12', end_date: '2027-06-17', page: '2' }
@@ -281,7 +291,7 @@ for (const initiallyEmpty of [true, false]) {
       await p.getByText('Učitavanje rezultata…').waitFor()
       assert.equal(await empty.count(), 0)
       assert.equal(await p.getByRole('article').count(), 0)
-      assert.equal(await p.getByText(/slobodno/).count(), 0)
+      assert.equal(await countLabel(p).count(), 0)
     } finally {
       pending.resolve()
     }
@@ -309,7 +319,7 @@ test('a repeated search rechecks availability and a failed refresh cannot confir
   await p.getByText('Pretraga nije uspjela').waitFor()
   assert.equal(requests, initialRequests + 1)
   assert.equal(await p.evaluate(() => history.length), initialHistory)
-  assert.equal(await p.getByText(/slobodno/).count(), 0)
+  assert.equal(await countLabel(p).count(), 0)
   assert.equal(await card(p, 813).count(), 0)
   response = 'busy'
   await button(p, 'Pokušaj ponovno').click()
@@ -341,7 +351,7 @@ for (const back of [false, true]) {
     else await button(p, 'Pretraži').click()
     const notice = p.getByText(/Nema veze s poslužiteljem/)
     await notice.waitFor()
-    assert.equal(await p.getByText(/slobodno/).count(), 0)
+    assert.equal(await countLabel(p).count(), 0)
     assert.equal(await p.getByRole('article').count(), 0)
     assert.equal(await p.getByText('Učitavanje rezultata…').count(), 0)
     await p.context().setOffline(false)
@@ -356,13 +366,13 @@ test('returning to an earlier search restores its dates without the invalid draf
   await end(p).click()
   await day(p, '2027-06-17').click()
   await button(p, 'Pretraži').click()
-  await p.getByText('41 plovilo slobodno 12.–17. 6.').waitFor()
+  await checkPeriod(p, '41 plovilo', '06-12', '06-17')
   await button(p, 'Ukloni datum početka').click()
   await button(p, 'Pretraži').click()
   await p.getByText('Odaberite početak termina.').waitFor()
   assert(await start(p).evaluate((element) => element === document.activeElement))
   await p.goBack()
-  await p.getByText('41 plovilo slobodno 12.–13. 6.').waitFor()
+  await checkPeriod(p, '41 plovilo', '06-12', '06-13')
   assert.equal(await p.getByText('Odaberite početak termina.').count(), 0)
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
   assert.match(await end(p).innerText(), /13\. 6\. 2027\./)
@@ -378,7 +388,7 @@ test('Zagreb midnight expires an applied period and keeps the remaining filters'
   })
   await p.clock.install({ time: new Date('2027-06-12T21:59:30Z') })
   await p.goto('/' + dates + '&people=2')
-  await p.getByText('1 plovilo slobodno 12.–13. 6.').waitFor()
+  await checkPeriod(p, '1 plovilo', '06-12', '06-13')
   await p.clock.fastForward(35_000)
   await p.getByText('Termin nije primijenjen').waitFor()
   assert.equal(await card(p, 813).getAttribute('href'), '/plovila/813?people=2&from=search')
@@ -557,4 +567,165 @@ test('vessel pagination restores adjacent pages at the tablet breakpoint', async
   await number('6').waitFor({ state: 'detached' })
   assert.ok(await number('5').isVisible())
   assert.equal(new URL(p.url()).searchParams.get('page'), '5')
+})
+
+test('removing each applied filter preserves ordering and resets the page in the URL and request', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send({ ...list(5), count: 41 })
+    },
+    '/api/ports/': (send) => send([{ id: 94, name: 'Pula' }]),
+    '/api/categories/': (send) => send([{ id: 35, name: 'Gumenjak' }]),
+    '/api/companies/': (send) =>
+      send({ results: [{ id: 89, name: 'Val' }], count: 1, next: null, previous: null }),
+  })
+  const params = new URLSearchParams(
+    dates +
+      '&search=Bro%26d&port=94&company=89&category=35&people=11&min_price=0&max_price=375.5&ordering=-daily_price&page=2',
+  )
+  await p.goto('/?' + params)
+  await card(p, 5).waitFor()
+  for (const [field, label] of [
+    ['port', 'luku: Pula'],
+    ['company', 'tvrtku: Val'],
+    ['category', 'kategoriju: Gumenjak'],
+    ['people', 'broj osoba: Najmanje 11 osoba'],
+    ['min_price', 'najnižu cijenu: Od 0,00 €'],
+    ['max_price', 'najvišu cijenu: Do 375,50 €'],
+    ['search', 'naziv: „Bro&d”'],
+    ['start_date', 'termin:'],
+  ]) {
+    const chip = button(p, 'Ukloni ' + label)
+    await chip.press('Enter')
+    await chip.waitFor({ state: 'detached' })
+    await card(p, 5).waitFor()
+    params.delete('page')
+    params.delete(field)
+    if (field === 'start_date') params.delete('end_date')
+    assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), Object.fromEntries(params))
+    assert.deepEqual(requests.at(-1), Object.fromEntries(params))
+  }
+  await p.reload()
+  await card(p, 5).waitFor()
+  assert.equal(
+    await p.getByRole('combobox', { name: 'Sortiranje' }).inputValue(),
+    'Cijena: najviša prvo',
+  )
+})
+
+test('Back and the results link restore the selected card after refresh, including a removed result', async (t) => {
+  let removed = false
+  const p = await setup(t, {
+    [api]: (send) =>
+      send({ ...list(11, 12, 13, 14, ...(removed ? [] : [5]), 16, 17, 18), count: 48 }),
+  })
+  await p.setViewportSize({ width: 375, height: 660 })
+  const url = '/?people=3&ordering=length_m&page=2'
+  await p.goto(url)
+  const target = card(p, 5)
+  await target.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const y = (await target.boundingBox()).y
+  const back = p.getByRole('link', { name: /Natrag na rezultate/ })
+  await target.press('Enter')
+  await back.waitFor()
+  await p.goBack()
+  await target.and(p.locator(':focus')).waitFor()
+  assert.equal(p.url(), origin + url)
+  assert(Math.abs((await target.boundingBox()).y - y) < 2)
+  await p.goForward()
+  await back.click()
+  await target.and(p.locator(':focus')).waitFor()
+  assert.equal(p.url(), origin + url)
+  assert(Math.abs((await target.boundingBox()).y - y) < 2)
+  await target.click()
+  await back.waitFor()
+  removed = true
+  await back.click()
+  await p.locator('section[aria-labelledby="search-results-title"]:focus').waitFor()
+  assert.equal(await target.count(), 0)
+  await card(p, 11).waitFor()
+})
+
+test('different photo ratios, long values and unavailable photos keep cards aligned', async (t) => {
+  const long = 'DugiNaziv'.repeat(10)
+  const p = await setup(t, {
+    [api]: (send) =>
+      send({
+        count: 4,
+        results: [
+          { ...vessel(10), name: long, thumbnail: '/portrait.svg' },
+          { ...vessel(12), thumbnail: '/wide.svg', cabins: 0 },
+          { ...vessel(13), thumbnail: '/broken.svg', company: { id: 99, name: long } },
+          { ...vessel(14), length_m: null, cabins: null, max_people: null },
+        ],
+      }),
+  })
+  await p.route('**/*.svg', (route) => {
+    if (route.request().url().endsWith('broken.svg')) return route.abort()
+    const portrait = route.request().url().endsWith('portrait.svg')
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${portrait ? 240 : 1200}" height="600"/>`,
+    })
+  })
+  await p.goto('/?search=' + long)
+  const cards = p.getByRole('article')
+  await cards.nth(2).getByText('Fotografija nije dostupna').waitFor()
+  await cards.nth(3).getByText('Fotografija nije dostupna').waitFor()
+  await cards.nth(1).getByText('0 kabina').waitFor()
+  assert.doesNotMatch(await cards.nth(3).innerText(), /null|NaN|undefined|kabina/)
+  for (const width of [1280, 992, 991, 820, 768, 767, 375, 320]) {
+    await p.setViewportSize({ width, height: 600 })
+    await p.waitForFunction((mobile) => !!document.querySelector('form') !== mobile, width < 768)
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width)
+    for (const i of [0, 1]) {
+      const img = cards.nth(i).locator('img')
+      const box = await img.boundingBox()
+      assert(Math.abs(box.width - 2 * box.height) < 1)
+      assert(
+        await img.evaluate(
+          (el) => el.naturalWidth > 0 && getComputedStyle(el).objectFit === 'cover',
+        ),
+      )
+    }
+    if (width >= 768) {
+      const prices = await p
+        .getByText('/ dan', { exact: true })
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y))
+      assert.equal(prices.length, 4)
+      assert.equal(prices[0], prices[1])
+    }
+  }
+})
+
+test('a late results refresh on Back leaves the focused search draft alone', async (t) => {
+  const gate = Promise.withResolvers()
+  let returning = false
+  const p = await setup(t, {
+    [api]: async (send) => {
+      if (returning) await gate.promise
+      return send(returning ? list(5, 6) : list(5))
+    },
+  })
+  await p.goto('/' + dates)
+  await card(p, 5).click()
+  await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
+  returning = true
+  const field = p.getByLabel('Pretraga po nazivu')
+  try {
+    await p.goBack()
+    await p.getByText('Učitavanje rezultata…').waitFor()
+    await field.fill('Bonaca')
+  } finally {
+    gate.resolve()
+  }
+  await card(p, 6).waitFor()
+  await p.evaluate(
+    () =>
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
+  assert.equal(await field.inputValue(), 'Bonaca')
+  assert(await field.evaluate((el) => el === document.activeElement))
 })

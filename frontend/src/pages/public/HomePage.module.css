@@ -5,9 +5,46 @@
 .intro {
   display: grid;
   gap: 4px;
+  padding: var(--mantine-spacing-lg);
+  color: white;
+  background:
+    url(./horizon.svg) right bottom / auto 100% no-repeat,
+    linear-gradient(110deg, var(--mantine-color-blue-9) 30%, var(--mantine-color-cyan-8));
+  border-radius: var(--mantine-radius-md) var(--mantine-radius-md) 0 0;
 }
 
-.summary {
+.intro + .formPanel {
+  border-radius: 0 0 var(--mantine-radius-md) var(--mantine-radius-md);
+}
+.actionColumn {
+  align-self: end;
+}
+.results {
+  scroll-margin-top: 85px;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 600;
+  border: 1px solid var(--mantine-color-blue-2);
+  background: var(--mantine-color-blue-0);
+  color: var(--mantine-color-blue-9);
+  border-radius: var(--mantine-radius-xl);
+  cursor: pointer;
+}
+.chip:hover {
+  background: var(--mantine-color-blue-1);
+}
+.chip svg {
+  flex-shrink: 0;
+}
+.chip span {
   overflow-wrap: anywhere;
 }
 
@@ -22,6 +59,13 @@
 
 @media (width < 48em) {
   .intro {
+    background-image: linear-gradient(
+      110deg,
+      var(--mantine-color-blue-9),
+      var(--mantine-color-cyan-8)
+    );
+    padding: var(--mantine-spacing-sm);
+    border-radius: var(--mantine-radius-md);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -47,12 +91,12 @@
     min-height: 44px;
   }
 
-  .filters .actions {
+  .filters .actionColumn {
     position: sticky;
     bottom: 0;
     z-index: 2;
-    margin-inline: calc(-1 * var(--mantine-spacing-md));
-    padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+
+    padding-block: var(--mantine-spacing-sm);
     padding-bottom: max(var(--mantine-spacing-sm), env(safe-area-inset-bottom));
     background: var(--mantine-color-body);
     border-top: 1px solid var(--mantine-color-default-border);
