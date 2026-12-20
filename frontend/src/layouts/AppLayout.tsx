@@ -1,33 +1,86 @@
-import { Anchor, AppShell, Box, Burger, Button, Divider, Group, NavLink } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import {
+  Alert,
+  Anchor,
+  AppShell,
+  Burger,
+  Button,
+  Container,
+  Divider,
+  Group,
+  NavLink,
+  ThemeIcon,
+  useMantineTheme,
+} from '@mantine/core'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { IconSailboat } from '@tabler/icons-react'
-import { Link, Outlet, useLocation } from 'react-router'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import AccountMenu from './AccountMenu'
-import { HEADER_LINKS, isActive, visibleFor, type NavItem } from './navigation'
+import { HEADER_LINKS, currentLink, visibleFor, type NavItem } from './navigation'
 
-// One shell for all four parts of the app: the public and user parts have only the header,
-// the company panel and administration add a sidebar. On mobile everything moves behind the burger.
 function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
   const [opened, { toggle, close }] = useDisclosure()
+  const burger = useRef<HTMLButtonElement>(null)
+  const logoutWarning = useRef<HTMLDivElement>(null)
+  const { breakpoints } = useMantineTheme()
+  const desktop = useMediaQuery(`(min-width: ${breakpoints.sm})`, undefined, {
+    getInitialValueInEffect: false,
+  })
   const { user } = useAuth()
-  const { pathname } = useLocation()
-
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const logoutFailed =
+    navigationType === 'REPLACE' &&
+    !user &&
+    (location.state as { logoutFailed?: boolean } | null)?.logoutFailed
   const headerLinks = visibleFor(HEADER_LINKS, user?.role)
   const sideLinks = visibleFor(sidebar, user?.role)
+  const mobileOpen = !desktop && opened
+
+  // Signing out from the catalogue can leave the viewport far below the warning.
+  useLayoutEffect(() => {
+    if (!logoutFailed) return
+    window.scrollTo({ top: 0 })
+    logoutWarning.current?.focus({ preventScroll: true })
+  }, [logoutFailed])
+
+  // Also close on history navigation, logout and rotation to a wider viewport.
+  useEffect(() => {
+    close()
+  }, [location, desktop, user?.id, close])
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      close()
+      burger.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobileOpen, close])
 
   const renderNavLinks = (items: NavItem[]) =>
-    items.map((item) => (
-      <NavLink
-        key={item.to}
-        component={Link}
-        to={item.to}
-        label={item.label}
-        leftSection={item.icon && <item.icon size={18} stroke={1.5} />}
-        active={isActive(pathname, item.to)}
-        onClick={close}
-      />
-    ))
+    items.map((item) => {
+      const current = currentLink(location.pathname, item.to)
+      return (
+        <NavLink
+          key={item.to}
+          component={Link}
+          to={item.to}
+          label={item.label}
+          leftSection={item.icon && <item.icon size={18} stroke={1.5} aria-hidden />}
+          active={!!current}
+          aria-current={current}
+          fw={current ? 700 : 500}
+          variant={current === 'page' ? 'filled' : 'light'}
+          mih={44}
+          bdrs="sm"
+          onClick={close}
+        />
+      )
+    })
 
   return (
     <AppShell
@@ -35,55 +88,105 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
       navbar={{
         width: 240,
         breakpoint: 'sm',
-        collapsed: { mobile: !opened, desktop: sideLinks.length === 0 },
+        collapsed: { mobile: !mobileOpen, desktop: sideLinks.length === 0 },
       }}
       padding="md"
+      transitionDuration={0}
     >
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+        <Group
+          h="100%"
+          px={{ base: 'xs', sm: 'md' }}
+          justify="space-between"
+          wrap="nowrap"
+          gap="xs"
+        >
           <Group gap="xs" wrap="nowrap">
             <Burger
-              opened={opened}
+              ref={burger}
+              opened={mobileOpen}
               onClick={toggle}
               hiddenFrom="sm"
               size="sm"
+              p={0}
+              style={{ display: 'grid', placeItems: 'center' }}
+              w={44}
+              h={44}
               aria-label="Izbornik"
+              aria-expanded={mobileOpen}
+              aria-controls="app-navigation"
             />
-            <Anchor component={Link} to="/" underline="never" fw={700} fz="lg">
-              <Group gap={6} wrap="nowrap">
-                <IconSailboat size={24} stroke={1.5} />
+            <Anchor
+              component={Link}
+              to="/"
+              underline="never"
+              c="blue.9"
+              fw={700}
+              fz="xl"
+              onClick={close}
+            >
+              <Group gap="xs" wrap="nowrap" mih={44}>
+                <ThemeIcon size={34} radius="sm">
+                  <IconSailboat size={24} stroke={1.7} aria-hidden />
+                </ThemeIcon>
                 ChartIt
               </Group>
             </Anchor>
           </Group>
 
-          <Group gap={4} visibleFrom="sm">
-            {headerLinks.map((link) => (
-              <Button
-                key={link.to}
-                component={Link}
-                to={link.to}
-                variant={isActive(pathname, link.to) ? 'light' : 'subtle'}
-              >
-                {link.label}
-              </Button>
-            ))}
-          </Group>
+          {desktop && (
+            <Group component="nav" aria-label="Glavna navigacija" gap={4} wrap="nowrap">
+              {headerLinks.map((link) => {
+                const current = currentLink(location.pathname, link.to)
+                return (
+                  <Button
+                    key={link.to}
+                    component={Link}
+                    to={link.to}
+                    aria-current={current}
+                    variant={current ? 'light' : 'subtle'}
+                  >
+                    {link.label}
+                  </Button>
+                )
+              })}
+            </Group>
+          )}
 
-          <AccountMenu />
+          <AccountMenu onOpen={close} />
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="sm">
-        <Box hiddenFrom="sm">
-          {renderNavLinks(headerLinks)}
-          {sideLinks.length > 0 && <Divider my="sm" />}
-        </Box>
-        {renderNavLinks(sideLinks)}
+      <AppShell.Navbar
+        id="app-navigation"
+        p="sm"
+        aria-label={desktop ? 'Bočna navigacija' : 'Glavna navigacija'}
+        inert={desktop ? sideLinks.length === 0 : !mobileOpen}
+        style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
+      >
+        <div>
+          {mobileOpen && renderNavLinks(headerLinks)}
+          {mobileOpen && sideLinks.length > 0 && <Divider my="sm" />}
+          {(desktop || mobileOpen) && renderNavLinks(sideLinks)}
+        </div>
       </AppShell.Navbar>
 
-      <AppShell.Main>
-        <Outlet />
+      <AppShell.Main inert={mobileOpen}>
+        <Container size={sidebar.length ? 'lg' : 'xl'} px={0}>
+          {logoutFailed && (
+            <Alert
+              ref={logoutWarning}
+              tabIndex={-1}
+              color="red"
+              role="alert"
+              title="Odjava nije potvrđena"
+              mb="md"
+            >
+              Ponovno učitajte stranicu i provjerite jeste li odjavljeni.
+            </Alert>
+          )}
+          <Outlet />
+        </Container>
       </AppShell.Main>
     </AppShell>
   )
