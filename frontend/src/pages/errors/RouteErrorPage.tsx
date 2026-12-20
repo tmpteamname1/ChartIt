@@ -1,4 +1,4 @@
-import { Button, EmptyState } from '@mantine/core'
+import { Button, Container, EmptyState } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import PageTitle from '../../layouts/PageTitle'
 
@@ -7,18 +7,20 @@ function RouteErrorPage() {
   return (
     <>
       <PageTitle title="Nešto je pošlo po zlu" />
-      <EmptyState mt="xl" icon={<IconAlertTriangle aria-hidden />} color="red">
-        <EmptyState.Title order={1}>Nešto je pošlo po zlu</EmptyState.Title>
-        <EmptyState.Description>
-          Došlo je do neočekivane greške. Pokušajte ponovno učitati stranicu.
-        </EmptyState.Description>
-        <EmptyState.Actions>
-          <Button onClick={() => window.location.reload()}>Učitaj ponovno</Button>
-          <Button variant="light" component="a" href="/">
-            Na početnu
-          </Button>
-        </EmptyState.Actions>
-      </EmptyState>
+      <Container component="main" size="sm" px="md" py="xl">
+        <EmptyState icon={<IconAlertTriangle aria-hidden />} color="red">
+          <EmptyState.Title order={1}>Nešto je pošlo po zlu</EmptyState.Title>
+          <EmptyState.Description>
+            Došlo je do neočekivane greške. Pokušajte ponovno učitati stranicu.
+          </EmptyState.Description>
+          <EmptyState.Actions style={{ justifyContent: 'center' }}>
+            <Button onClick={() => window.location.reload()}>Učitaj ponovno</Button>
+            <Button variant="light" component="a" href="/">
+              Na početnu
+            </Button>
+          </EmptyState.Actions>
+        </EmptyState>
+      </Container>
     </>
   )
 }

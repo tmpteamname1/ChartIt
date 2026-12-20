@@ -111,7 +111,7 @@ function LoginPage() {
         )}
         {/* After an error this button is the retry. */}
         <Button
-          leftSection={<IconBrandGoogle size={18} />}
+          leftSection={<IconBrandGoogle size={18} aria-hidden />}
           loading={redirecting}
           onClick={() => {
             setRedirecting(true)

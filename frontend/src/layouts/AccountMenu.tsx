@@ -1,21 +1,21 @@
 import { Avatar, Button, Group, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
 import { IconChevronDown, IconLogout } from '@tabler/icons-react'
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useMatch, useNavigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_LABELS } from '../auth/roles'
 
-function AccountMenu() {
+function AccountMenu({ onOpen }: { onOpen?: () => void }) {
   const { status, user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const onLoginPage = useMatch('/prijava')
   const [pending, setPending] = useState(false)
 
   // Nothing until the login state is known, so "Prijava" never flashes for a logged-in user.
   if (status === 'loading') return null
 
   if (!user) {
-    const onLoginPage = location.pathname === '/prijava'
     return (
       <Button
         component={Link}
@@ -46,7 +46,7 @@ function AccountMenu() {
   }
 
   return (
-    <Menu position="bottom-end" width={240}>
+    <Menu position="bottom-end" width={240} onOpen={onOpen}>
       <Menu.Target>
         <UnstyledButton
           aria-label="Izbornik računa"

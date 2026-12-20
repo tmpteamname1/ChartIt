@@ -225,6 +225,36 @@ test('a failed logout warns that the server session may still exist', async (t) 
   assert.equal(await page.getByText('Odjava nije potvrđena').count(), 0)
 })
 
+for (const width of [375, 1280]) {
+  test(`a failed logout brings the warning into view above a scrolled catalogue at ${width}px`, async (t) => {
+    const results = Array.from({ length: 14 }, (_, i) => vessel(i + 1))
+    const page = await setup(t, {
+      ...session('KORISNIK'),
+      '/api/vessels/': (send) =>
+        send({ results, count: results.length, next: null, previous: null }),
+      '/api/auth/logout/': (send) => send({}, 503),
+    })
+    await page.setViewportSize({ width, height: 640 })
+    await page.goto('/')
+    await link(page, 'Plovilo 14').waitFor()
+    await page.evaluate(() => window.scrollTo(0, 1600))
+    await page.getByRole('button', { name: 'Izbornik računa' }).click()
+    assert.ok(await page.evaluate(() => scrollY >= 1500))
+    await page.getByRole('menuitem', { name: 'Odjava' }).click()
+    const warning = page.getByRole('alert').filter({ hasText: 'Odjava nije potvrđena' })
+    await warning.waitFor()
+    const bounds = await warning.evaluate((el) => ({
+      top: el.getBoundingClientRect().top,
+      bottom: el.getBoundingClientRect().bottom,
+      header: document.querySelector('header').getBoundingClientRect().bottom,
+      height: innerHeight,
+      focused: document.activeElement === el,
+    }))
+    assert.ok(bounds.top >= bounds.header && bounds.bottom <= bounds.height, JSON.stringify(bounds))
+    assert.ok(bounds.focused)
+  })
+}
+
 test('a failed test login allows another attempt with the same account', async (t) => {
   let attempts = 0
   const user = { username: 'ana', name: 'Ana Test', role: 'KORISNIK' }
@@ -244,3 +274,58 @@ test('a failed test login allows another attempt with the same account', async (
   await page.getByRole('button', { name: 'Izbornik računa' }).waitFor()
   assert.equal(attempts, 2)
 })
+
+test('opening the account menu closes the mobile menu so Escape dismisses only the account menu', async (t) => {
+  const page = await setup(t, session('VLASNIK'))
+  await page.setViewportSize({ width: 375, height: 640 })
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
+  await menu(page).click()
+  await link(page, 'Pretraga').waitFor()
+  const accountButton = page.getByRole('button', { name: 'Izbornik računa' })
+  await accountButton.click()
+  const logoutItem = page.getByRole('menuitem', { name: 'Odjava' })
+  await logoutItem.waitFor()
+  assert.equal(await menu(page).getAttribute('aria-expanded'), 'false')
+  await page.keyboard.press('Escape')
+  await logoutItem.waitFor({ state: 'hidden' })
+  assert.equal(await menu(page).getAttribute('aria-expanded'), 'false')
+  assert(await accountButton.evaluate((el) => document.activeElement === el))
+})
+
+test('Escape closes the mobile menu after focus drops to body on an empty navbar click', async (t) => {
+  const page = await setup(t)
+  await page.setViewportSize({ width: 375, height: 640 })
+  await page.goto('/')
+  await page.getByRole('heading', { name: 'Pronađi plovilo' }).waitFor()
+  await menu(page).click()
+  await link(page, 'Pretraga').waitFor()
+  const box = await page.locator('#app-navigation').boundingBox()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 20)
+  assert.equal(await page.locator('main').evaluate((el) => el.inert), true)
+  assert(await page.evaluate(() => document.activeElement === document.body))
+  await page.evaluate(() =>
+    document.addEventListener('keydown', (event) => event.preventDefault(), { once: true }),
+  )
+  await page.keyboard.press('Escape')
+  assert.equal(await menu(page).getAttribute('aria-expanded'), 'true')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('main').evaluate((el) => el.inert), false)
+  assert.equal(await menu(page).getAttribute('aria-expanded'), 'false')
+  assert(await menu(page).evaluate((el) => document.activeElement === el))
+})
+
+for (const path of ['/tvrtka/flota/', '/TVRTKA/FLOTA']) {
+  test(`navigation matches the router at ${path}`, async (t) => {
+    const page = await setup(t, {
+      ...session('VLASNIK'),
+      '/api/company/vessels/': (send) =>
+        send({ results: [], count: 0, next: null, previous: null }),
+    })
+    await page.goto(path)
+    await page.getByRole('heading', { name: 'Flota', exact: true }).waitFor()
+    assert.equal(await link(page, 'Flota').getAttribute('aria-current'), 'page')
+    assert.equal(await link(page, 'Panel tvrtke').getAttribute('aria-current'), 'location')
+    assert.equal(await link(page, 'Pretraga').getAttribute('aria-current'), null)
+  })
+}

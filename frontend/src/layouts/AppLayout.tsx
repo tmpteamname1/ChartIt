@@ -13,7 +13,7 @@ import {
 } from '@mantine/core'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { IconSailboat } from '@tabler/icons-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import AccountMenu from './AccountMenu'
@@ -22,6 +22,7 @@ import { HEADER_LINKS, currentLink, visibleFor, type NavItem } from './navigatio
 function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
   const [opened, { toggle, close }] = useDisclosure()
   const burger = useRef<HTMLButtonElement>(null)
+  const logoutWarning = useRef<HTMLDivElement>(null)
   const { breakpoints } = useMantineTheme()
   const desktop = useMediaQuery(`(min-width: ${breakpoints.sm})`, undefined, {
     getInitialValueInEffect: false,
@@ -37,10 +38,28 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
   const sideLinks = visibleFor(sidebar, user?.role)
   const mobileOpen = !desktop && opened
 
+  // Signing out from the catalogue can leave the viewport far below the warning.
+  useLayoutEffect(() => {
+    if (!logoutFailed) return
+    window.scrollTo({ top: 0 })
+    logoutWarning.current?.focus({ preventScroll: true })
+  }, [logoutFailed])
+
   // Also close on history navigation, logout and rotation to a wider viewport.
   useEffect(() => {
     close()
   }, [location, desktop, user?.id, close])
+
+  useEffect(() => {
+    if (!mobileOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      close()
+      burger.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobileOpen, close])
 
   const renderNavLinks = (items: NavItem[]) =>
     items.map((item) => {
@@ -73,12 +92,6 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
       }}
       padding="md"
       transitionDuration={0}
-      onKeyDown={(event) => {
-        if (mobileOpen && event.key === 'Escape' && !event.defaultPrevented) {
-          close()
-          burger.current?.focus()
-        }
-      }}
     >
       <AppShell.Header>
         <Group
@@ -140,7 +153,7 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
             </Group>
           )}
 
-          <AccountMenu />
+          <AccountMenu onOpen={close} />
         </Group>
       </AppShell.Header>
 
@@ -161,7 +174,14 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
       <AppShell.Main inert={mobileOpen}>
         <Container size={sidebar.length ? 'lg' : 'xl'} px={0}>
           {logoutFailed && (
-            <Alert color="red" role="alert" title="Odjava nije potvrđena" mb="md">
+            <Alert
+              ref={logoutWarning}
+              tabIndex={-1}
+              color="red"
+              role="alert"
+              title="Odjava nije potvrđena"
+              mb="md"
+            >
               Ponovno učitajte stranicu i provjerite jeste li odjavljeni.
             </Alert>
           )}
