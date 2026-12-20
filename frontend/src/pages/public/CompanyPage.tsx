@@ -7,20 +7,20 @@ import {
   EmptyState,
   Group,
   Pagination,
-  Paper,
   SimpleGrid,
-  Skeleton,
   Stack,
   Text,
   Title,
 } from '@mantine/core'
-import { IconAlertTriangle, IconMapQuestion } from '@tabler/icons-react'
+import { IconMapQuestion } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
+import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
+import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
 
@@ -31,50 +31,6 @@ const paginationLabels = {
   previous: 'Prethodna stranica',
   next: 'Sljedeća stranica',
   last: 'Zadnja stranica',
-}
-
-function LoadError({
-  onRetry,
-  retrying,
-  titleOrder,
-}: {
-  onRetry: () => void
-  retrying: boolean
-  titleOrder: 1 | 3
-}) {
-  return (
-    <EmptyState
-      role="alert"
-      mt={titleOrder === 1 ? 'xl' : undefined}
-      icon={<IconAlertTriangle aria-hidden="true" />}
-    >
-      <EmptyState.Title order={titleOrder}>Podatke nije moguće učitati.</EmptyState.Title>
-      <EmptyState.Description>Pokušajte ponovno kasnije.</EmptyState.Description>
-      <Button onClick={onRetry} loading={retrying}>
-        Pokušaj ponovno
-      </Button>
-    </EmptyState>
-  )
-}
-
-function VesselsSkeleton() {
-  return (
-    <Stack gap="sm" role="status" aria-live="polite">
-      <Text c="dimmed" size="sm">
-        Učitavanje rezultata…
-      </Text>
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
-        {Array.from({ length: 3 }, (_, index) => (
-          <Paper key={index} p="sm" radius="md" withBorder>
-            <Skeleton height={150} />
-            <Skeleton height={18} mt="md" width="65%" />
-            <Skeleton height={14} mt="sm" />
-            <Skeleton height={14} mt="xs" width="45%" />
-          </Paper>
-        ))}
-      </SimpleGrid>
-    </Stack>
-  )
 }
 
 function CompanyVessels({ companyId }: { companyId: number }) {
@@ -109,9 +65,9 @@ function CompanyVessels({ companyId }: { companyId: number }) {
         </Text>
       </Group>
       {isPending ? (
-        <VesselsSkeleton />
+        <VesselListSkeleton count={3} />
       ) : !data ? (
-        <LoadError onRetry={() => refetch()} retrying={isFetching} titleOrder={3} />
+        <LoadError retry={refetch} pending={isFetching} />
       ) : (
         <>
           {data.count === 0 ? (
@@ -177,7 +133,13 @@ function CompanyPage() {
     )
   }
   if (isPending) return <PageLoader />
-  if (!company) return <LoadError onRetry={() => refetch()} retrying={isFetching} titleOrder={1} />
+  if (!company)
+    return (
+      <Stack mt="xl">
+        <Title order={1}>Profil tvrtke</Title>
+        <LoadError retry={refetch} pending={isFetching} />
+      </Stack>
+    )
 
   function goBack() {
     // React Router starts at index zero for a direct visit, even with external history.

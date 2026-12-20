@@ -10,7 +10,6 @@ import {
   Pagination,
   Select,
   SimpleGrid,
-  Skeleton,
   Stack,
   Text,
   TextInput,
@@ -32,6 +31,8 @@ import {
   type ReactNode,
 } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
+import { LoadError } from '../../components/LoadError'
+import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
 import {
   PAGE_SIZE,
@@ -149,6 +150,7 @@ function FilterPanel({
       onClose={onClose}
       title="Filtri"
       fullScreen
+      transitionProps={{ duration: 0 }}
       styles={{ header: { zIndex: 2 } }}
       classNames={{
         body: styles.filterBody,
@@ -388,7 +390,9 @@ function HomePage() {
     mobile &&
     filterSummary(filters, portsQuery.data, categoriesQuery.data, companiesQuery.data?.results)
   const pageCount = results ? Math.ceil(results.count / PAGE_SIZE) : 0 //ukupan broj stranica
-  const lookupsFailed = portsQuery.isError || categoriesQuery.isError || companiesQuery.isError
+  const failedLookups = [portsQuery, categoriesQuery, companiesQuery].filter(
+    (query) => query.isError,
+  )
 
   return (
     <Container className={styles.homePage} size="xl" py={{ base: 0, sm: 'sm' }} px={0}>
@@ -563,23 +567,15 @@ function HomePage() {
             Prikazujemo rezultate bez provjere dostupnosti. Odaberite novi početak i kraj termina.
           </Alert>
         )}
-        {lookupsFailed && (
-          <Alert color="red" mt="md" title="Filtre nije moguće učitati" role="alert">
-            <Group justify="space-between" align="center">
-              <Text size="sm">Podatke nije moguće učitati. Pokušajte ponovno.</Text>
-              <Button
-                size="xs"
-                variant="light"
-                onClick={() => {
-                  void portsQuery.refetch()
-                  void categoriesQuery.refetch()
-                  void companiesQuery.refetch()
-                }}
-              >
-                Pokušaj ponovno
-              </Button>
-            </Group>
-          </Alert>
+        {failedLookups.length > 0 && (
+          <LoadError
+            title="Filtre nije moguće učitati"
+            message="Ponovno učitajte podatke za odabir filtara."
+            pending={failedLookups.some((query) => query.isFetching)}
+            retry={() => {
+              for (const query of failedLookups) void query.refetch()
+            }}
+          />
         )}
 
         <section aria-labelledby="search-results-title">
@@ -629,34 +625,19 @@ function HomePage() {
 
           {!availabilityPaused &&
             (vesselsQuery.isPending || (vesselsQuery.isFetching && !results)) && (
-              <div className={styles.loading} role="status" aria-live="polite">
-                <Text c="dimmed">Učitavanje rezultata…</Text>
-                <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} aria-hidden="true">
-                  {Array.from({ length: 6 }, (_, index) => (
-                    <Paper key={index} p="sm" withBorder>
-                      <Skeleton height={150} />
-                      <Skeleton height={18} mt="md" width="65%" />
-                      <Skeleton height={14} mt="sm" />
-                      <Skeleton height={14} mt="xs" width="45%" />
-                    </Paper>
-                  ))}
-                </SimpleGrid>
-              </div>
+              <VesselListSkeleton count={6} />
             )}
 
           {vesselsQuery.isError && !vesselsQuery.isFetching && !availabilityPaused && !results && (
-            <Alert color="red" title="Pretraga nije uspjela" role="alert">
-              <Group justify="space-between" align="center">
-                <Text size="sm">
-                  {vesselsQuery.error instanceof ApiError && vesselsQuery.error.status === 400
-                    ? 'Provjerite odabrane filtre pa ponovno pokrenite pretragu.'
-                    : 'Podatke nije moguće učitati. Pokušajte ponovno kasnije.'}
-                </Text>
-                <Button size="xs" variant="light" onClick={() => void vesselsQuery.refetch()}>
-                  Pokušaj ponovno
-                </Button>
-              </Group>
-            </Alert>
+            <LoadError
+              title="Pretraga nije uspjela"
+              message={
+                vesselsQuery.error instanceof ApiError && vesselsQuery.error.status === 400
+                  ? 'Provjerite odabrane filtre pa ponovno pokrenite pretragu.'
+                  : undefined
+              }
+              retry={vesselsQuery.refetch}
+            />
           )}
 
           {results?.count === 0 && (

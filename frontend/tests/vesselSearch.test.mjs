@@ -387,3 +387,79 @@ test('Zagreb midnight expires an applied period and keeps the remaining filters'
   assert(await day(p, '2027-06-12').isDisabled())
   assert(await day(p, '2027-06-13').isEnabled())
 })
+
+test('retrying a failed filter only reloads that lookup and keeps the catalogue usable', async (t) => {
+  let recover = false
+  const p = await setup(t, {
+    '/api/ports/': (send) => (recover ? send([vessel(5).home_port]) : send({}, 503)),
+    [api]: (send) => send(list(813)),
+  })
+  await p.setViewportSize({ width: 320, height: 720 })
+  await p.goto('/')
+  await card(p, 813).waitFor()
+  const warning = p.getByRole('alert').filter({ hasText: 'Filtre nije moguće učitati' })
+  // Wait for the default automatic retries before triggering a manual retry.
+  await warning.waitFor({ timeout: 15000 })
+  const retry = button(warning, 'Pokušaj ponovno')
+  assert.ok((await retry.boundingBox()).height >= 44)
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  const requests = []
+  p.on('request', (request) => {
+    const { pathname } = new URL(request.url())
+    if (['/api/ports/', '/api/categories/', '/api/companies/', api].includes(pathname)) {
+      requests.push(pathname)
+    }
+  })
+  recover = true
+  const response = p.waitForResponse('**/api/ports/')
+  await retry.press('Enter')
+  await warning.waitFor({ state: 'detached' })
+  await response
+  assert.deepEqual(requests, ['/api/ports/'])
+  assert.ok(await card(p, 813).isVisible())
+})
+
+for (const path of ['/', '/tvrtke/5']) {
+  test('the vessel list announces loading until results arrive on ' + path, async (t) => {
+    const gate = Promise.withResolvers()
+    const p = await setup(t, {
+      [api]: async (send) => {
+        await gate.promise
+        return send(list(813))
+      },
+    })
+    await p.goto(path)
+    const loading = p.getByRole('status').filter({ hasText: 'Učitavanje rezultata' })
+    try {
+      await loading.waitFor()
+      assert.equal(await card(p, 813).count(), 0)
+    } finally {
+      gate.resolve()
+    }
+    await card(p, 813).waitFor()
+    assert.equal(await loading.count(), 0)
+  })
+}
+
+test('retry on a company profile recovers the failed section without losing company data', async (t) => {
+  let profileFailed = true
+  let fleetFailed = true
+  const p = await setup(t, {
+    '/api/companies/5/': (send) =>
+      profileFailed ? send({}, 503) : send({ ...vessel(5).company, address: 'Split' }),
+    [api]: (send) => (fleetFailed ? send({}, 503) : send(list(813))),
+  })
+  await p.goto('/tvrtke/5')
+  const retry = button(p.getByRole('alert'), 'Pokušaj ponovno')
+  await retry.waitFor()
+  profileFailed = false
+  await retry.click()
+  const heading = p.getByRole('heading', { name: 'Tvrtka 5' })
+  await heading.waitFor()
+  await retry.waitFor()
+  fleetFailed = false
+  await retry.click()
+  await card(p, 813).waitFor()
+  assert.ok(await heading.isVisible())
+  assert.equal(await retry.count(), 0)
+})

@@ -26,7 +26,7 @@ import {
 } from '../../api/reservations'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
-import { LoadError } from '../public/LoadError'
+import { LoadError } from '../../components/LoadError'
 import { ReservationBadge } from './ReservationBadge'
 
 const statuses = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
