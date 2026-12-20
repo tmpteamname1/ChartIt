@@ -201,9 +201,6 @@ export default function MyReservationsPage() {
                 value={page}
                 onChange={(page) => setParams(toQueryString({ status, page }))}
                 getItemProps={(page) => ({ 'aria-label': `Stranica ${page}` })}
-                getControlProps={(control) => ({
-                  'aria-label': control === 'previous' ? 'Prethodna stranica' : 'Sljedeća stranica',
-                })}
               />
             )}
           </>

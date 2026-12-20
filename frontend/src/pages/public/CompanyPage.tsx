@@ -26,13 +26,6 @@ import styles from './CompanyPage.module.css'
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
-const paginationLabels = {
-  first: 'Prva stranica',
-  previous: 'Prethodna stranica',
-  next: 'Sljedeća stranica',
-  last: 'Zadnja stranica',
-}
-
 function CompanyVessels({ companyId }: { companyId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -89,8 +82,6 @@ function CompanyVessels({ companyId }: { companyId: number }) {
                   headingRef.current?.focus({ preventScroll: true })
                   headingRef.current?.scrollIntoView({ block: 'start' })
                 }}
-                getControlProps={(control) => ({ 'aria-label': paginationLabels[control] })}
-                siblings={0}
               />
             </Box>
           )}

@@ -14,6 +14,8 @@ Prije izrade ekrana pogledajte sličan prikaz u [pages](src/pages) i potražite 
 | Sadržaj | `Card` ima obrub i blagu sjenu. Za jednostavnu grupu polja koristite `Stack`. Na uskom zaslonu redak s radnjama postaje kartica.                                            |
 | Tekst   | Pišite na hrvatskom. Koristite [postojeće funkcije](src/utils/format.ts) za datume, kapacitet i eure. Uz boju statusa navedite što se dogodilo i što korisnik može učiniti. |
 
+Za straničenje koristite `Pagination`. Tema već daje hrvatske nazive strelicama. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
+
 Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim nazivima, povećanjem od 200 % i otvorenom tipkovnicom. Na 320 px mora biti moguće dovršiti radnju bez vodoravnog pomicanja stranice. Za galeriju ili široku tablicu ograničite pomicanje na vlastiti okvir.
 
 ## Tri primjera iz aplikacije
@@ -26,7 +28,7 @@ Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim naziv
 <VesselListSkeleton count={3} />
 ```
 
-[Komponenta](src/components/VesselListSkeleton.tsx) čitaču zaslona najavljuje učitavanje samo jednom po prikazu. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
+[Komponenta](src/components/VesselListSkeleton.tsx) ima jednu statusnu poruku za cijeli popis. [Stil teme](src/theme.module.css) isključuje pulsiranje zamjenskih kartica kad je uključeno smanjeno kretanje. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
 
 ### Obrazac
 
@@ -46,7 +48,7 @@ Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno s
 <LoadError retry={query.refetch} pending={query.isFetching} />
 ```
 
-Za konkretniju poruku koristite `title` i `message`. Primjer je [prognoza](src/components/WeatherForecast.tsx), gdje greška ostavlja kalendar dostupnim. Komponenti proslijedite funkciju koja ponavlja samo neuspjeli dohvat. Kod više izvora provjerite i djelomičan uspjeh.
+Za konkretniju poruku koristite `title` i `message`. Primjer je [prognoza](src/components/WeatherForecast.tsx), gdje greška ostavlja kalendar dostupnim. Komponenti proslijedite funkciju koja ponavlja samo neuspjeli dohvat. Kod više izvora provjerite i djelomičan uspjeh. Ako je obrazac u otvorenom dijalogu, poruka i gumb za ponovni pokušaj moraju biti dostupni unutar njega.
 
 ## Provjera izmjene
 

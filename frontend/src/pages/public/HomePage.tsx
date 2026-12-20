@@ -394,6 +394,18 @@ function HomePage() {
     (query) => query.isError,
   )
 
+  const filtersInDialog = mobile && opened
+  const filterError = failedLookups.length > 0 && (
+    <LoadError
+      title="Filtre nije moguće učitati"
+      message="Ponovno učitajte podatke za odabir filtara."
+      pending={failedLookups.some((query) => query.isFetching)}
+      retry={() => {
+        for (const query of failedLookups) void query.refetch()
+      }}
+    />
+  )
+
   return (
     <Container className={styles.homePage} size="xl" py={{ base: 0, sm: 'sm' }} px={0}>
       <Stack gap={mobile ? 'md' : 'lg'}>
@@ -419,6 +431,7 @@ function HomePage() {
           )}
         </header>
         <FilterPanel mobile={mobile} opened={opened} onClose={closeFilters}>
+          {filtersInDialog && filterError}
           <form onSubmit={applyFilters} className={styles.filters}>
             <Grid rowGap={{ base: 'md', sm: 'sm' }}>
               <Grid.Col span={{ base: 12, sm: 6, md: 4 }}>
@@ -567,16 +580,7 @@ function HomePage() {
             Prikazujemo rezultate bez provjere dostupnosti. Odaberite novi početak i kraj termina.
           </Alert>
         )}
-        {failedLookups.length > 0 && (
-          <LoadError
-            title="Filtre nije moguće učitati"
-            message="Ponovno učitajte podatke za odabir filtara."
-            pending={failedLookups.some((query) => query.isFetching)}
-            retry={() => {
-              for (const query of failedLookups) void query.refetch()
-            }}
-          />
-        )}
+        {!filtersInDialog && filterError}
 
         <section aria-labelledby="search-results-title">
           <Stack gap={6} mb="sm">
@@ -672,6 +676,7 @@ function HomePage() {
                     total={pageCount}
                     value={filters.page ?? 1}
                     onChange={updatePage}
+                    role="navigation"
                     aria-label="Stranice rezultata"
                   />
                 </Group>

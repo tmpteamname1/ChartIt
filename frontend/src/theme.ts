@@ -6,9 +6,19 @@ import {
   Input,
   Modal,
   Pagination,
+  Skeleton,
   Table,
   createTheme,
 } from '@mantine/core'
+
+import styles from './theme.module.css'
+
+const paginationLabels = {
+  first: 'Prva stranica',
+  previous: 'Prethodna stranica',
+  next: 'Sljedeća stranica',
+  last: 'Zadnja stranica',
+}
 
 const fontFamily = 'system-ui, "Segoe UI", Roboto, sans-serif'
 
@@ -54,7 +64,14 @@ export const theme = createTheme({
     Card: Card.extend({ defaultProps: { radius: 'md', withBorder: true, shadow: 'xs' } }),
     Table: Table.extend({ defaultProps: { horizontalSpacing: 'sm', verticalSpacing: 'sm' } }),
     Modal: Modal.extend({ defaultProps: { radius: 'md', shadow: 'md', centered: true } }),
-    Pagination: Pagination.extend({ defaultProps: { radius: 'sm', siblings: 0 } }),
+    Skeleton: Skeleton.extend({ classNames: { root: styles.skeleton } }),
+    Pagination: Pagination.extend({
+      defaultProps: {
+        radius: 'sm',
+        siblings: 0,
+        getControlProps: (control) => ({ 'aria-label': paginationLabels[control] }),
+      },
+    }),
   },
 })
 

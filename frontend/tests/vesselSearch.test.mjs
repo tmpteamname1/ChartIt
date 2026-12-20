@@ -400,7 +400,12 @@ test('retrying a failed filter only reloads that lookup and keeps the catalogue 
   const warning = p.getByRole('alert').filter({ hasText: 'Filtre nije moguće učitati' })
   // Wait for the default automatic retries before triggering a manual retry.
   await warning.waitFor({ timeout: 15000 })
-  const retry = button(warning, 'Pokušaj ponovno')
+  await button(p, 'Filtri').click()
+  const dialog = p.getByRole('dialog')
+  const name = dialog.getByLabel('Pretraga po nazivu')
+  await name.fill('Žal')
+  const retry = button(dialog.getByRole('alert'), 'Pokušaj ponovno')
+  await retry.waitFor()
   assert.ok((await retry.boundingBox()).height >= 44)
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
   const requests = []
@@ -415,6 +420,10 @@ test('retrying a failed filter only reloads that lookup and keeps the catalogue 
   await retry.press('Enter')
   await warning.waitFor({ state: 'detached' })
   await response
+  await dialog.getByRole('combobox', { name: 'Polazna luka' }).click()
+  await p.getByRole('option', { name: 'Split' }).click()
+  assert.equal(await name.inputValue(), 'Žal')
+  await button(dialog, 'Zatvori filtre').click()
   assert.deepEqual(requests, ['/api/ports/'])
   assert.ok(await card(p, 813).isVisible())
 })
@@ -428,10 +437,16 @@ for (const path of ['/', '/tvrtke/5']) {
         return send(list(813))
       },
     })
+    await p.emulateMedia({ reducedMotion: 'reduce' })
     await p.goto(path)
     const loading = p.getByRole('status').filter({ hasText: 'Učitavanje rezultata' })
     try {
       await loading.waitFor()
+      const placeholder = loading.locator('.mantine-Skeleton-root').first()
+      assert.equal(
+        await placeholder.evaluate((el) => getComputedStyle(el, '::after').animationName),
+        'none',
+      )
       assert.equal(await card(p, 813).count(), 0)
     } finally {
       gate.resolve()
@@ -462,4 +477,26 @@ test('retry on a company profile recovers the failed section without losing comp
   await card(p, 813).waitFor()
   assert.ok(await heading.isVisible())
   assert.equal(await retry.count(), 0)
+})
+
+test('long vessel names wrap and search pagination has named keyboard controls', async (t) => {
+  const name = 'Ž'.repeat(100)
+  const p = await setup(t, {
+    [api]: (send, params) =>
+      send({
+        ...list(813),
+        count: 21,
+        results: [{ ...vessel(813), name: params.get('page') === '2' ? 'Pučina' : name }],
+      }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto('/')
+  const link = p.getByRole('link', { name, exact: true })
+  await link.waitFor()
+  assert.ok(await link.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const pages = p.getByRole('navigation', { name: 'Stranice rezultata' })
+  await button(pages, 'Sljedeća stranica').press('Enter')
+  await p.getByRole('link', { name: 'Pučina' }).waitFor()
+  await button(pages, 'Prethodna stranica').press('Enter')
+  await link.waitFor()
 })

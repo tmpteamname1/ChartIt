@@ -53,5 +53,6 @@
 }
 
 .content {
+  overflow-wrap: anywhere;
   flex: 1;
 }
