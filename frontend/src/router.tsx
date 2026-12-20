@@ -1,7 +1,9 @@
+import type { ReactElement } from 'react'
 import { createBrowserRouter, Navigate } from 'react-router'
 import RequireRole from './auth/RequireRole'
 import { COMPANY_ROLES } from './auth/roles'
 import AppLayout from './layouts/AppLayout'
+import PageTitle, { CatalogTitle } from './layouts/PageTitle'
 import { ADMIN_NAV, COMPANY_NAV } from './layouts/navigation'
 import CategoriesPage from './pages/admin/CategoriesPage'
 import CompaniesPage from './pages/admin/CompaniesPage'
@@ -29,6 +31,16 @@ import MyReservationDetailsPage from './pages/user/MyReservationDetailsPage'
 import MyReservationsPage from './pages/user/MyReservationsPage'
 import ReservationRequestPage from './pages/user/ReservationRequestPage'
 
+// Render the title inside the protected route so denied visits use the error page title.
+function page(title: string | ReactElement, element: ReactElement) {
+  return (
+    <>
+      {typeof title === 'string' ? <PageTitle title={title} /> : title}
+      {element}
+    </>
+  )
+}
+
 // Routes follow the route map in docs/4-Arhitektura-i-oblikovanje.md (4.8).
 // /admin belongs to Django, so platform administration lives under /administracija.
 export const router = createBrowserRouter([
@@ -39,16 +51,28 @@ export const router = createBrowserRouter([
         // Public and user parts
         element: <AppLayout />,
         children: [
-          { index: true, element: <HomePage /> },
-          { path: 'plovila/:id', element: <VesselDetailsPage /> },
-          { path: 'tvrtke/:id', element: <CompanyPage /> },
-          { path: 'prijava', element: <LoginPage /> },
+          { index: true, element: page('Pretraga plovila', <HomePage />) },
+          {
+            path: 'plovila/:id',
+            element: page(<CatalogTitle kind="vessel" />, <VesselDetailsPage />),
+          },
+          { path: 'tvrtke/:id', element: page(<CatalogTitle kind="company" />, <CompanyPage />) },
+          { path: 'prijava', element: page('Prijava', <LoginPage />) },
           {
             element: <RequireRole roles={['KORISNIK']} />,
             children: [
-              { path: 'plovila/:id/rezervacija', element: <ReservationRequestPage /> },
-              { path: 'moje-rezervacije', element: <MyReservationsPage /> },
-              { path: 'moje-rezervacije/:id', element: <MyReservationDetailsPage /> },
+              {
+                path: 'plovila/:id/rezervacija',
+                element: page('Zahtjev za rezervaciju', <ReservationRequestPage />),
+              },
+              {
+                path: 'moje-rezervacije',
+                element: page('Moje rezervacije', <MyReservationsPage />),
+              },
+              {
+                path: 'moje-rezervacije/:id',
+                element: page('Detalji rezervacije', <MyReservationDetailsPage />),
+              },
             ],
           },
           { path: '*', element: <NotFoundPage /> },
@@ -62,21 +86,33 @@ export const router = createBrowserRouter([
             element: <RequireRole roles={COMPANY_ROLES} />,
             children: [
               { index: true, element: <Navigate to="zahtjevi" replace /> },
-              { path: 'zahtjevi', element: <RequestsPage /> },
-              { path: 'raspored', element: <SchedulePage /> },
-              { path: 'rezervacije', element: <CompanyReservationsPage /> },
-              { path: 'rezervacije/:id', element: <CompanyReservationDetailsPage /> },
+              { path: 'zahtjevi', element: page('Zahtjevi za rezervaciju', <RequestsPage />) },
+              {
+                path: 'raspored',
+                element: page('Raspored preuzimanja i povrata', <SchedulePage />),
+              },
+              {
+                path: 'rezervacije',
+                element: page('Rezervacije tvrtke', <CompanyReservationsPage />),
+              },
+              {
+                path: 'rezervacije/:id',
+                element: page('Detalji rezervacije', <CompanyReservationDetailsPage />),
+              },
               {
                 element: <RequireRole roles={['VLASNIK']} />,
                 children: [
-                  { path: 'flota', element: <FleetRoute /> },
-                  { path: 'flota/novo', element: <VesselFormPage /> },
-                  { path: 'flota/:id', element: <VesselFormPage /> },
-                  { path: 'flota/:id/nedostupnost', element: <UnavailabilityPage /> },
-                  { path: 'usluge', element: <ServicesPage /> },
-                  { path: 'djelatnici', element: <EmployeesPage /> },
-                  { path: 'podaci', element: <CompanyProfilePage /> },
-                  { path: 'statistika', element: <StatisticsPage /> },
+                  { path: 'flota', element: page('Flota', <FleetRoute />) },
+                  { path: 'flota/novo', element: page('Novo plovilo', <VesselFormPage />) },
+                  { path: 'flota/:id', element: page('Plovilo', <VesselFormPage />) },
+                  {
+                    path: 'flota/:id/nedostupnost',
+                    element: page('Nedostupnost plovila', <UnavailabilityPage />),
+                  },
+                  { path: 'usluge', element: page('Dodatne usluge', <ServicesPage />) },
+                  { path: 'djelatnici', element: page('Djelatnici', <EmployeesPage />) },
+                  { path: 'podaci', element: page('Podaci o tvrtki', <CompanyProfilePage />) },
+                  { path: 'statistika', element: page('Statistika', <StatisticsPage />) },
                 ],
               },
               { path: '*', element: <NotFoundPage /> },
@@ -92,12 +128,12 @@ export const router = createBrowserRouter([
             element: <RequireRole roles={['ADMINISTRATOR']} />,
             children: [
               { index: true, element: <Navigate to="tvrtke" replace /> },
-              { path: 'tvrtke', element: <CompaniesPage /> },
-              { path: 'tvrtke/nova', element: <CompanyFormPage /> },
-              { path: 'tvrtke/:id', element: <CompanyFormPage /> },
-              { path: 'korisnici', element: <UsersPage /> },
-              { path: 'kategorije', element: <CategoriesPage /> },
-              { path: 'luke', element: <PortsPage /> },
+              { path: 'tvrtke', element: page('Tvrtke', <CompaniesPage />) },
+              { path: 'tvrtke/nova', element: page('Nova tvrtka', <CompanyFormPage />) },
+              { path: 'tvrtke/:id', element: page('Tvrtka', <CompanyFormPage />) },
+              { path: 'korisnici', element: page('Korisnici', <UsersPage />) },
+              { path: 'kategorije', element: page('Kategorije plovila', <CategoriesPage />) },
+              { path: 'luke', element: page('Luke', <PortsPage />) },
               { path: '*', element: <NotFoundPage /> },
             ],
           },

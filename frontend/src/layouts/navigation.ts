@@ -63,7 +63,8 @@ export function visibleFor(items: NavItem[], role: Role | undefined) {
   return items.filter((item) => !item.roles || (role !== undefined && item.roles.includes(role)))
 }
 
-export function isActive(pathname: string, to: string) {
-  if (to === '/') return pathname === '/'
-  return pathname === to || pathname.startsWith(`${to}/`)
+export function currentLink(pathname: string, to: string) {
+  if (pathname === to) return 'page'
+  if (to !== '/' && pathname.startsWith(`${to}/`)) return 'location'
+  return undefined
 }

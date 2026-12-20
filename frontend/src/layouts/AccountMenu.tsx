@@ -1,55 +1,85 @@
-import { Avatar, Button, Group, Menu, Text, UnstyledButton } from '@mantine/core'
-import { IconLogout } from '@tabler/icons-react'
-import { Link, useNavigate } from 'react-router'
+import { Avatar, Button, Group, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
+import { IconChevronDown, IconLogout } from '@tabler/icons-react'
+import { useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_LABELS } from '../auth/roles'
 
 function AccountMenu() {
   const { status, user, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [pending, setPending] = useState(false)
 
   // Nothing until the login state is known, so "Prijava" never flashes for a logged-in user.
   if (status === 'loading') return null
 
   if (!user) {
+    const onLoginPage = location.pathname === '/prijava'
     return (
-      <Button component={Link} to="/prijava" variant="default">
+      <Button
+        component={Link}
+        to="/prijava"
+        state={onLoginPage ? location.state : null}
+        aria-current={onLoginPage ? 'page' : undefined}
+        variant="default"
+      >
         Prijava
       </Button>
     )
   }
 
   const onLogout = async () => {
+    if (pending) return
+    setPending(true)
+    let logoutFailed = false
     try {
       await logout()
-    } catch (err) {
-      // The browser state is cleared anyway (AuthProvider).
-      console.error(err)
+    } catch {
+      // AuthProvider cleared local data, but the server session may still be active.
+      logoutFailed = true
+    } finally {
+      setPending(false)
     }
-    navigate('/')
+    // Leave the protected route before its anonymous redirect can take over.
+    void navigate('/', { replace: true, flushSync: true, state: { logoutFailed } })
   }
 
   return (
-    <Menu position="bottom-end" width={200}>
+    <Menu position="bottom-end" width={240}>
       <Menu.Target>
-        <UnstyledButton aria-label="Izbornik računa">
-          <Group gap="xs" wrap="nowrap">
-            <Text size="sm" fw={500} visibleFrom="sm" truncate maw={180}>
-              {user.name}
-            </Text>
-            <Avatar name={user.name} color="initials" />
+        <UnstyledButton
+          aria-label="Izbornik računa"
+          mih={44}
+          miw={44}
+          disabled={pending}
+          aria-busy={pending}
+        >
+          <Group gap="xs" wrap="nowrap" justify="center">
+            <Avatar name={user.name} color="blue" aria-hidden />
+            <Stack gap={0} visibleFrom="sm" maw={180}>
+              <Text size="sm" fw={600} truncate>
+                {user.name}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {ROLE_LABELS[user.role]}
+              </Text>
+            </Stack>
+            <IconChevronDown size={16} aria-hidden />
           </Group>
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>
-          <Text size="sm" fw={500} c="bright" truncate>
+          <Text size="sm" fw={600} c="dark" style={{ overflowWrap: 'anywhere' }}>
             {user.name}
           </Text>
-          <Text size="xs">{ROLE_LABELS[user.role]}</Text>
+          <Text size="xs" c="dimmed">
+            {ROLE_LABELS[user.role]}
+          </Text>
         </Menu.Label>
         <Menu.Divider />
-        <Menu.Item leftSection={<IconLogout size={16} />} onClick={onLogout}>
+        <Menu.Item mih={44} leftSection={<IconLogout size={18} aria-hidden />} onClick={onLogout}>
           Odjava
         </Menu.Item>
       </Menu.Dropdown>

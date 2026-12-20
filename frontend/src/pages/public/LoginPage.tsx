@@ -1,4 +1,4 @@
-import { Alert, Button, Select, Stack, Title } from '@mantine/core'
+import { Alert, Button, Card, Divider, Select, Stack, Text, Title } from '@mantine/core'
 import { IconAlertCircle, IconBrandGoogle } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { Navigate, useLocation, useSearchParams } from 'react-router'
@@ -12,37 +12,43 @@ import PageLoader from '../../components/PageLoader'
 function TestLoginSelect() {
   const { loginAsTestUser } = useAuth()
   const [users, setUsers] = useState<TestUser[]>([])
+  const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
     getTestUsers(controller.signal)
       .then((data) =>
-        data.length
-          ? setUsers(data)
-          : setError('Nema testnih korisnika. Pokrenite python manage.py seed_test_users.'),
+        data.length ? setUsers(data) : setError('Trenutačno nema računa za testnu prijavu.'),
       )
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError('Testna prijava nije uključena na poslužitelju.')
+        if (controller.signal.aborted) return
+        setError('Ne možemo učitati testne račune. Pokušajte ponovno učitati stranicu.')
         console.error(err)
       })
     return () => controller.abort()
   }, [])
 
   const onChange = async (username: string | null) => {
-    if (!username) return
+    if (!username || pending) return
+    setPending(true)
+    setError(null)
     try {
       await loginAsTestUser(username)
     } catch (err) {
-      setError('Prijava nije uspjela.')
+      setPending(false)
+      setError('Prijava nije uspjela. Pokušajte ponovno.')
       console.error(err)
     }
   }
 
   return (
     <Select
-      w={320}
-      label="Prijavi se kao..."
+      w="100%"
+      label="Testna prijava"
+      disabled={pending || users.length === 0}
+      value={null}
+      aria-busy={pending}
       placeholder="Testni korisnik"
       data={users.map((user) => ({
         value: user.username,
@@ -88,27 +94,41 @@ function LoginPage() {
   if (user) return <Navigate to={from ?? HOME_BY_ROLE[user.role]} replace />
 
   return (
-    <Stack align="flex-start">
-      <Title order={1}>Prijava</Title>
-      {errorMessage && (
-        <Alert color="red" icon={<IconAlertCircle />} role="alert" maw={480}>
-          {errorMessage}
-        </Alert>
-      )}
-      {/* After an error this button is the retry. */}
-      <Button
-        leftSection={<IconBrandGoogle size={18} />}
-        loading={redirecting}
-        onClick={() => {
-          setRedirecting(true)
-          // Without a protected page to return to, the login page sends the user to their home.
-          startGoogleLogin(from ?? '/prijava')
-        }}
-      >
-        Prijava putem Googlea
-      </Button>
-      {TEST_LOGIN_ENABLED && <TestLoginSelect />}
-    </Stack>
+    <Card maw={440} mx="auto" mt={{ base: 'xs', sm: 'xl' }} p={{ base: 'md', sm: 'lg' }}>
+      <Stack>
+        <Stack gap="xs">
+          <Title order={1}>Prijava</Title>
+          <Text c="dimmed" size="sm">
+            {from
+              ? 'Nakon prijave vratit ćete se na traženu stranicu.'
+              : 'Prijavite se Google računom za pristup svojim rezervacijama ili upravljanju plovilima.'}
+          </Text>
+        </Stack>
+        {errorMessage && (
+          <Alert color="red" icon={<IconAlertCircle aria-hidden />} role="alert">
+            {errorMessage}
+          </Alert>
+        )}
+        {/* After an error this button is the retry. */}
+        <Button
+          leftSection={<IconBrandGoogle size={18} />}
+          loading={redirecting}
+          onClick={() => {
+            setRedirecting(true)
+            // Without a protected page to return to, the login page sends the user to their home.
+            startGoogleLogin(from ?? '/prijava')
+          }}
+        >
+          Prijava putem Googlea
+        </Button>
+        {TEST_LOGIN_ENABLED && (
+          <>
+            <Divider />
+            <TestLoginSelect />
+          </>
+        )}
+      </Stack>
+    </Card>
   )
 }
 
