@@ -1,7 +1,7 @@
 import { Anchor, Paper, Skeleton, Stack, Text, Title, VisuallyHidden } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { getWeather, weatherKeys, type WeatherDay, type WeatherPeriod } from '../api/weather'
-import { LoadError } from '../pages/public/LoadError'
+import { LoadError } from './LoadError'
 import { todayInZagreb } from '../utils/rentalPeriod'
 import styles from './WeatherForecast.module.css'
 

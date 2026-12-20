@@ -49,9 +49,10 @@
   align-items: center;
   justify-content: center;
   gap: var(--mantine-spacing-xs);
-  color: var(--mantine-color-gray-6);
+  color: var(--mantine-color-dimmed);
 }
 
 .content {
+  overflow-wrap: anywhere;
   flex: 1;
 }

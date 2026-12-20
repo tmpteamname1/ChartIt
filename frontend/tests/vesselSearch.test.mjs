@@ -387,3 +387,174 @@ test('Zagreb midnight expires an applied period and keeps the remaining filters'
   assert(await day(p, '2027-06-12').isDisabled())
   assert(await day(p, '2027-06-13').isEnabled())
 })
+
+test('retrying a failed filter only reloads that lookup and keeps the catalogue usable', async (t) => {
+  let recover = false
+  const p = await setup(t, {
+    '/api/ports/': (send) => (recover ? send([vessel(5).home_port]) : send({}, 503)),
+    [api]: (send) => send(list(813)),
+  })
+  await p.setViewportSize({ width: 320, height: 720 })
+  await p.goto('/')
+  await card(p, 813).waitFor()
+  const warning = p.getByRole('alert').filter({ hasText: 'Filtre nije moguće učitati' })
+  // Wait for the default automatic retries before triggering a manual retry.
+  await warning.waitFor({ timeout: 15000 })
+  await button(p, 'Filtri').click()
+  const dialog = p.getByRole('dialog')
+  const name = dialog.getByLabel('Pretraga po nazivu')
+  await name.fill('Žal')
+  const retry = button(dialog.getByRole('alert'), 'Pokušaj ponovno')
+  await retry.waitFor()
+  assert.ok((await retry.boundingBox()).height >= 44)
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  const requests = []
+  p.on('request', (request) => {
+    const { pathname } = new URL(request.url())
+    if (['/api/ports/', '/api/categories/', '/api/companies/', api].includes(pathname)) {
+      requests.push(pathname)
+    }
+  })
+  recover = true
+  const response = p.waitForResponse('**/api/ports/')
+  await retry.press('Enter')
+  await warning.waitFor({ state: 'detached' })
+  await response
+  await dialog.getByRole('combobox', { name: 'Polazna luka' }).click()
+  await p.getByRole('option', { name: 'Split' }).click()
+  assert.equal(await name.inputValue(), 'Žal')
+  await button(dialog, 'Zatvori filtre').click()
+  assert.deepEqual(requests, ['/api/ports/'])
+  assert.ok(await card(p, 813).isVisible())
+})
+
+for (const path of ['/', '/tvrtke/5']) {
+  test('the vessel list announces loading until results arrive on ' + path, async (t) => {
+    const gate = Promise.withResolvers()
+    const p = await setup(t, {
+      [api]: async (send) => {
+        await gate.promise
+        return send(list(813))
+      },
+    })
+    await p.emulateMedia({ reducedMotion: 'reduce' })
+    await p.goto(path)
+    const loading = p.getByRole('status').filter({ hasText: 'Učitavanje rezultata' })
+    try {
+      await loading.waitFor()
+      const placeholder = loading.locator('.mantine-Skeleton-root').first()
+      assert.equal(
+        await placeholder.evaluate((el) => getComputedStyle(el, '::after').animationName),
+        'none',
+      )
+      assert.equal(await card(p, 813).count(), 0)
+    } finally {
+      gate.resolve()
+    }
+    await card(p, 813).waitFor()
+    assert.equal(await loading.count(), 0)
+  })
+}
+
+test('retry on a company profile recovers the failed section without losing company data', async (t) => {
+  let profileFailed = true
+  let fleetFailed = true
+  const p = await setup(t, {
+    '/api/companies/5/': (send) =>
+      profileFailed ? send({}, 503) : send({ ...vessel(5).company, address: 'Split' }),
+    [api]: (send) => (fleetFailed ? send({}, 503) : send(list(813))),
+  })
+  await p.setViewportSize({ width: 1600, height: 900 })
+  await p.goto('/tvrtke/5')
+  const retry = button(p.getByRole('alert'), 'Pokušaj ponovno')
+  await retry.waitFor()
+  const errorBox = await p.getByRole('alert').boundingBox()
+  profileFailed = false
+  await retry.click()
+  const heading = p.getByRole('heading', { name: 'Tvrtka 5' })
+  await heading.waitFor()
+  await retry.waitFor()
+  const profileBox = await p.locator('main dl').boundingBox()
+  assert.equal(errorBox.x, profileBox.x)
+  assert.equal(errorBox.width, profileBox.width)
+  fleetFailed = false
+  await retry.click()
+  await card(p, 813).waitFor()
+  assert.ok(await heading.isVisible())
+  assert.equal(await retry.count(), 0)
+})
+
+test('long vessel names wrap and search pagination has named keyboard controls', async (t) => {
+  const name = 'Ž'.repeat(100)
+  const p = await setup(t, {
+    [api]: (send, params) =>
+      send({
+        ...list(813),
+        count: 21,
+        results: [{ ...vessel(813), name: params.get('page') === '2' ? 'Pučina' : name }],
+      }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto('/')
+  const link = p.getByRole('link', { name, exact: true })
+  await link.waitFor()
+  assert.ok(await link.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const pages = p.getByRole('navigation', { name: 'Stranice rezultata' })
+  await button(pages, 'Sljedeća stranica').press('Enter')
+  await p.getByRole('link', { name: 'Pučina' }).waitFor()
+  await button(pages, 'Prethodna stranica').press('Enter')
+  await link.waitFor()
+})
+
+test('a late filter error leaves the focused mobile search field above the sticky actions', async (t) => {
+  const gate = Promise.withResolvers()
+  const p = await setup(t, {
+    '/api/ports/': async (send) => {
+      await gate.promise
+      return send({}, 503)
+    },
+  })
+  await p.setViewportSize({ width: 320, height: 480 })
+  await p.goto('/')
+  const dialog = p.getByRole('dialog')
+  const name = dialog.getByLabel('Pretraga po nazivu')
+  try {
+    await button(p, 'Filtri').click()
+    await name.fill('Mar')
+  } finally {
+    gate.resolve()
+  }
+  await dialog.getByRole('alert').waitFor({ timeout: 15000 })
+  assert.equal(await name.inputValue(), 'Mar')
+  assert.ok(await name.evaluate((el) => el === document.activeElement))
+  const alert = await dialog.getByRole('alert').boundingBox()
+  const form = await dialog.locator('form').boundingBox()
+  assert.ok(form.y >= alert.y + alert.height + 16)
+  const field = await name.boundingBox()
+  const header = await dialog.locator('.mantine-Modal-header').boundingBox()
+  const actions = await button(dialog, 'Primijeni filtre').locator('..').boundingBox()
+  assert.ok(
+    field.y >= header.y + header.height && field.y + field.height <= actions.y,
+    JSON.stringify({ header, field, actions }),
+  )
+})
+
+test('vessel pagination restores adjacent pages at the tablet breakpoint', async (t) => {
+  const p = await setup(t, {
+    [api]: (send) => send({ ...list(813), count: 200 }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto('/?page=5')
+  const pages = p.getByRole('navigation', { name: 'Stranice rezultata' })
+  const number = (name) => pages.getByRole('button', { name, exact: true })
+  await number('5').waitFor()
+  assert.equal(await number('4').count(), 0)
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  await p.setViewportSize({ width: 768, height: 640 })
+  await number('4').waitFor()
+  await number('6').waitFor()
+  await p.setViewportSize({ width: 767, height: 640 })
+  await number('6').waitFor({ state: 'detached' })
+  assert.ok(await number('5').isVisible())
+  assert.equal(new URL(p.url()).searchParams.get('page'), '5')
+})

@@ -1,0 +1,57 @@
+# Sustav dizajna ChartIta
+
+Prije izrade ekrana pogledajte sličan prikaz u [pages](src/pages) i potražite postojeće rješenje u [components](src/components). Primjerice, iz mape `frontend/` naredbom `git grep -n LoadError -- src` pronaći ćete definiciju i sva mjesta uporabe. Za raspored jednog ekrana koristite njegov CSS modul. Zajedničku komponentu izdvojite kad se isti prikaz i ponašanje ponavljaju na više mjesta.
+
+## Tema i raspored
+
+[Mantine temu](src/theme.ts) i boje teksta i podloge učitava [MantineProvider](src/main.tsx). Tu mijenjajte zajedničke vrijednosti. Na ekranu koristite Mantine svojstva, a u CSS modulima varijable poput `var(--mantine-spacing-md)` i `var(--mantine-radius-sm)`.
+
+| Element | Preporuka                                                                                                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Naslovi | Jedan `Title order={1}` za stranicu, `order={2}` za cjeline. Za manji izgled zadržite redoslijed i promijenite `size`.                                                      |
+| Razmaci | `xs` za povezane podatke, `md` za sadržaj kartice, `lg` između cjelina.                                                                                                     |
+| Radnje  | Ispunjeni plavi gumb za glavnu radnju, `variant="light"` ili `"subtle"` za sporednu. Destruktivnu radnju označite jasnim glagolom i `color="red"`.                          |
+| Sadržaj | `Card` ima obrub i blagu sjenu. Za jednostavnu grupu polja koristite `Stack`. Na uskom zaslonu redak s radnjama postaje kartica.                                            |
+| Tekst   | Pišite na hrvatskom. Koristite [postojeće funkcije](src/utils/format.ts) za datume, kapacitet i eure. Uz boju statusa navedite što se dogodilo i što korisnik može učiniti. |
+
+Za popise plovila koristite [VesselPagination](src/components/VesselPagination.tsx). Ispod prijeloma `sm` prikaz je sažet, a na širim zaslonima uz trenutačnu stranicu prikazuju se i susjedne. Za ostale popise koristite Mantine `Pagination`. Tema već daje hrvatske nazive strelicama. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
+
+Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim nazivima, povećanjem od 200 % i otvorenom tipkovnicom. Na 320 px mora biti moguće dovršiti radnju bez vodoravnog pomicanja stranice. Za galeriju ili široku tablicu ograničite pomicanje na vlastiti okvir.
+
+## Tri primjera iz aplikacije
+
+### Popis plovila
+
+[Pretraga](src/pages/public/HomePage.tsx) i [profil tvrtke](src/pages/public/CompanyPage.tsx) koriste isti prikaz dok čekaju prve rezultate. Broj mjesta prilagodite popisu.
+
+```tsx
+<VesselListSkeleton count={3} />
+```
+
+[Komponenta](src/components/VesselListSkeleton.tsx) ima jednu statusnu poruku za cijeli popis. [Stil teme](src/theme.module.css) isključuje pulsiranje zamjenskih kartica kad je uključeno smanjeno kretanje. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
+
+### Obrazac
+
+U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vidljiv i nakon unosa.
+
+```tsx
+<TextInput name="name" label="Naziv" required error={fieldErrors.name} />
+```
+
+Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
+
+### Detalji i oporavak
+
+[Detalji plovila](src/pages/public/VesselDetailsPage.tsx) prikazuju [LoadError](src/components/LoadError.tsx) uz podatke koji nedostaju.
+
+```tsx
+<LoadError retry={query.refetch} pending={query.isFetching} />
+```
+
+Za konkretniju poruku koristite `title` i `message`. Primjer je [prognoza](src/components/WeatherForecast.tsx), gdje greška ostavlja kalendar dostupnim. Komponenti proslijedite funkciju koja ponavlja samo neuspjeli dohvat. Kod više izvora provjerite i djelomičan uspjeh. Ako je obrazac u otvorenom dijalogu, poruka i gumb za ponovni pokušaj moraju biti dostupni unutar njega.
+
+## Provjera izmjene
+
+Pronađite sve korisnike izmijenjene komponente i provjerite ih mišem i tipkovnicom. Provjerite vidljiv fokus, kontrast, smanjeno kretanje, učitavanje, prazan rezultat, pogrešku i oporavak. Dodajte test za promijenjeno ponašanje i ažurirajte primjere ako se mijenja način uporabe.
+
+Iz mape `frontend/` pokrenite `npm run lint`, `npm run format:check`, `npm test` i `npm run build`. Za prvo pokretanje testova instalirajte Chromium naredbom `npx playwright install --only-shell chromium`. U PR-u navedite provjerene širine, priložite snimke i razdvojite provjere sa stvarnim i simuliranim podacima.
