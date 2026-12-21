@@ -356,6 +356,98 @@ test('quote is authoritative when the service price changes', async (t) => {
   await p.getByText(/195,00/).waitFor()
   assert.equal(await p.getByText(/35,00/).count(), 0)
   await p.getByText(/45,00/).nth(1).waitFor()
+  const warning = p.getByText(/Cijena se promijenila/)
+  assert(await warning.isVisible())
+  const gate = Promise.withResolvers()
+  await p.route(
+    '**/api/reservation-quotes/**',
+    async (route) => {
+      await gate.promise
+      await route.fallback()
+    },
+    { times: 1 },
+  )
+  await refresh(p)
+  await p.getByText('Provjeravamo termin i cijenu…').waitFor()
+  assert(await warning.isVisible())
+  assert.equal(await p.getByText('Ukupno').count(), 0)
+  gate.resolve()
+  await total(p)
+  assert(await warning.isVisible())
+  await p.getByRole('checkbox').uncheck()
+  await total(p)
+  assert.equal(await warning.count(), 0)
+})
+
+test('reconnecting with a matching new catalogue and quote warns until dates change', async (t) => {
+  let price = '150.00'
+  const p = await setup(t, {
+    '/api/vessels/5/': (send) => send({ ...vessel(5), daily_price: price }),
+    '/api/reservation-quotes/': (send) =>
+      send({
+        available: true,
+        days: 1,
+        daily_price: price,
+        services_total: '0.00',
+        total: price,
+      }),
+  })
+  await p.goto(detail + dates)
+  await total(p)
+  const warning = p.getByText(/Cijena se promijenila/)
+  assert.equal(await warning.count(), 0)
+  await p.context().setOffline(true)
+  await p.getByText(/Nema internetske veze/).waitFor()
+  price = '210.00'
+  await p.context().setOffline(false)
+  await p
+    .getByText(/210,00/)
+    .nth(2)
+    .waitFor()
+  assert(await warning.isVisible())
+  await day(p, 17).click()
+  await day(p, 18).click()
+  await total(p)
+  assert.equal(await warning.count(), 0)
+})
+
+test('a price warning does not carry over after continuing to the request form', async (t) => {
+  let price = '35.00'
+  const p = await setup(t, {
+    '/api/auth/me/': (send) =>
+      send({
+        id: 1,
+        first_name: 'Test',
+        last_name: 'Korisnik',
+        email: 'test@example.com',
+        role: 'KORISNIK',
+      }),
+    '/api/vessels/5/services/': (send) => send([{ ...service, price }]),
+    '/api/reservation-quotes/': (send, params) =>
+      send({
+        available: true,
+        days: 1,
+        daily_price: '150.00',
+        services_total: params.has('services') ? price : '0.00',
+        total: params.has('services') ? (150 + Number(price)).toFixed(2) : '150.00',
+      }),
+  })
+  await p.goto(detail + dates)
+  await total(p)
+  await p.getByRole('checkbox').check()
+  await p.getByText(/185,00/).waitFor()
+  const warning = p.getByText(/Cijena se promijenila/)
+  assert.equal(await warning.count(), 0)
+  price = '25.00'
+  await refresh(p)
+  await p.getByText(/175,00/).waitFor()
+  await warning.waitFor()
+  await action(p).click()
+  await p.waitForURL(origin + detail + '/rezervacija')
+  await p.getByText(/Ukupno 175,00/).waitFor()
+  await p.goBack()
+  await p.getByText(/175,00/).waitFor()
+  assert.equal(await warning.count(), 0)
 })
 
 test('out-of-window dates remain visible and require an available quote', async (t) => {

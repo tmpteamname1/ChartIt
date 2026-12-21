@@ -28,6 +28,19 @@ import {
 import { LoadError } from '../../components/LoadError'
 import styles from './VesselDetailsPage.module.css'
 
+// Keep the last displayed quote through reconnects and background refreshes.
+// A catalogue refresh can remove a mismatch before the user reads the notice.
+function usePriceChange(selection: string, quote: Quote | undefined, mismatch: boolean) {
+  const price = quote && [quote.daily_price, quote.services_total, quote.total].map(cents).join('/')
+  const [last, setLast] = useState({ selection, price, changed: mismatch })
+  if (selection !== last.selection) {
+    setLast({ selection, price, changed: mismatch })
+  } else if (price && !last.changed && (mismatch || price !== last.price)) {
+    setLast({ selection, price, changed: mismatch || last.price !== undefined })
+  }
+  return last.changed
+}
+
 function PriceEstimate({ quote, services }: { quote: Quote; services: VesselService[] }) {
   return (
     <Stack gap="xs">
@@ -137,6 +150,11 @@ export function VesselRental({
   const periodError =
     otherErrors || (invalid && !serviceError ? 'Provjerite odabrane datume i usluge.' : '')
   const stalePrices = available && !servicePricesMatch(quote.data, selected)
+  const priceChanged = usePriceChange(
+    JSON.stringify(reservationKeys.quote(request)),
+    available ? quote.data : undefined,
+    stalePrices || (available && cents(dailyPrice) !== cents(quote.data.daily_price)),
+  )
   const refreshServices = services.refetch
 
   // Refresh once per conflicting response. The quote remains authoritative even if the
@@ -294,6 +312,11 @@ export function VesselRental({
             Za procjenu cijene odaberite datum preuzimanja i povrata.
           </Text>
         )}
+        {priceChanged && (
+          <Alert role="status" color="yellow">
+            Cijena se promijenila. Provjerite novu procjenu prije nastavka.
+          </Alert>
+        )}
         {checking && <Skeleton height={190} radius="sm" aria-hidden />}
         {canQuote && !offline && !invalid && (available || quote.isError) && (
           <Stack gap="xs" bg="blue.0" p="sm" bdrs="sm">
@@ -304,14 +327,7 @@ export function VesselRental({
             {quote.isError ? (
               <LoadError retry={quote.refetch} pending={quote.isFetching} />
             ) : (
-              <>
-                {(stalePrices || cents(dailyPrice) !== cents(quote.data.daily_price)) && (
-                  <Text role="status" fw={600}>
-                    Cijena se promijenila. Provjerite novu procjenu prije nastavka.
-                  </Text>
-                )}
-                <PriceEstimate quote={quote.data} services={selected} />
-              </>
+              <PriceEstimate quote={quote.data} services={selected} />
             )}
           </Stack>
         )}
