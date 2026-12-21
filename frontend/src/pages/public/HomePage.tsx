@@ -407,6 +407,8 @@ function HomePage() {
     }
     if (position && fetching) return
     const frame = requestAnimationFrame(() => {
+      // Focus may have moved to another result control since this frame was queued.
+      if (restored.current === key) return
       restored.current = key
       const link = Number.isSafeInteger(position?.id)
         ? section.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
@@ -637,6 +639,10 @@ function HomePage() {
           inert={filtersInDialog}
           tabIndex={-1}
           ref={resultsRef}
+          onFocusCapture={() => {
+            // Moving within the results takes priority over pending focus and scroll restoration.
+            restored.current = key
+          }}
           className={styles.results}
           aria-labelledby="search-results-title"
         >

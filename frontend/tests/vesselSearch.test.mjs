@@ -729,3 +729,30 @@ test('a late results refresh on Back leaves the focused search draft alone', asy
   assert.equal(await field.inputValue(), 'Bonaca')
   assert(await field.evaluate((el) => el === document.activeElement))
 })
+
+test('moving to the next filter before the next paint keeps Enter on that filter', async (t) => {
+  const p = await setup(t)
+  await p.goto('/?people=4&search=Val&ordering=name')
+  await card(p, 5).waitFor()
+  const first = button(p, 'Ukloni broj osoba')
+  const next = button(p, 'Ukloni naziv')
+  // Focus the next button as soon as the first disappears, before the next animation frame.
+  await next.evaluate((nextButton) => {
+    const observer = new MutationObserver(() => {
+      observer.disconnect()
+      nextButton.focus()
+    })
+    observer.observe(nextButton.parentElement, { childList: true })
+  })
+  await first.press('Enter')
+  await first.waitFor({ state: 'detached' })
+  await card(p, 5).waitFor()
+  await p.evaluate(
+    () =>
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
+  assert(await next.evaluate((el) => el === document.activeElement))
+  await p.keyboard.press('Enter')
+  await next.waitFor({ state: 'detached' })
+  assert.equal(p.url(), origin + '/?ordering=name')
+})
