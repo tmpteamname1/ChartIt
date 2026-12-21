@@ -69,7 +69,7 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
 
 function VesselDetailsPage() {
   const { id } = useParams()
-  const { key: locationKey, search } = useLocation()
+  const { key: locationKey, search, state } = useLocation()
   const navigationType = useNavigationType()
   const vesselId = Number(id)
 
@@ -102,7 +102,14 @@ function VesselDetailsPage() {
             ‹ Natrag na tvrtku
           </Anchor>
         ) : (
-          <Anchor component={Link} to={{ pathname: '/', search: results }} py="xs">
+          <Anchor
+            component={Link}
+            to={{ pathname: '/', search: results }}
+            state={
+              fromSearch ? { resultPosition: state?.resultPosition ?? { id: vesselId } } : null
+            }
+            py="xs"
+          >
             {fromSearch ? '‹ Natrag na rezultate' : '‹ Na pretragu'}
           </Anchor>
         )}

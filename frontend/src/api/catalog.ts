@@ -91,9 +91,11 @@ export interface VesselFilters {
   page?: number
 }
 
+export type VesselListParams = VesselFilters & { page_size?: number }
+
 export const catalogKeys = {
   all: ['catalog'] as const,
-  vessels: (filters: VesselFilters) => [...catalogKeys.all, 'vessels', filters] as const,
+  vessels: (filters: VesselListParams) => [...catalogKeys.all, 'vessels', filters] as const,
   vessel: (id: number) => [...catalogKeys.all, 'vessel', id] as const,
   categories: () => [...catalogKeys.all, 'categories'] as const,
   ports: () => [...catalogKeys.all, 'ports'] as const,
@@ -103,7 +105,7 @@ export const catalogKeys = {
 
 // GET /api/vessels/ + toQueryString(filters)
 export async function getVessels(
-  filters: VesselFilters,
+  filters: VesselListParams,
   signal?: AbortSignal,
 ): Promise<Paginated<VesselListItem>> {
   const { start_date, end_date, ...rest } = filters

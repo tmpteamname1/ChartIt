@@ -28,6 +28,8 @@ Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim naziv
 <VesselListSkeleton count={3} />
 ```
 
+[Kartica plovila](src/components/VesselCard.tsx) prikazuje podatke s popisa bez dodatnog dohvata detalja. Prve tri slike učitavaju se odmah. Za ostale proslijedite `lazy`. Slika, zamjena za nedostupnu fotografiju i prikaz učitavanja imaju omjer 2 ∶ 1. Naziv tvrtke zasebna je poveznica. Na profilu tvrtke proslijedite `companyPage` kako bi se sačuvala stranica flote i izostavila poveznica na istu tvrtku.
+
 [Komponenta](src/components/VesselListSkeleton.tsx) ima jednu statusnu poruku za cijeli popis. [Stil teme](src/theme.module.css) isključuje pulsiranje zamjenskih kartica kad je uključeno smanjeno kretanje. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
 
 ### Obrazac

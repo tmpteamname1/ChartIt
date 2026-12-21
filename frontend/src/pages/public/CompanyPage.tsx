@@ -69,8 +69,8 @@ function CompanyVessels({ companyId }: { companyId: number }) {
             <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
           ) : (
             <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-              {data.results.map((vessel) => (
-                <VesselCard key={vessel.id} vessel={vessel} companyPage={page} />
+              {data.results.map((vessel, index) => (
+                <VesselCard key={vessel.id} vessel={vessel} companyPage={page} lazy={index >= 3} />
               ))}
             </SimpleGrid>
           )}
