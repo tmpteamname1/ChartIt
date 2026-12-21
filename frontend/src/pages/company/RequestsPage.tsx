@@ -26,6 +26,7 @@ import {
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
+import { useAuth } from '../../auth/AuthContext'
 import { PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
@@ -166,6 +167,15 @@ function RequestActions({
   )
 }
 
+type RequestListProps = {
+  requests: CompanyReservation[]
+  pendingId: number | undefined
+  isFetching: boolean
+  onView: (request: CompanyReservation) => void
+  onConfirm: (request: CompanyReservation) => void
+  onReject: (request: CompanyReservation) => void
+}
+
 function RequestsTable({
   requests,
   pendingId,
@@ -173,14 +183,7 @@ function RequestsTable({
   onView,
   onConfirm,
   onReject,
-}: {
-  requests: CompanyReservation[]
-  pendingId: number | undefined
-  isFetching: boolean
-  onView: (request: CompanyReservation) => void
-  onConfirm: (request: CompanyReservation) => void
-  onReject: (request: CompanyReservation) => void
-}) {
+}: RequestListProps) {
   return (
     <Table visibleFrom="md" tabularNums aria-label="Zahtjevi za rezervaciju">
       <Table.Thead>
@@ -229,14 +232,7 @@ function RequestCards({
   onView,
   onConfirm,
   onReject,
-}: {
-  requests: CompanyReservation[]
-  pendingId: number | undefined
-  isFetching: boolean
-  onView: (request: CompanyReservation) => void
-  onConfirm: (request: CompanyReservation) => void
-  onReject: (request: CompanyReservation) => void
-}) {
+}: RequestListProps) {
   return (
     <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
       {requests.map((request) => (
@@ -275,9 +271,15 @@ function RequestCards({
 }
 
 export default function RequestsPage() {
+  const { user } = useAuth()
+  return <RequestsPageContent key={user?.id ?? 'anonymous'} />
+}
+
+function RequestsPageContent() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [viewing, setViewing] = useState<CompanyReservation | null>(null)
   const [rejecting, setRejecting] = useState<CompanyReservation | null>(null)
+  const [processedIds, setProcessedIds] = useState<Set<number>>(() => new Set())
   const [reason, setReason] = useState('')
   const [success, setSuccess] = useState<{
     kind: 'confirmed' | 'rejected'
@@ -304,16 +306,15 @@ export default function RequestsPage() {
       kind: 'confirmed' | 'rejected'
       reason: string
     }) => (kind === 'confirmed' ? confirmReservation(id) : rejectReservation(id, reason)),
+    networkMode: 'always',
+    retry: false,
     onSuccess: (reservation, variables) => {
+      setProcessedIds((current) => new Set(current).add(variables.id))
       invalidateBooking(queryClient, reservation.vessel.id)
-      setSuccess({ kind: variables.kind, reservation })
-      setConflict(false)
-      setActionError(false)
-      setRejecting(null)
-      setReason('')
     },
-    onError: (error) => {
+    onError: (error, variables) => {
       if (error instanceof ApiError && error.code === 'invalid_status_transition') {
+        setProcessedIds((current) => new Set(current).add(variables.id))
         setConflict(true)
         setRejecting(null)
         void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
@@ -337,7 +338,18 @@ export default function RequestsPage() {
     setConflict(false)
     setActionError(false)
     setSuccess(null)
-    action.mutate({ id: request.id, kind: 'confirmed', reason: '' })
+    action.mutate(
+      { id: request.id, kind: 'confirmed', reason: '' },
+      {
+        onSuccess: (reservation, variables) => {
+          setSuccess({ kind: variables.kind, reservation })
+          setConflict(false)
+          setActionError(false)
+          setRejecting(null)
+          setReason('')
+        },
+      },
+    )
   }
 
   function closeReject() {
@@ -350,7 +362,9 @@ export default function RequestsPage() {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const requests = requestsQuery.data?.results ?? []
+  const requests = (requestsQuery.data?.results ?? []).filter(
+    (request) => !processedIds.has(request.id),
+  )
   const pageCount = Math.ceil((requestsQuery.data?.count ?? 0) / PAGE_SIZE)
   const pendingId = action.isPending ? action.variables?.id : undefined
 
@@ -411,12 +425,6 @@ export default function RequestsPage() {
         <PageLoader />
       ) : requestsQuery.isError && !requestsQuery.data ? (
         <LoadError retry={requestsQuery.refetch} pending={requestsQuery.isFetching} />
-      ) : requestsQuery.data?.count === 0 ? (
-        <EmptyState
-          icon={<IconCalendarEvent />}
-          title="Nema novih zahtjeva za rezervaciju"
-          description="Novi zahtjevi vaših korisnika pojavit će se ovdje."
-        />
       ) : (
         <Stack>
           {requestsQuery.isError && requestsQuery.data && (
@@ -432,31 +440,41 @@ export default function RequestsPage() {
               </Button>
             </Alert>
           )}
-          {requestsQuery.isFetching && requestsQuery.isPlaceholderData && (
-            <Group gap="xs" c="dimmed" role="status">
-              <Loader size="xs" />
-              <Text size="sm">Učitavanje zahtjeva...</Text>
-            </Group>
+          {requests.length === 0 ? (
+            <EmptyState
+              icon={<IconCalendarEvent />}
+              title="Nema novih zahtjeva za rezervaciju"
+              description="Novi zahtjevi vaših korisnika pojavit će se ovdje."
+            />
+          ) : (
+            <>
+              {requestsQuery.isFetching && requestsQuery.isPlaceholderData && (
+                <Group gap="xs" c="dimmed" role="status">
+                  <Loader size="xs" />
+                  <Text size="sm">Učitavanje zahtjeva...</Text>
+                </Group>
+              )}
+              <div aria-busy={requestsQuery.isPlaceholderData}>
+                <RequestsTable
+                  requests={requests}
+                  pendingId={pendingId}
+                  isFetching={requestsQuery.isFetching}
+                  onView={setViewing}
+                  onConfirm={startConfirm}
+                  onReject={startReject}
+                />
+                <RequestCards
+                  requests={requests}
+                  pendingId={pendingId}
+                  isFetching={requestsQuery.isFetching}
+                  onView={setViewing}
+                  onConfirm={startConfirm}
+                  onReject={startReject}
+                />
+              </div>
+            </>
           )}
-          <div aria-busy={requestsQuery.isPlaceholderData}>
-            <RequestsTable
-              requests={requests}
-              pendingId={pendingId}
-              isFetching={requestsQuery.isFetching}
-              onView={setViewing}
-              onConfirm={startConfirm}
-              onReject={startReject}
-            />
-            <RequestCards
-              requests={requests}
-              pendingId={pendingId}
-              isFetching={requestsQuery.isFetching}
-              onView={setViewing}
-              onConfirm={startConfirm}
-              onReject={startReject}
-            />
-          </div>
-          {pageCount > 1 && (
+          {requests.length > 0 && pageCount > 1 && (
             <Pagination
               role="navigation"
               aria-label="Stranice zahtjeva za rezervaciju"
@@ -474,9 +492,11 @@ export default function RequestsPage() {
               })}
             />
           )}
-          <Text size="sm" c="dimmed">
-            Nakon potvrde ili odbijanja korisnik prima obavijest e-poštom.
-          </Text>
+          {requests.length > 0 && (
+            <Text size="sm" c="dimmed">
+              Nakon potvrde ili odbijanja korisnik prima obavijest e-poštom.
+            </Text>
+          )}
         </Stack>
       )}
 
@@ -517,7 +537,6 @@ export default function RequestsPage() {
                   setViewing(null)
                   startConfirm(request)
                 }}
-                loading={action.isPending}
                 disabled={action.isPending}
               >
                 Potvrdi
@@ -559,7 +578,10 @@ export default function RequestsPage() {
             />
             {actionError && (
               <Alert color="red" role="alert">
-                Zahtjev nije odbijen. Provjerite vezu i pokušajte ponovno.
+                {action.error instanceof TypeError ||
+                (typeof navigator !== 'undefined' && !navigator.onLine)
+                  ? 'Mrežna veza je prekinuta. Zahtjev nije obrađen. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
+                  : 'Zahtjev nije odbijen. Provjerite vezu i pokušajte ponovno.'}
               </Alert>
             )}
             <Group justify="end" gap="sm">
@@ -575,7 +597,18 @@ export default function RequestsPage() {
                 color="red"
                 onClick={() => {
                   if (reason.trim()) {
-                    action.mutate({ id: rejecting.id, kind: 'rejected', reason: reason.trim() })
+                    action.mutate(
+                      { id: rejecting.id, kind: 'rejected', reason: reason.trim() },
+                      {
+                        onSuccess: (reservation, variables) => {
+                          setSuccess({ kind: variables.kind, reservation })
+                          setConflict(false)
+                          setActionError(false)
+                          setRejecting(null)
+                          setReason('')
+                        },
+                      },
+                    )
                   }
                 }}
                 disabled={!reason.trim()}
