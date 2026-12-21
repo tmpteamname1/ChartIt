@@ -216,7 +216,9 @@ function HomePage() {
   const ignoredPeriod =
     !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
   const [draftState, setDraftState] = useState<FilterDraft | null>(null)
-  const draft = draftState?.key === key ? draftState : null
+  // Recovering a missing page replaces the history entry, but it is still the same search.
+  const draftKey: string = state?.draftKey ?? key
+  const draft = draftState?.key === draftKey ? draftState : null
   const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
   const start = draftFilters.start_date
@@ -289,14 +291,14 @@ function HomePage() {
           next.delete('page')
           return next
         },
-        { replace: true, state: { showResults: true } },
+        { replace: true, state: { draftKey, showResults: true } },
       )
     }
-  }, [filters.page, setSearchParams, vesselsQuery.error])
+  }, [draftKey, filters.page, setSearchParams, vesselsQuery.error])
 
   const updateFilter = (field: keyof VesselFilters, value: string | number | null) => {
     setDraftState((current) => {
-      const active = current?.key === key ? current : null
+      const active = current?.key === draftKey ? current : null
       const next = new URLSearchParams(active?.params ?? searchParams)
       if (value === null || value === '') {
         next.delete(field)
@@ -308,7 +310,7 @@ function HomePage() {
         next.delete('end_date')
       }
       const error = field === 'start_date' || field === 'end_date' ? undefined : active?.error
-      return { key, params: next, error }
+      return { key: draftKey, params: next, error }
     })
   }
 
@@ -340,7 +342,7 @@ function HomePage() {
       const error = needsStart
         ? { start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.' }
         : { end: 'Odaberite kraj termina.' }
-      setDraftState({ key, params: draftSearchParams, error })
+      setDraftState({ key: draftKey, params: draftSearchParams, error })
       const field = needsStart ? startField : endField
       field.current?.focus()
       return
@@ -399,17 +401,21 @@ function HomePage() {
   const filterCount = applied.length
   const resultsRef = useRef<HTMLElement>(null)
   const restored = useRef<string | null>(null)
-  const fetching = vesselsQuery.isFetching
+  const waitingForResults = vesselsQuery.fetchStatus !== 'idle'
   useLayoutEffect(() => {
     const section = resultsRef.current
     const position = window.history.state?.resultPosition ?? state?.resultPosition
     if (!section || restored.current === key || (!position && !state?.showResults)) return
     // A slow return must not interrupt someone already editing the next search.
-    if (position && (opened || filterForm.current?.contains(document.activeElement))) {
+    if (
+      (position || state?.draftKey) &&
+      (opened || filterForm.current?.contains(document.activeElement))
+    ) {
       restored.current = key
       return
     }
-    if (position && fetching) return
+    // Offline queries are paused, not fetching. Wait for the refresh after reconnect.
+    if (position && waitingForResults) return
     const frame = requestAnimationFrame(() => {
       // Focus may have moved to another result control since this frame was queued.
       if (restored.current === key) return
@@ -428,7 +434,7 @@ function HomePage() {
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [key, state, fetching, opened])
+  }, [key, state, waitingForResults, opened])
   const pageCount = results ? Math.ceil(results.count / SEARCH_PAGE_SIZE) : 0 //ukupan broj stranica
   const failedLookups = [portsQuery, categoriesQuery, companiesQuery].filter(
     (query) => query.isError,

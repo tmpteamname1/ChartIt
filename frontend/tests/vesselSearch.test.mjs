@@ -20,6 +20,12 @@ async function checkPeriod(p, count, start, end) {
   await p.getByText(/Dostupnost za odabrani termin/).waitFor()
   assert.equal(await p.getByText(/slobodno/).count(), 0)
 }
+// Wait for the queued scroll and focus restoration to run before checking focus.
+const afterPaint = (p) =>
+  p.evaluate(
+    () =>
+      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
 const api = '/api/vessels/'
 
 test('keyboard selection moves from pickup to the first possible return and back to the field', async (t) => {
@@ -726,10 +732,7 @@ test('a late results refresh on Back leaves the focused search draft alone', asy
     gate.resolve()
   }
   await card(p, 6).waitFor()
-  await p.evaluate(
-    () =>
-      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  )
+  await afterPaint(p)
   assert.equal(await field.inputValue(), 'Bonaca')
   assert(await field.evaluate((el) => el === document.activeElement))
 })
@@ -751,10 +754,7 @@ test('moving to the next filter before the next paint keeps Enter on that filter
   await first.press('Enter')
   await first.waitFor({ state: 'detached' })
   await card(p, 5).waitFor()
-  await p.evaluate(
-    () =>
-      new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
-  )
+  await afterPaint(p)
   assert(await next.evaluate((el) => el === document.activeElement))
   await p.keyboard.press('Enter')
   await next.waitFor({ state: 'detached' })
@@ -790,3 +790,69 @@ test('24 vessels fit one search page while the company still uses pages of 20', 
   assert.equal(await p.getByRole('article').count(), 4)
   assert.deepEqual(requests.at(-1), { company: '5', page: '2' })
 })
+
+for (const mobile of [false, true]) {
+  test(`late 404 keeps the ${mobile ? 'mobile' : 'desktop'} draft and focus while recovering page one`, async (t) => {
+    const gate = Promise.withResolvers()
+    let returning = false
+    const p = await setup(t, {
+      [api]: async (send, params) => {
+        if (!params.has('page')) return send(list(6))
+        if (!returning) return send({ ...list(5), count: 25 })
+        await gate.promise
+        return send({ code: 'not_found', detail: 'Nema stranice.', errors: null }, 404)
+      },
+    })
+    if (mobile) await p.setViewportSize({ width: 375, height: 720 })
+    await p.goto('/' + dates + '&ordering=-daily_price&page=2')
+    await card(p, 5).click()
+    await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
+    returning = true
+    const field = p.getByLabel('Pretraga po nazivu')
+    try {
+      await p.goBack()
+      await p.getByText('Učitavanje rezultata…').waitFor()
+      if (mobile) await button(p, 'Filtri (1)').click()
+      await field.fill('Bonaca')
+    } finally {
+      gate.resolve()
+    }
+    await p.waitForURL(origin + '/' + dates + '&ordering=-daily_price')
+    await p.locator('[data-vessel-id="6"]').waitFor({ state: 'attached' })
+    await afterPaint(p)
+    assert.equal(await field.inputValue(), 'Bonaca')
+    assert(await field.evaluate((el) => el === document.activeElement))
+    await p.keyboard.type(' II')
+    await button(p, mobile ? 'Primijeni filtre' : 'Pretraži').click()
+    await p.waitForURL((url) => url.searchParams.get('search') === 'Bonaca II')
+    assert.equal(new URL(p.url()).searchParams.has('page'), false)
+  })
+}
+
+for (const moveFocus of [false, true]) {
+  test(`offline return waits for card 17 after reconnect, moved focus: ${moveFocus}`, async (t) => {
+    const p = await setup(t, {
+      [api]: (send) => send(list(...Array.from({ length: 16 }, (_, i) => i + 10), 5, 6, 7, 8)),
+    })
+    await p.setViewportSize({ width: 375, height: 660 })
+    await p.goto('/' + dates)
+    const target = card(p, 5)
+    await target.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    const y = (await target.boundingBox()).y
+    await target.click()
+    await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
+    await p.context().setOffline(true)
+    await p.waitForFunction(() => !navigator.onLine)
+    await p.goBack()
+    await p.getByText(/Nema veze s poslužiteljem/).waitFor()
+    await afterPaint(p)
+    const chip = button(p, 'Ukloni termin')
+    if (moveFocus) await chip.focus()
+    await p.context().setOffline(false)
+    await target.waitFor()
+    await afterPaint(p)
+    const expected = moveFocus ? chip : target
+    assert(await expected.evaluate((el) => el === document.activeElement))
+    if (!moveFocus) assert(Math.abs((await target.boundingBox()).y - y) < 2)
+  })
+}
