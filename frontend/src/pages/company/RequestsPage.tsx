@@ -1,9 +1,10 @@
 import {
   Alert,
-  Anchor,
+  Box,
   Button,
   Card,
   EmptyState,
+  Flex,
   Group,
   Loader,
   Modal,
@@ -30,7 +31,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '../../auth/AuthContext'
 import { PAGE_SIZE, type Paginated } from '../../api/catalog'
@@ -49,6 +50,8 @@ import { formatDateRange, formatPrice } from '../../utils/format'
 
 const REQUEST_FILTERS = { status: 'REQUESTED', ordering: 'start_date' } as const
 const CONFLICT_MESSAGE = 'Zahtjev više nije dostupan. Drugi djelatnik već ga je obradio.'
+const WRAP_ANYWHERE = { overflowWrap: 'anywhere' } as const
+const PRICE_STYLE = { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as const
 
 function pageFromParams(searchParams: URLSearchParams) {
   const rawPage = searchParams.get('page') ?? ''
@@ -56,12 +59,33 @@ function pageFromParams(searchParams: URLSearchParams) {
 }
 
 function customerName(reservation: CompanyReservation) {
-  return `${reservation.customer.first_name} ${reservation.customer.last_name}`.trim()
+  return (
+    `${reservation.customer.first_name} ${reservation.customer.last_name}`.trim() ||
+    reservation.customer.email
+  )
+}
+
+function isOfflineError(error: unknown) {
+  return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
+}
+
+function CustomerText({ reservation }: { reservation: CompanyReservation }) {
+  const name = customerName(reservation)
+  return (
+    <>
+      <Text style={WRAP_ANYWHERE}>{name}</Text>
+      {name !== reservation.customer.email && (
+        <Text size="sm" c="dimmed" style={WRAP_ANYWHERE}>
+          {reservation.customer.email}
+        </Text>
+      )}
+    </>
+  )
 }
 
 function ReservationDetails({ reservation }: { reservation: CompanyReservation }) {
   return (
-    <Stack gap="md">
+    <Stack gap="md" style={WRAP_ANYWHERE}>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <div>
           <Text size="sm" c="dimmed">
@@ -85,10 +109,7 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
           <Text size="sm" c="dimmed">
             Korisnik
           </Text>
-          <Text>{customerName(reservation)}</Text>
-          <Text size="sm" c="dimmed">
-            {reservation.customer.email}
-          </Text>
+          <CustomerText reservation={reservation} />
         </div>
         <div>
           <Text size="sm" c="dimmed">
@@ -105,9 +126,15 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
         {reservation.services.length ? (
           <Stack gap={4}>
             {reservation.services.map((service) => (
-              <Group key={service.id} justify="space-between" gap="sm">
-                <Text>{service.name}</Text>
-                <Text>{formatPrice(service.price_at_booking)}</Text>
+              <Group
+                key={service.id}
+                justify="space-between"
+                align="baseline"
+                wrap="nowrap"
+                gap="sm"
+              >
+                <Text style={WRAP_ANYWHERE}>{service.name}</Text>
+                <Text style={PRICE_STYLE}>{formatPrice(service.price_at_booking)}</Text>
               </Group>
             ))}
           </Stack>
@@ -117,9 +144,9 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
       </div>
 
       <Paper withBorder p="sm">
-        <Group justify="space-between">
+        <Group justify="space-between" wrap="nowrap" gap="sm">
           <Text fw={700}>Ukupno</Text>
-          <Text fw={700} c="blue.9">
+          <Text fw={700} c="blue.9" style={PRICE_STYLE}>
             {formatPrice(reservation.total_price)}
           </Text>
         </Group>
@@ -152,7 +179,6 @@ function RequestActions({
         Pregled
       </Button>
       <Button
-        color="teal"
         leftSection={<IconCheck size={16} aria-hidden />}
         onClick={onConfirm}
         loading={pending}
@@ -161,7 +187,7 @@ function RequestActions({
         Potvrdi
       </Button>
       <Button
-        color="red"
+        color="red.9"
         variant="light"
         leftSection={<IconX size={16} aria-hidden />}
         onClick={onReject}
@@ -191,43 +217,50 @@ function RequestsTable({
   onReject,
 }: RequestListProps) {
   return (
-    <Table visibleFrom="md" tabularNums aria-label="Zahtjevi za rezervaciju">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Broj zahtjeva</Table.Th>
-          <Table.Th>Plovilo</Table.Th>
-          <Table.Th>Korisnik</Table.Th>
-          <Table.Th>Termin</Table.Th>
-          <Table.Th aria-label="Radnje" />
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {requests.map((request) => (
-          <Table.Tr key={request.id}>
-            <Table.Th scope="row">#{request.id}</Table.Th>
-            <Table.Td>{request.vessel.name}</Table.Td>
-            <Table.Td>
-              <Text>{customerName(request)}</Text>
-              <Text size="sm" c="dimmed">
-                {request.customer.email}
-              </Text>
-            </Table.Td>
-            <Table.Td style={{ whiteSpace: 'nowrap' }}>
-              {formatDateRange(request.start_date, request.end_date)}
-            </Table.Td>
-            <Table.Td>
-              <RequestActions
-                busy={busy}
-                pending={pendingId === request.id}
-                onView={() => onView(request)}
-                onConfirm={() => onConfirm(request)}
-                onReject={() => onReject(request)}
-              />
-            </Table.Td>
+    <Table.ScrollContainer minWidth={680} visibleFrom="md">
+      <Table tabularNums aria-label="Zahtjevi za rezervaciju">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th style={{ whiteSpace: 'nowrap' }}>Broj zahtjeva</Table.Th>
+            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Korisnik</Table.Th>
+            <Table.Th style={{ whiteSpace: 'nowrap' }}>Termin</Table.Th>
+            <Table.Th aria-label="Radnje" />
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {requests.map((request) => (
+            <Table.Tr key={request.id}>
+              <Table.Th scope="row" style={{ whiteSpace: 'nowrap' }}>
+                #{request.id}
+              </Table.Th>
+              <Table.Td>
+                <Box miw="6rem" style={WRAP_ANYWHERE}>
+                  {request.vessel.name}
+                </Box>
+              </Table.Td>
+              <Table.Td>
+                <Box miw="6rem" style={WRAP_ANYWHERE}>
+                  <CustomerText reservation={request} />
+                </Box>
+              </Table.Td>
+              <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                {formatDateRange(request.start_date, request.end_date)}
+              </Table.Td>
+              <Table.Td>
+                <RequestActions
+                  busy={busy}
+                  pending={pendingId === request.id}
+                  onView={() => onView(request)}
+                  onConfirm={() => onConfirm(request)}
+                  onReject={() => onReject(request)}
+                />
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   )
 }
 
@@ -242,24 +275,21 @@ function RequestCards({
   return (
     <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
       {requests.map((request) => (
-        <Card key={request.id} withBorder>
+        <Card key={request.id} component="article" withBorder style={WRAP_ANYWHERE}>
           <Stack gap="sm">
-            <Group justify="space-between" align="start">
-              <Text fw={700} size="lg">
+            <Group justify="space-between" align="start" wrap="nowrap" gap="xs">
+              <Text fw={700} size="lg" style={WRAP_ANYWHERE}>
                 {request.vessel.name}
               </Text>
-              <Text size="sm" c="dimmed">
+              <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
                 Zahtjev #{request.id}
               </Text>
             </Group>
             <div>
-              <Text>{customerName(request)}</Text>
-              <Text size="sm" c="dimmed">
-                {request.customer.email}
-              </Text>
+              <CustomerText reservation={request} />
             </div>
             <Group gap="xs" wrap="nowrap">
-              <IconCalendarEvent size={18} aria-hidden />
+              <IconCalendarEvent size={18} aria-hidden style={{ flexShrink: 0 }} />
               <Text>{formatDateRange(request.start_date, request.end_date)}</Text>
             </Group>
             <RequestActions
@@ -286,12 +316,14 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const [viewing, setViewing] = useState<CompanyReservation | null>(null)
   const [rejecting, setRejecting] = useState<CompanyReservation | null>(null)
   const [reason, setReason] = useState('')
+  const [reasonError, setReasonError] = useState<string | null>(null)
   const [success, setSuccess] = useState<{
     kind: 'confirmed' | 'rejected'
     reservation: CompanyReservation
   } | null>(null)
   const [conflict, setConflict] = useState(false)
   const [actionError, setActionError] = useState(false)
+  const feedbackRef = useRef<HTMLDivElement>(null)
   const page = pageFromParams(searchParams)
   const queryClient = useQueryClient()
   const requestsQuery = useQuery({
@@ -301,15 +333,31 @@ function RequestsPageContent({ userId }: { userId: number }) {
     retry: false,
   })
 
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [page])
+
+  const feedbackKey = conflict
+    ? 'conflict'
+    : actionError && !rejecting
+      ? 'error'
+      : success
+        ? `${success.kind}-${success.reservation.id}`
+        : null
+
+  useEffect(() => {
+    if (feedbackKey) feedbackRef.current?.focus()
+  }, [feedbackKey])
+
   function removeProcessedRequest(id: number) {
     // A GET started before the decision must not put the request back on a cached page.
+    void queryClient.cancelQueries({ queryKey: reservationKeys.company() })
     const lists = { queryKey: reservationKeys.companyLists({ status: 'REQUESTED' }) }
-    void queryClient.cancelQueries(lists)
     queryClient.setQueriesData<Paginated<CompanyReservation>>(lists, (current) => {
       if (!current?.results.some((request) => request.id === id)) return undefined
       return {
         ...current,
-        count: current.count - 1,
+        count: Math.max(0, current.count - 1),
         results: current.results.filter((request) => request.id !== id),
       }
     })
@@ -326,6 +374,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       reason,
     }: {
       id: number
+      vesselId: number
       kind: 'confirmed' | 'rejected'
       reason: string
     }) => (kind === 'confirmed' ? confirmReservation(id) : rejectReservation(id, reason)),
@@ -340,9 +389,23 @@ function RequestsPageContent({ userId }: { userId: number }) {
         removeProcessedRequest(variables.id)
         setConflict(true)
         setRejecting(null)
-        void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
-      } else {
-        setActionError(true)
+        setReason('')
+        setReasonError(null)
+        invalidateBooking(queryClient, variables.vesselId)
+        return
+      }
+      const fieldError =
+        error instanceof ApiError && error.status === 400
+          ? (error.errors?.reason?.[0] ?? null)
+          : null
+      if (fieldError) {
+        setReasonError(fieldError)
+        setActionError(false)
+        return
+      }
+      setActionError(true)
+      if (!isOfflineError(error) && !(error instanceof ApiError && error.status === 400)) {
+        invalidateBooking(queryClient, variables.vesselId)
       }
     },
   })
@@ -350,6 +413,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
   function startReject(request: CompanyReservation) {
     action.reset()
     setReason('')
+    setReasonError(null)
     setConflict(false)
     setActionError(false)
     setSuccess(null)
@@ -357,12 +421,13 @@ function RequestsPageContent({ userId }: { userId: number }) {
   }
 
   function startConfirm(request: CompanyReservation) {
+    if (action.isPending || queryClient.isMutating({ mutationKey }) > 0) return
     action.reset()
     setConflict(false)
     setActionError(false)
     setSuccess(null)
     action.mutate(
-      { id: request.id, kind: 'confirmed', reason: '' },
+      { id: request.id, vesselId: request.vessel.id, kind: 'confirmed', reason: '' },
       {
         onSuccess: (reservation, variables) => {
           setSuccess({ kind: variables.kind, reservation })
@@ -370,27 +435,67 @@ function RequestsPageContent({ userId }: { userId: number }) {
           setActionError(false)
           setRejecting(null)
           setReason('')
+          setReasonError(null)
+        },
+      },
+    )
+  }
+
+  function submitReject() {
+    if (!rejecting || !reason.trim()) return
+    if (action.isPending || queryClient.isMutating({ mutationKey }) > 0) return
+    setActionError(false)
+    setReasonError(null)
+    action.mutate(
+      { id: rejecting.id, vesselId: rejecting.vessel.id, kind: 'rejected', reason: reason.trim() },
+      {
+        onSuccess: (reservation, variables) => {
+          setSuccess({ kind: variables.kind, reservation })
+          setConflict(false)
+          setActionError(false)
+          setRejecting(null)
+          setReason('')
+          setReasonError(null)
         },
       },
     )
   }
 
   function closeReject() {
-    if (action.isPending) return
+    if (decisionPending) return
+    action.reset()
     setRejecting(null)
     setActionError(false)
+    setReasonError(null)
   }
 
   if (requestsQuery.error instanceof ApiError && requestsQuery.error.status === 404 && page > 1) {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const requests = requestsQuery.data?.results ?? []
-  const count = requestsQuery.data?.count ?? 0
+  const isForbidden = requestsQuery.error instanceof ApiError && requestsQuery.error.status === 403
+  const showFatalError =
+    requestsQuery.isError && (!requestsQuery.data || requestsQuery.isPlaceholderData || isForbidden)
+  const requests = showFatalError ? [] : (requestsQuery.data?.results ?? [])
+  const count = showFatalError ? 0 : (requestsQuery.data?.count ?? 0)
   // Keep the way back until the server confirms the last page is gone (404).
   const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
   const busy = decisionPending || requestsQuery.isFetching
   const pendingId = action.isPending ? action.variables?.id : undefined
+
+  const pagination = !isForbidden && pageCount > 1 && (
+    <Pagination
+      role="navigation"
+      aria-label="Stranice zahtjeva za rezervaciju"
+      layout="responsive"
+      formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
+      size="xl"
+      total={pageCount}
+      value={page}
+      onChange={(nextPage) => setSearchParams(nextPage === 1 ? {} : { page: String(nextPage) })}
+      getItemProps={(pageNumber) => ({ 'aria-label': `Stranica ${pageNumber}` })}
+    />
+  )
 
   return (
     <Stack gap="lg">
@@ -399,70 +504,85 @@ function RequestsPageContent({ userId }: { userId: number }) {
         Poredano prema početku najma, od najranijeg termina.
       </Text>
 
-      {conflict && (
-        <Alert color="orange" icon={<IconAlertTriangle aria-hidden />} role="alert">
-          {CONFLICT_MESSAGE}
-        </Alert>
-      )}
-      {actionError && !rejecting && (
-        <Alert color="red" role="alert">
-          Radnju nije bilo moguće završiti. Pokušajte ponovno.
-        </Alert>
-      )}
-      {success?.kind === 'confirmed' && (
-        <Alert
-          color="teal"
-          icon={<IconCheck aria-hidden />}
-          role="status"
-          title="Zahtjev je potvrđen"
-        >
-          <Stack gap={4}>
-            <Text>
-              #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
-              {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
-            </Text>
-            <Text>Korisnik će dobiti obavijest e-poštom.</Text>
-            <Anchor component={Link} to="/tvrtka/raspored">
-              Otvori raspored
-            </Anchor>
-          </Stack>
-        </Alert>
-      )}
-      {success?.kind === 'rejected' && (
-        <Alert
-          color="teal"
-          icon={<IconCheck aria-hidden />}
-          role="status"
-          title="Zahtjev je odbijen"
-        >
-          <Stack gap={4}>
-            <Text>
-              #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
-              {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
-            </Text>
-            <Text>Termin je ponovno slobodan, a korisnik će dobiti obavijest e-poštom.</Text>
-          </Stack>
-        </Alert>
+      {feedbackKey && (
+        <div ref={feedbackRef} tabIndex={-1} style={{ scrollMarginTop: 76 }}>
+          {conflict && (
+            <Alert color="orange" icon={<IconAlertTriangle aria-hidden />} role="alert">
+              {CONFLICT_MESSAGE}
+            </Alert>
+          )}
+          {actionError && !rejecting && (
+            <Alert color="red" role="alert">
+              {isOfflineError(action.error)
+                ? 'Mrežna veza je prekinuta. Radnju nije bilo moguće završiti. Vratite vezu i pokušajte ponovno.'
+                : 'Radnju nije bilo moguće završiti. Pokušajte ponovno.'}
+            </Alert>
+          )}
+          {success?.kind === 'confirmed' && (
+            <Alert
+              color="teal"
+              icon={<IconCheck aria-hidden />}
+              role="status"
+              title="Zahtjev je potvrđen"
+            >
+              <Stack gap="xs">
+                <Text style={WRAP_ANYWHERE}>
+                  #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
+                  {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
+                </Text>
+                <Text>Korisnik će dobiti obavijest e-poštom.</Text>
+                <Button
+                  component={Link}
+                  to="/tvrtka/raspored"
+                  variant="light"
+                  color="teal.9"
+                  style={{ alignSelf: 'flex-start' }}
+                >
+                  Otvori raspored
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+          {success?.kind === 'rejected' && (
+            <Alert
+              color="teal"
+              icon={<IconCheck aria-hidden />}
+              role="status"
+              title="Zahtjev je odbijen"
+            >
+              <Stack gap={4}>
+                <Text style={WRAP_ANYWHERE}>
+                  #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
+                  {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
+                </Text>
+                <Text>Termin je ponovno slobodan, a korisnik će dobiti obavijest e-poštom.</Text>
+              </Stack>
+            </Alert>
+          )}
+        </div>
       )}
 
       {requestsQuery.isPending ? (
         <PageLoader />
-      ) : requestsQuery.isError && !requestsQuery.data ? (
-        <LoadError retry={requestsQuery.refetch} pending={requestsQuery.isFetching} />
+      ) : showFatalError ? (
+        <Stack>
+          {isForbidden ? (
+            <Alert color="red" role="alert">
+              Nemate pristup. Ova stranica nije dostupna vašoj ulozi.
+            </Alert>
+          ) : (
+            <LoadError retry={requestsQuery.refetch} pending={requestsQuery.isFetching} />
+          )}
+          {pagination}
+        </Stack>
       ) : (
         <Stack>
-          {requestsQuery.isError && requestsQuery.data && (
-            <Alert color="orange" role="status">
-              Osvježavanje nije uspjelo. Popis možda nije ažuran.
-              <Button
-                variant="subtle"
-                size="compact-sm"
-                onClick={() => requestsQuery.refetch()}
-                loading={requestsQuery.isFetching}
-              >
-                Pokušaj ponovno
-              </Button>
-            </Alert>
+          {requestsQuery.isError && (
+            <LoadError
+              retry={requestsQuery.refetch}
+              pending={requestsQuery.isFetching}
+              message="Osvježavanje nije uspjelo. Popis možda nije ažuran."
+            />
           )}
           {count === 0 && (
             <EmptyState
@@ -499,22 +619,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               </div>
             </>
           )}
-          {pageCount > 1 && (
-            <Pagination
-              role="navigation"
-              aria-label="Stranice zahtjeva za rezervaciju"
-              layout="responsive"
-              formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
-              size="xl"
-              total={pageCount}
-              value={page}
-              onChange={(nextPage) => {
-                setSearchParams(nextPage === 1 ? {} : { page: String(nextPage) })
-                window.scrollTo({ top: 0 })
-              }}
-              getItemProps={(pageNumber) => ({ 'aria-label': `Stranica ${pageNumber}` })}
-            />
-          )}
+          {pagination}
           {requests.length > 0 && (
             <Text size="sm" c="dimmed">
               Nakon potvrde ili odbijanja korisnik prima obavijest e-poštom.
@@ -533,38 +638,33 @@ function RequestsPageContent({ userId }: { userId: number }) {
         {viewing && (
           <Stack gap="md">
             <ReservationDetails reservation={viewing} />
-            <Group justify="end" gap="sm">
-              <Button
-                variant="default"
-                onClick={() => setViewing(null)}
-                disabled={action.isPending}
-              >
+            <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
+              <Button variant="default" onClick={() => setViewing(null)}>
                 Zatvori
               </Button>
               <Button
-                color="red"
+                color="red.9"
                 variant="light"
                 onClick={() => {
                   const request = viewing
                   setViewing(null)
                   startReject(request)
                 }}
-                disabled={action.isPending}
+                disabled={busy}
               >
                 Odbij
               </Button>
               <Button
-                color="teal"
                 onClick={() => {
                   const request = viewing
                   setViewing(null)
                   startConfirm(request)
                 }}
-                disabled={action.isPending}
+                disabled={busy}
               >
                 Potvrdi
               </Button>
-            </Group>
+            </Flex>
           </Stack>
         )}
       </Modal>
@@ -578,14 +678,16 @@ function RequestsPageContent({ userId }: { userId: number }) {
             : 'Odbiti zahtjev za rezervaciju?'
         }
         centered
-        closeOnEscape={!action.isPending}
-        closeOnClickOutside={!action.isPending}
-        withCloseButton={!action.isPending}
+        closeOnEscape={!decisionPending}
+        closeOnClickOutside={!decisionPending}
+        withCloseButton={!decisionPending}
       >
         {rejecting && (
-          <Stack gap="md">
+          <Stack gap="md" style={WRAP_ANYWHERE}>
             <div>
-              <Text fw={600}>{rejecting.vessel.name}</Text>
+              <Text fw={600}>
+                #{rejecting.id} · {rejecting.vessel.name}
+              </Text>
               <Text>{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
             </div>
             <Textarea
@@ -593,53 +695,41 @@ function RequestsPageContent({ userId }: { userId: number }) {
               description="Termin će se osloboditi. Korisnik će primiti obavijest."
               placeholder="Upišite razlog"
               value={reason}
-              onChange={(event) => setReason(event.currentTarget.value)}
+              onChange={(event) => {
+                setReason(event.currentTarget.value)
+                setReasonError(null)
+              }}
+              error={reasonError}
               required
               minRows={3}
               maxRows={6}
-              disabled={action.isPending}
+              disabled={decisionPending}
             />
-            {actionError && (
+            {actionError && !reasonError && (
               <Alert color="red" role="alert">
-                {action.error instanceof TypeError ||
-                (typeof navigator !== 'undefined' && !navigator.onLine)
+                {isOfflineError(action.error)
                   ? 'Mrežna veza je prekinuta. Zahtjev nije obrađen. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
                   : 'Zahtjev nije odbijen. Provjerite vezu i pokušajte ponovno.'}
               </Alert>
             )}
-            <Group justify="end" gap="sm">
+            <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
               <Button
                 data-autofocus
                 variant="default"
                 onClick={closeReject}
-                disabled={action.isPending}
+                disabled={decisionPending}
               >
                 Odustani
               </Button>
               <Button
-                color="red"
-                onClick={() => {
-                  if (reason.trim()) {
-                    action.mutate(
-                      { id: rejecting.id, kind: 'rejected', reason: reason.trim() },
-                      {
-                        onSuccess: (reservation, variables) => {
-                          setSuccess({ kind: variables.kind, reservation })
-                          setConflict(false)
-                          setActionError(false)
-                          setRejecting(null)
-                          setReason('')
-                        },
-                      },
-                    )
-                  }
-                }}
-                disabled={!reason.trim()}
-                loading={action.isPending}
+                color="red.9"
+                onClick={submitReject}
+                disabled={!reason.trim() || decisionPending}
+                loading={decisionPending}
               >
                 Odbij zahtjev
               </Button>
-            </Group>
+            </Flex>
           </Stack>
         )}
       </Modal>

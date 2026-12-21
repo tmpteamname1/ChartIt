@@ -92,7 +92,9 @@ async function setup(t, options = {}) {
     [22, options.secondRequests ?? [structuredClone(secondRequest)]],
   ])
   let listUnavailable = false
+  const unavailablePages = new Set()
   let conflictNextAction = false
+  let nextActionError = null
   let holdNextAction = false
   let actionStarted = Promise.resolve()
   let announceAction
@@ -126,7 +128,9 @@ async function setup(t, options = {}) {
     }
 
     const send = (json, status = 200) => route.fulfill({ status, json })
-    calls.push({ method: route.request().method(), path })
+    const method = route.request().method()
+    const body = method === 'POST' ? route.request().postDataJSON() : null
+    calls.push({ method, path, search: url.search, body })
     if (path === '/api/auth/me/') {
       return send({
         id: sessionUserId,
@@ -136,14 +140,15 @@ async function setup(t, options = {}) {
         role: 'DJELATNIK',
       })
     }
-    if (path === '/api/company/reservations/' && route.request().method() === 'GET') {
-      if (listUnavailable) {
+    if (path === '/api/company/reservations/' && method === 'GET') {
+      const requestedPage = Number(url.searchParams.get('page') ?? 1)
+      if (listUnavailable || unavailablePages.has(requestedPage)) {
         return send({ detail: 'Privremena pogreška.', code: 'server_error', errors: null }, 500)
       }
       const list = (requestsByUser.get(sessionUserId) ?? []).filter(
         (item) => item.status === 'REQUESTED',
       )
-      const start = (Number(url.searchParams.get('page') ?? 1) - 1) * 20
+      const start = (requestedPage - 1) * 20
       if (start > 0 && start >= list.length) {
         return send({ detail: 'Stranica ne postoji.', code: 'not_found', errors: null }, 404)
       }
@@ -155,7 +160,7 @@ async function setup(t, options = {}) {
       })
     }
     const actionMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/(confirm|reject)\/$/)
-    if (actionMatch && route.request().method() === 'POST') {
+    if (actionMatch && method === 'POST') {
       const id = Number(actionMatch[1])
       if (holdNextAction) {
         holdNextAction = false
@@ -164,6 +169,18 @@ async function setup(t, options = {}) {
       }
       const list = requestsByUser.get(sessionUserId) ?? []
       const current = list.find((item) => item.id === id)
+      if (nextActionError) {
+        const failure = nextActionError
+        nextActionError = null
+        if (failure.commit) {
+          const status = actionMatch[2] === 'confirm' ? 'CONFIRMED' : 'REJECTED'
+          requestsByUser.set(
+            sessionUserId,
+            list.map((item) => (item.id === id ? { ...item, status } : item)),
+          )
+        }
+        return send(failure.body, failure.status)
+      }
       if (conflictNextAction) {
         conflictNextAction = false
         requestsByUser.set(
@@ -193,6 +210,13 @@ async function setup(t, options = {}) {
     },
     setListUnavailable(value) {
       listUnavailable = value
+    },
+    setPageUnavailable(pageNumber, value) {
+      if (value) unavailablePages.add(pageNumber)
+      else unavailablePages.delete(pageNumber)
+    },
+    failNextAction(body, status, commit = false) {
+      nextActionError = { body, status, commit }
     },
     conflictNextAction() {
       conflictNextAction = true
@@ -380,4 +404,192 @@ test('a missing last page redirects to the first after the final request is reje
   await page.waitForURL('/tvrtka/zahtjevi')
   await page.getByRole('row', { name: /#451/ }).waitFor()
   assert.equal(await page.getByRole('row', { name: /#471/ }).count(), 0)
+})
+
+test('filters, initial load retry, preview reject flow and single confirm submit with feedback focus', async (t) => {
+  const detailedFirst = {
+    ...structuredClone(firstRequest),
+    services: [{ id: 1, name: 'Završno čišćenje', price_at_booking: '85.00' }],
+    total_price: '685.00',
+  }
+  const app = await setup(t, { firstRequests: [detailedFirst, structuredClone(secondRequest)] })
+  const { page, calls } = app
+
+  app.setListUnavailable(true)
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByText(/Podatke nije moguće učitati/).waitFor()
+  app.setListUnavailable(false)
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+
+  const firstRow = page.getByRole('row', { name: /#451/ })
+  await firstRow.waitFor()
+  const listParams = new URLSearchParams(
+    calls.find((call) => call.path === '/api/company/reservations/').search,
+  )
+  assert.equal(listParams.get('status'), 'REQUESTED')
+  assert.equal(listParams.get('ordering'), 'start_date')
+
+  await firstRow.getByRole('button', { name: 'Pregled' }).click()
+  const preview = page.getByRole('dialog', { name: 'Pregled zahtjeva #451' })
+  await preview.getByText('Split').waitFor()
+  await preview.getByText('4', { exact: true }).waitFor()
+  await preview.getByText('Završno čišćenje').waitFor()
+  await preview.getByText(/^85,00\s€$/).waitFor()
+  await preview.getByText(/^685,00\s€$/).waitFor()
+  await preview.getByRole('button', { name: 'Odbij' }).click()
+
+  const rejectDialog = page.getByRole('dialog', { name: 'Odbiti zahtjev korisnika Ana Horvat?' })
+  await rejectDialog.getByText('#451 · Jugo').waitFor()
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Odustani')
+  await page.keyboard.press('Enter')
+  await rejectDialog.waitFor({ state: 'hidden' })
+  assert.equal(calls.filter((call) => call.method === 'POST').length, 0)
+
+  await firstRow.getByRole('button', { name: 'Odbij' }).click()
+  const reason = rejectDialog.getByLabel('Razlog odbijanja')
+  await reason.fill('   ')
+  assert.equal(await rejectDialog.getByRole('button', { name: 'Odbij zahtjev' }).isDisabled(), true)
+  await reason.fill('  Plovilo je na servisu  ')
+  await rejectDialog.getByRole('button', { name: 'Odbij zahtjev' }).evaluate((button) => {
+    button.click()
+    button.click()
+  })
+  await page.getByRole('status').getByText('Zahtjev je odbijen').waitFor()
+  const rejectPosts = calls.filter(
+    (call) => call.method === 'POST' && call.path === '/api/company/reservations/451/reject/',
+  )
+  assert.equal(rejectPosts.length, 1)
+  assert.deepEqual(rejectPosts[0].body, { reason: 'Plovilo je na servisu' })
+
+  const secondRow = page.getByRole('row', { name: /#452/ })
+  await secondRow.waitFor()
+  await secondRow.getByRole('button', { name: 'Potvrdi' }).evaluate((button) => {
+    button.click()
+    button.click()
+  })
+  const confirmed = page.getByRole('status').filter({ hasText: 'Zahtjev je potvrđen' })
+  await confirmed.waitFor()
+  assert.equal(
+    calls.filter(
+      (call) => call.method === 'POST' && call.path === '/api/company/reservations/452/confirm/',
+    ).length,
+    1,
+  )
+  const scheduleLink = confirmed.getByRole('link', { name: 'Otvori raspored' })
+  assert.equal(await scheduleLink.getAttribute('href'), '/tvrtka/raspored')
+  assert.ok(
+    await page.evaluate(
+      () => document.activeElement?.textContent?.includes('Zahtjev je potvrđen') ?? false,
+    ),
+  )
+})
+
+test('failing to load page 2 hides page 1 rows and keeps navigation back', async (t) => {
+  const app = await setup(t, { firstRequests: twoPages })
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+
+  app.setPageUnavailable(2, true)
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  await page.waitForURL('/tvrtka/zahtjevi?page=2')
+  await page.getByText(/Podatke nije moguće učitati/).waitFor()
+  assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Potvrdi' }).count(), 0)
+
+  app.setPageUnavailable(2, false)
+  await page.getByRole('button', { name: 'Prethodna stranica' }).click()
+  await page.waitForURL('/tvrtka/zahtjevi')
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+})
+
+test('POST 500 refreshes the list and POST 400 shows the server reason error', async (t) => {
+  const app = await setup(t, {
+    firstRequests: [structuredClone(firstRequest), structuredClone(secondRequest)],
+  })
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  const firstRow = page.getByRole('row', { name: /#451/ })
+  await firstRow.waitFor()
+
+  app.failNextAction(
+    { detail: 'Privremena pogreška.', code: 'server_error', errors: null },
+    500,
+    true,
+  )
+  await firstRow.getByRole('button', { name: 'Potvrdi' }).click()
+  await page
+    .getByRole('alert')
+    .getByText(/Radnju nije bilo moguće završiti/)
+    .waitFor()
+  await firstRow.waitFor({ state: 'hidden' })
+
+  const secondRow = page.getByRole('row', { name: /#452/ })
+  await secondRow.getByRole('button', { name: 'Odbij' }).click()
+  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+  await dialog.getByLabel('Razlog odbijanja').fill('Kratko')
+  app.failNextAction(
+    {
+      detail: 'Uneseni podaci nisu ispravni.',
+      code: 'invalid',
+      errors: { reason: ['Razlog mora imati barem 10 znakova.'] },
+    },
+    400,
+  )
+  await dialog.getByRole('button', { name: 'Odbij zahtjev' }).click()
+  await dialog.getByText('Razlog mora imati barem 10 znakova.').waitFor()
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  await dialog.getByLabel('Razlog odbijanja').fill('Detaljniji razlog odbijanja')
+  assert.equal(await dialog.getByText('Razlog mora imati barem 10 znakova.').count(), 0)
+})
+
+test('long values fit 320px cards, modals and 992px table with 44px controls', async (t) => {
+  const longRequest = {
+    ...request(
+      451,
+      'SuperdugačkoPloviloBezRazmakaZaProvjeruPrijeloma',
+      'VrloDugačkoIme VrloDugačkoPrezimeBezRazmaka',
+      'izuzetno.dugacka.adresa.korisnika@vrlo-dugacka-domena.example',
+      'LukaPolaskaBezRazmakaZaProvjeru',
+    ),
+    services: [
+      { id: 1, name: 'UslugaBezRazmakaZaProvjeruPrijelomaNaziva', price_at_booking: '1250.00' },
+    ],
+    total_price: '12345.00',
+  }
+  const app = await setup(t, { firstRequests: [longRequest] })
+  const { page } = app
+
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/tvrtka/zahtjevi')
+  const card = page.getByRole('article')
+  await card.waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  for (const label of ['Pregled', 'Potvrdi', 'Odbij']) {
+    const box = await card.getByRole('button', { name: label }).boundingBox()
+    assert.ok(box && box.height >= 44, `${label} button height should be >= 44px`)
+  }
+
+  await card.getByRole('button', { name: 'Pregled' }).click()
+  const preview = page.getByRole('dialog', { name: 'Pregled zahtjeva #451' })
+  await preview.getByText('UslugaBezRazmakaZaProvjeruPrijelomaNaziva').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  for (const label of ['Zatvori', 'Odbij', 'Potvrdi']) {
+    const box = await preview.getByRole('button', { name: label }).boundingBox()
+    assert.ok(box && box.height >= 44, `Preview ${label} height should be >= 44px`)
+  }
+
+  await preview.getByRole('button', { name: 'Odbij' }).click()
+  const rejectDialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+  await rejectDialog.waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  for (const label of ['Odustani', 'Odbij zahtjev']) {
+    const box = await rejectDialog.getByRole('button', { name: label }).boundingBox()
+    assert.ok(box && box.height >= 44, `Reject ${label} height should be >= 44px`)
+  }
+  await rejectDialog.getByRole('button', { name: 'Odustani' }).click()
+
+  await page.setViewportSize({ width: 992, height: 800 })
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
 })
