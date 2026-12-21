@@ -56,6 +56,7 @@
   align-items: center;
   justify-content: space-between;
   min-height: 44px;
+  padding-block: 6px;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -90,6 +91,7 @@
   margin: 0;
   font-weight: 600;
 }
+.service span + span,
 .breakdown dd,
 .total span {
   margin-left: auto;

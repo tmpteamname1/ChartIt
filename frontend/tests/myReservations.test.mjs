@@ -402,7 +402,7 @@ test('tablet table keeps full status, dates and prices, mobile cards and details
   assert(service.x + service.width <= price.x)
 })
 
-for (const status of [200, 409, 404]) {
+for (const status of [200, 409, 404, 403]) {
   test('cancellation response ' + status + ' survives a failed refresh', async (t) => {
     let posted = false
     const p = await customer(t, {
@@ -410,7 +410,7 @@ for (const status of [200, 409, 404]) {
       [cancel]: (send) => {
         posted = true
         if (status === 200) return send({ ...reservation, status: 'CANCELLED', can_cancel: false })
-        if (status === 404) return send({}, 404)
+        if (status === 404 || status === 403) return send({}, status)
         return send(
           {
             code: 'invalid_status_transition',
@@ -424,7 +424,7 @@ for (const status of [200, 409, 404]) {
     await p.goto(detail)
     await open(p).click()
     await button(p, 'Da, otkaži').click()
-    if (status === 404) {
+    if (status === 404 || status === 403) {
       await p.getByText('Traženi podaci nisu dostupni.').waitFor()
       assert.equal(await p.getByText(reservation.company.email).count(), 0)
     } else {

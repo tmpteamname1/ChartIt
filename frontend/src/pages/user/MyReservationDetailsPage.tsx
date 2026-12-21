@@ -123,8 +123,8 @@ function CompanyContact({ company }: { company: MyReservation['company'] }) {
   )
 }
 
-function isMissing(error: unknown) {
-  return error instanceof ApiError && error.status === 404
+function isUnavailable(error: unknown) {
+  return error instanceof ApiError && (error.status === 404 || error.status === 403)
 }
 
 // Zagreb midnight falls on a full UTC hour, including on daylight-saving weekends.
@@ -157,7 +157,7 @@ function Reservation({ id }: { id: number }) {
     queryFn: ({ signal }) =>
       getMyReservation(id, signal).catch((error: unknown) => {
         // Clear cached details so a later network failure cannot reveal them again.
-        if (isMissing(error) || (error instanceof ApiError && error.status === 403)) return null
+        if (isUnavailable(error)) return null
         throw error
       }),
     retry: false,
@@ -200,7 +200,7 @@ function Reservation({ id }: { id: number }) {
   const canCancel = !query.isError && query.data?.can_cancel && !cancel.isSuccess
   if (opened && !canCancel && !pending) setOpened(false)
 
-  if ((query.isSuccess && query.data === null) || isMissing(error)) {
+  if ((query.isSuccess && query.data === null) || isUnavailable(error)) {
     return (
       <Stack gap="md">
         <Title order={1}>Detalji rezervacije</Title>
@@ -297,7 +297,7 @@ function Reservation({ id }: { id: number }) {
                   color="red.9"
                   variant="outline"
                   mih={44}
-                  disabled={query.isFetching || pending}
+                  disabled={query.fetchStatus !== 'idle' || pending}
                   onClick={() => {
                     cancel.reset()
                     setOpened(true)
@@ -345,7 +345,7 @@ function Reservation({ id }: { id: number }) {
                 <Button
                   color="red.9"
                   mih={44}
-                  disabled={pending || query.isFetching}
+                  disabled={pending || query.fetchStatus !== 'idle'}
                   leftSection={pending && <Loader size="sm" />}
                   onClick={() => {
                     if (canCancel && !client.isMutating({ mutationKey })) {

@@ -626,3 +626,52 @@ test('offline and reconnecting hide the previous availability until the new quot
   assert(await cleaning(p).isChecked())
   assert.equal(await people(p).inputValue(), '3')
 })
+
+test('price change followed by unavailable quote shows the default disabled submit label', async (t) => {
+  let unavailable = false
+  const p = await customer(t, {
+    [quote]: (send) =>
+      send(
+        unavailable
+          ? { available: false }
+          : {
+              days: 1,
+              available: true,
+              daily_price: '150.00',
+              services_total: '35.00',
+              total: '185.00',
+            },
+      ),
+    [post]: (send) => {
+      unavailable = true
+      return send({ code: 'price_changed', detail: 'Nova cijena', new_total: '205.50' }, 409)
+    },
+  })
+  await restore(p)
+  await total(p, '185,00')
+  await action(p).click()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert.equal(await p.getByRole('alert').filter({ hasText: 'Cijena se promijenila' }).count(), 0)
+  assert.equal(await button(p, /Potvrdi iznos/).count(), 0)
+  assert(await action(p).isDisabled())
+  assert.equal(await action(p).innerText(), 'Pošalji zahtjev')
+})
+
+test('long service names wrap cleanly at 320 px with right-aligned price', async (t) => {
+  const longName = 'Prijevoz putnika iz zračne luke do marine i natrag s dodatnom prtljagom'
+  const p = await customer(t, {
+    '/api/vessels/5/services/': (send) => send([{ id: 1, name: longName, price: '125.00' }]),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await restore(p, { ...draft, services: [] })
+  const label = p.locator('label', { hasText: longName })
+  await label.waitFor()
+  const price = label.locator('span').nth(1)
+  const labelBox = await label.boundingBox()
+  const priceBox = await price.boundingBox()
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  assert(priceBox.x + priceBox.width <= 320)
+  assert(labelBox.height >= 44)
+  assert(Math.abs(priceBox.x + priceBox.width - (labelBox.x + labelBox.width)) <= 2)
+  assert(priceBox.y + priceBox.height <= labelBox.y + labelBox.height - 5)
+})

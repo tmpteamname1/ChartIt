@@ -515,7 +515,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                     </Alert>
                   )}
                   {fields?.services && (
-                    <Text id={serviceErrorId} role="alert" c="red.8" tabIndex={-1} data-feedback>
+                    <Text id={serviceErrorId} role="alert" c="red.9" tabIndex={-1} data-feedback>
                       {fields.services.join(' ')}
                     </Text>
                   )}
@@ -607,7 +607,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               >
                 {submit.isPending
                   ? 'Slanje zahtjeva…'
-                  : changed
+                  : offeredTotal
                     ? 'Potvrdi iznos i pošalji'
                     : 'Pošalji zahtjev'}
               </Button>

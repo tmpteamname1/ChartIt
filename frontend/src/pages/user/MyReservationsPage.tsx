@@ -80,7 +80,9 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
             <Text size="sm" c="dimmed">
               Ukupno
             </Text>
-            <Text fw={700}>{price}</Text>
+            <Text fw={700} style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+              {price}
+            </Text>
           </Group>
           {link}
         </Stack>
@@ -89,7 +91,7 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
       <Table.Tr key={id}>
         <Table.Th scope="row">
           <Text fw={600}>{vessel.name}</Text>
-          <Text size="sm" c="dimmed">
+          <Text size="sm" c="dimmed" fw={400}>
             #{id}
           </Text>
         </Table.Th>
