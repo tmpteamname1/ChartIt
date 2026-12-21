@@ -205,16 +205,57 @@ test('the first successful creation never shows the cached empty state while ref
   await page.getByRole('table').getByText(saved.name).waitFor()
 })
 
+test('a lost response after saving prompts the owner to check the fleet before resubmitting', async (t) => {
+  const saved = []
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send, _, route) => {
+      const request = route.request()
+      if (request.method() === 'GET') return send(list(saved))
+      saved.push({
+        ...vessel(saved.length + 1),
+        name: request.postDataJSON().name,
+        is_active: true,
+      })
+      return route.abort('connectionreset')
+    },
+  })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(fleet)
+  await page.getByText('Još nemate plovila').waitFor()
+  await add(page).click()
+  await fillForm(page)
+  await save(page).press('Enter')
+
+  const alert = page.getByRole('alert')
+  await alert.and(page.locator(':focus')).waitFor()
+  assert.equal(await page.evaluate(() => navigator.onLine), true)
+  const message = await alert.innerText()
+  assert.match(message, /Ne možemo potvrditi je li plovilo dodano/)
+  assert.match(message, /Prije ponovnog slanja provjerite flotu/)
+  assert.doesNotMatch(message, /pokušajte ponovno/i)
+  await page.keyboard.press('Tab')
+  const link = alert.getByRole('link', { name: /provjerite flotu/ })
+  await link.and(page.locator(':focus')).waitFor()
+  assert.equal(await link.getAttribute('href'), fleet)
+  assert.equal(await link.getAttribute('target'), '_blank')
+  assert.equal(await field(page, 'name').inputValue(), 'Školjić')
+  assert.equal(await field(page, 'daily_price').inputValue(), '250,50')
+  await noOverflow(page)
+
+  await button(page, 'Odustani').click()
+  await page.getByRole('article', { name: 'Školjić' }).waitFor()
+  assert.equal(saved.length, 1)
+  assert.equal(await page.getByText('Plovilo je dodano u flotu.').count(), 0)
+})
+
 test('submitting a vessel offline fails immediately, preserves input and does not replay on reconnect', async (t) => {
   const saved = { ...vessel(1), name: 'Školjić', is_active: true }
   let posts = 0
   const page = await setup(t, {
     ...owner,
-    [api]: async (send, _, route) => {
+    [api]: (send, _, route) => {
       if (route.request().method() === 'POST') {
-        if (!(await page.evaluate(() => navigator.onLine))) {
-          return route.abort('internetdisconnected')
-        }
         posts++
         return send(saved, 201)
       }
@@ -224,16 +265,19 @@ test('submitting a vessel offline fails immediately, preserves input and does no
   await page.goto(form)
   await fillForm(page)
   await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
   await save(page).click()
   const alert = page.getByRole('alert').filter({ hasText: /Mrežna veza je prekinuta/ })
   await alert.and(page.locator(':focus')).waitFor()
+  assert.match(await alert.innerText(), /Zahtjev nije poslan/)
+  assert.equal(posts, 0)
   assert.equal(await field(page, 'name').inputValue(), 'Školjić')
   assert.equal(await field(page, 'daily_price').inputValue(), '250,50')
   assert.equal(await save(page).isDisabled(), false)
   assert.equal(await button(page, 'Odustani').isDisabled(), false)
 
   await page.context().setOffline(false)
-  await page.waitForTimeout(150)
+  await page.waitForFunction(() => navigator.onLine)
   assert.equal(posts, 0)
   assert.equal(new URL(page.url()).pathname, form)
 

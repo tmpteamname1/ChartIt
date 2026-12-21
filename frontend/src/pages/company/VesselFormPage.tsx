@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Box,
   Button,
   Card,
@@ -17,7 +18,7 @@ import {
   Title,
 } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type SubmitEvent, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type SubmitEvent, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { catalogKeys, getCategories, getPorts } from '../../api/catalog'
@@ -28,8 +29,9 @@ import styles from './Fleet.module.css'
 const fleetPath = '/tvrtka/flota'
 const maxSmallInteger = 32_767
 
-function isOfflineError(error: unknown) {
-  return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
+function isUncertainOutcome(error: unknown) {
+  // A lost response or server error can occur after the vessel was saved.
+  return !(error instanceof ApiError) || error.status >= 500
 }
 
 function readVesselForm(form: HTMLFormElement) {
@@ -113,7 +115,7 @@ function NewVesselForm() {
   const formErrorRef = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
-  const [formErrors, setFormErrors] = useState<string[]>([])
+  const [formError, setFormError] = useState<ReactNode>(null)
   const categories = useQuery({
     queryKey: catalogKeys.categories(),
     queryFn: ({ signal }) => getCategories(signal),
@@ -124,11 +126,14 @@ function NewVesselForm() {
   })
   const { mutate, isPending } = useMutation({
     mutationFn: createVessel,
-    // An offline submission must fail visibly, never resume silently on reconnect.
+    // Never queue or retry a creation if the connection drops during submission.
     networkMode: 'always',
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: companyKeys.all }),
-    onSettled: () => {
+    retry: false,
+    onSettled: (_, error) => {
       submitting.current = false
+      if (!error || isUncertainOutcome(error)) {
+        return queryClient.invalidateQueries({ queryKey: companyKeys.all })
+      }
     },
   })
 
@@ -143,11 +148,11 @@ function NewVesselForm() {
       const firstInvalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
       firstInvalid?.focus({ preventScroll: true })
       firstInvalid?.scrollIntoView({ block: 'center' })
-    } else if (formErrors.length > 0) {
+    } else if (formError) {
       formErrorRef.current?.focus({ preventScroll: true })
       formErrorRef.current?.scrollIntoView({ block: 'center' })
     }
-  }, [fieldErrors, formErrors, isPending])
+  }, [fieldErrors, formError, isPending])
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -155,8 +160,14 @@ function NewVesselForm() {
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
-    setFormErrors([])
+    setFormError(null)
     if (Object.keys(errors).length > 0) return
+    if (!navigator.onLine) {
+      setFormError(
+        'Mrežna veza je prekinuta. Zahtjev nije poslan. Unos je sačuvan u obrascu. Nakon povratka veze pokušajte ponovno.',
+      )
+      return
+    }
 
     submitting.current = true
     mutate(values, {
@@ -164,6 +175,19 @@ function NewVesselForm() {
         void navigate(fleetPath, { replace: true, state: { createdVesselName: vessel.name } })
       },
       onError: (error) => {
+        if (isUncertainOutcome(error)) {
+          setFormError(
+            <>
+              Ne možemo potvrditi je li plovilo dodano. Unos je sačuvan u obrascu. Prije ponovnog
+              slanja{' '}
+              <Anchor href={fleetPath} target="_blank" rel="noopener" underline="always" inherit>
+                provjerite flotu (nova kartica)
+              </Anchor>
+              .
+            </>,
+          )
+          return
+        }
         const fieldMessages: Partial<Record<keyof VesselCreate, string>> = {}
         const generalMessages: string[] = []
         if (error instanceof ApiError && error.status === 400) {
@@ -178,15 +202,11 @@ function NewVesselForm() {
           if (generalMessages.length === 0 && Object.keys(fieldMessages).length === 0) {
             generalMessages.push('Provjerite unesene podatke.')
           }
-        } else if (isOfflineError(error)) {
-          generalMessages.push(
-            'Mrežna veza je prekinuta. Podaci su sačuvani. Nakon povratka veze pokušajte ponovno.',
-          )
         } else {
           generalMessages.push('Plovilo nije moguće spremiti. Pokušajte ponovno.')
         }
         setFieldErrors(fieldMessages)
-        setFormErrors(generalMessages)
+        setFormError(generalMessages.join(' '))
       },
     })
   }
@@ -218,9 +238,9 @@ function NewVesselForm() {
       {optionsEmpty && (
         <Alert color="yellow">Za dodavanje plovila potrebne su kategorije i matične luke.</Alert>
       )}
-      {formErrors.length > 0 && (
+      {formError && (
         <Alert ref={formErrorRef} tabIndex={-1} color="red" role="alert">
-          {formErrors.join(' ')}
+          {formError}
         </Alert>
       )}
       <Box component="form" className={styles.form} ref={formRef} onSubmit={submit} noValidate>
