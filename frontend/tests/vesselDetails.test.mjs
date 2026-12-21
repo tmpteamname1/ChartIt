@@ -877,6 +877,7 @@ test('full photo fits the screen and keyboard navigation preserves selection and
   await p.keyboard.press('Enter')
   const dialog = p.getByRole('dialog')
   await dialog.waitFor()
+  assert.equal(await dialog.locator('h2 p').count(), 0)
   await p.waitForFunction(() => document.activeElement.closest('[role="dialog"]'))
   await p.keyboard.press('ArrowRight')
   await dialog.getByText('Fotografija 2 / 2').waitFor()
@@ -1035,6 +1036,68 @@ test('company visits restore edited dates and services only for the current deta
   assert(!(await p.getByRole('checkbox').isChecked()))
 })
 
+test('a pending edge tile gets a timeout only after panning it to the center', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.goto(detail)
+  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  await button(p, 'Proširi kartu').click()
+  const dialog = p.getByRole('dialog')
+  await dialog.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+  // Use z=14 so the inline map cannot already have loaded the same image.
+  const west = 'https://tile.openstreetmap.org/14/8939/5988.png'
+  await p.route(west, () => {})
+  const requested = p.waitForRequest(west)
+  await button(dialog, 'Približi kartu').click()
+  await requested
+  await dialog.locator('img.leaflet-tile-loaded[src$="/14/8940/5988.png"]').waitFor()
+  await p.clock.fastForward(6500)
+  await dialog.locator('.leaflet-container').press('ArrowLeft')
+  await p.clock.runFor(400)
+  await p.clock.fastForward(6500)
+  await dialog.getByText('Karta trenutačno nije dostupna.').waitFor()
+  assert(await p.locator('main .leaflet-container').isVisible())
+})
+
+test('expanded map respects zoom limits and times out on the center across the date line', async (t) => {
+  const p = await setup(t)
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.setViewportSize({ width: 375, height: 812 })
+  await p.goto(detail)
+  await button(p, 'Proširi kartu').click()
+  const dialog = p.getByRole('dialog')
+  const map = dialog.locator('.leaflet-container')
+  const plus = button(dialog, 'Približi kartu')
+  const minus = button(dialog, 'Udalji kartu')
+  await map.locator('.leaflet-tile-loaded').first().waitFor()
+  await map.focus()
+  for (let i = 0; i < 2; i++) await p.keyboard.press('Shift+Equal')
+  await dialog.locator('button[aria-label="Približi kartu"]:disabled').waitFor()
+  assert(await minus.isEnabled())
+  for (let i = 0; i < 6; i++) await p.keyboard.press('Shift+Minus')
+  await dialog.locator('button[aria-label="Udalji kartu"]:disabled').waitFor()
+  assert(await plus.isEnabled())
+
+  // Two 240 px pans at z=2 take Split just east of 180°. The next
+  // center has grid x=8 at z=3, but the server sees wrapped x=0.
+  for (let i = 0; i < 2; i++) {
+    await p.keyboard.press('Shift+ArrowRight')
+    await p.clock.runFor(400)
+  }
+  const center = 'https://tile.openstreetmap.org/3/0/2.png'
+  await p.route(center, () => {})
+  const requested = p.waitForRequest(center)
+  await plus.click()
+  await requested
+  await map.locator('.leaflet-tile-loaded[src*="/3/"]').first().waitFor()
+  await p.clock.fastForward(6500)
+  await dialog.getByText('Karta trenutačno nije dostupna.').waitFor()
+  await button(dialog, 'Pokušaj ponovno').click()
+  await map.locator('.leaflet-tile-loaded').first().waitFor()
+  assert(await plus.isEnabled())
+  assert(await minus.isEnabled())
+})
+
 test('expanded map zooms, resets and returns focus without losing the booking', async (t) => {
   const p = await setup(t)
   await p.setViewportSize({ width: 320, height: 640 })
@@ -1054,6 +1117,7 @@ test('expanded map zooms, resets and returns focus without losing the booking', 
       .first()
       .waitFor()
   await loaded(13)
+  assert.equal(await dialog.locator('h2 p').count(), 0)
   await button(dialog, 'Približi kartu').click()
   await loaded(14)
   await button(dialog, 'Vrati prikaz na luku').click()

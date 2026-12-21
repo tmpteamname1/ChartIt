@@ -90,9 +90,13 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
         <Title order={2} mt="sm">
           Opis
         </Title>
-        <Text style={{ whiteSpace: 'pre-line' }}>
-          {vessel.description.trim() || 'Opis nije dostupan.'}
-        </Text>
+        {vessel.description.trim() ? (
+          <Text style={{ whiteSpace: 'pre-line' }}>{vessel.description.trim()}</Text>
+        ) : (
+          <Text size="sm" c="dimmed">
+            Opis nije dostupan.
+          </Text>
+        )}
       </Stack>
       <Stack gap="xs">
         <Title order={2}>Tvrtka</Title>
@@ -157,7 +161,7 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
           onClose={() => setExpanded(false)}
           fullScreen
           title={
-            <Text fw={600} lineClamp={1}>
+            <Text span fw={600} lineClamp={1}>
               Matična luka · {home_port.name}
             </Text>
           }

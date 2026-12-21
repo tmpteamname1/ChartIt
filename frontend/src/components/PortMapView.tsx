@@ -1,15 +1,25 @@
 import { ActionIcon, Group, Text } from '@mantine/core'
 import { IconMinus, IconPlus, IconMapPin } from '@tabler/icons-react'
-import { CRS, type Map as LeafletMap, icon, latLng, type TileEvent } from 'leaflet'
+import { CRS, type Map as LeafletMap, icon, latLng, type TileEvent, type LatLng } from 'leaflet'
 import markerUrl from 'leaflet/dist/images/marker-icon.png'
 import markerRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png'
 import shadowUrl from 'leaflet/dist/images/marker-shadow.png'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MapContainer, Marker, TileLayer, Tooltip } from 'react-leaflet'
 import type { Port } from '../api/catalog'
 
 const zoom = 13
+const minZoom = 2
+const maxZoom = 19
 const tileSize = 256
+
+// Leaflet wraps the URL, but tile events keep the x coordinate of each world copy.
+// Project the unwrapped center too, so another copy cannot finish its request.
+function centerKey(center: LatLng, z: number) {
+  const { x, y } = CRS.EPSG3857.latLngToPoint(center, z).divideBy(tileSize).floor()
+  return `${z}/${x}/${y}`
+}
+
 const portIcon = icon({
   iconUrl: markerUrl,
   iconRetinaUrl: markerRetinaUrl,
@@ -39,18 +49,35 @@ export default function PortMapView({
   onTileError,
 }: Props) {
   const [map, setMap] = useState<LeafletMap | null>(null)
-  if (!stylesReady) return children
-
-  const position = latLng(Number(port.latitude), Number(port.longitude))
-  // Ignore failures at the edges of the visible map.
-  const forCenterTile =
-    (handle: () => void) =>
-    ({ coords }: TileEvent) => {
-      if (coords.z !== (map?.getZoom() ?? zoom)) return
-      const center = map?.getCenter() ?? position
-      const tile = CRS.EPSG3857.latLngToPoint(center, coords.z).divideBy(tileSize).floor()
-      if (tile.equals(coords)) handle()
+  const [level, setLevel] = useState(zoom)
+  const pending = useRef(new Set<string>())
+  useEffect(() => {
+    if (!map) return
+    // A tile already requested at the edge can become the center after a pan.
+    const updateCenter = () => {
+      const z = map.getZoom()
+      setLevel(z)
+      if (pending.current.has(centerKey(map.getCenter(), z))) onTileStart()
+      else onTileLoad()
     }
+    map.on('moveend', updateCenter)
+    return () => {
+      map.off('moveend', updateCenter)
+    }
+  }, [map, onTileStart, onTileLoad])
+
+  if (!stylesReady) return children
+  const position = latLng(Number(port.latitude), Number(port.longitude))
+  const trackTile = ({ coords: { x, y, z }, type }: TileEvent) => {
+    const key = `${z}/${x}/${y}`
+    const starting = type === 'tileloadstart'
+    if (starting) pending.current.add(key)
+    else if (!pending.current.delete(key)) return
+    if (key !== centerKey(map?.getCenter() ?? position, map?.getZoom() ?? zoom)) return
+    if (starting) onTileStart()
+    else if (type === 'tileerror') onTileError()
+    else onTileLoad()
+  }
   return (
     <>
       {interactive && (
@@ -59,6 +86,7 @@ export default function PortMapView({
             size={44}
             variant="light"
             aria-label="Približi kartu"
+            disabled={!map || level >= maxZoom}
             onClick={() => map?.zoomIn()}
           >
             <IconPlus aria-hidden />
@@ -67,6 +95,7 @@ export default function PortMapView({
             size={44}
             variant="light"
             aria-label="Udalji kartu"
+            disabled={!map || level <= minZoom}
             onClick={() => map?.zoomOut()}
           >
             <IconMinus aria-hidden />
@@ -84,8 +113,8 @@ export default function PortMapView({
       )}
       <MapContainer
         ref={interactive ? setMap : undefined}
-        minZoom={interactive ? 2 : undefined}
-        maxZoom={19}
+        minZoom={interactive ? minZoom : undefined}
+        maxZoom={maxZoom}
         zoomAnimation={false}
         center={position}
         zoom={zoom}
@@ -108,10 +137,11 @@ export default function PortMapView({
           attribution='© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
           tileSize={tileSize}
           eventHandlers={{
-            tileloadstart: forCenterTile(onTileStart),
-            tileload: forCenterTile(onTileLoad),
-            ...(interactive && { tileabort: onTileLoad, load: onTileLoad }),
-            tileerror: forCenterTile(onTileError),
+            tileloadstart: trackTile,
+            tileload: trackTile,
+            tileerror: trackTile,
+            tileabort: trackTile,
+            tileunload: trackTile,
           }}
         />
         <Marker

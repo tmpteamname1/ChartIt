@@ -192,7 +192,7 @@ function CompanyPage() {
       <Stack gap="xl" className={styles.profile}>
         <Stack gap="xs" align="start">
           <Anchor component="button" type="button" mih={44} onClick={goBack}>
-            <Group gap={4}>
+            <Group component="span" gap={4}>
               <IconChevronLeft size={17} aria-hidden />
               Natrag
             </Group>

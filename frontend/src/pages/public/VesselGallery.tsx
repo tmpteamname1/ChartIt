@@ -104,7 +104,7 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
             close: styles.galleryClose,
           }}
           title={
-            <Text fw={600} lineClamp={1} style={{ overflowWrap: 'anywhere' }}>
+            <Text span fw={600} lineClamp={1} style={{ overflowWrap: 'anywhere' }}>
               {vessel.name}
             </Text>
           }
