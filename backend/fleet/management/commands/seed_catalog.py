@@ -10,6 +10,11 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
+            '--extended',
+            action='store_true',
+            help='Add 72 demo vessels for testing search filters and pagination.',
+        )
+        parser.add_argument(
             '--reset',
             action='store_true',
             help='Delete the catalog data created by this command and create it again.',
@@ -34,7 +39,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             if options['reset']:
                 reset_catalog()
-            counts = seed_catalog()
+            counts = seed_catalog(extended=options['extended'])
 
         self.stdout.write(
             self.style.SUCCESS(

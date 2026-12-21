@@ -529,6 +529,45 @@ class SeedCatalogTests(TestCase):
 
         self.assertEqual(self.counts(), first)
 
+    @patch('fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16)))
+    def test_extended_catalog_preserves_existing_vessels_and_can_be_repeated(self, _photo):
+        self.run_seed()
+        original = set(Vessel.objects.values_list('pk', flat=True))
+        self.run_seed('--extended')
+        self.assertEqual(Vessel.objects.filter(pk__in=original).count(), 15)
+        active = Vessel.objects.filter(is_active=True)
+        self.assertEqual(active.count(), 86)
+        self.assertEqual(active.values('home_port', 'category', 'company').distinct().count(), 72)
+        first = self.counts()
+        self.run_seed('--extended')
+        self.run_seed()
+        self.assertEqual(self.counts(), first)
+
+        self.run_seed('--reset')
+        self.assertEqual(active.count(), 14)
+
+    @patch('fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16)))
+    def test_extended_catalog_supports_combined_filters_and_pagination(self, _photo):
+        self.run_seed('--extended')
+        response = self.client.get(
+            '/api/vessels/',
+            {
+                'port': Port.objects.get(name='Split').pk,
+                'category': Category.objects.get(name='Katamaran').pk,
+                'people': 10,
+                'max_price': '500.00',
+                'ordering': 'daily_price',
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row['name'] for row in response.json()['results']], ['Jugo', 'Čigra Plus']
+        )
+        last = self.client.get('/api/vessels/', {'page': 5}).json()
+        self.assertEqual(last['count'], 86)
+        self.assertEqual(len(last['results']), 6)
+        self.assertIsNone(last['next'])
+
     def test_reset_recreates_catalog(self):
         self.run_seed()
         first = self.counts()

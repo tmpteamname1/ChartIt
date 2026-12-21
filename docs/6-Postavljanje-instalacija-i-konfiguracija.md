@@ -80,11 +80,26 @@ docker compose exec backend python manage.py createsuperuser
 Demo katalog (tvrtke, luke, kategorije, plovila i fotografije) stvara se naredbom:
 
 ```bash
-docker compose exec backend python manage.py seed_catalog          # demo katalog
-docker compose exec backend python manage.py seed_catalog --reset  # obriši i ponovno stvori katalog
+docker compose exec backend python manage.py seed_catalog
 ```
 
 Naredba stvara tri demo tvrtke s plovilima, fotografijama i po tri dodatne usluge te jedno razdoblje nedostupnosti u budućnosti (plovilo Burin). Može se pokretati više puta bez duplikata; bez `--force` odbija rad kad je `DJANGO_DEBUG` isključen. Pokretanje nad produkcijskom bazom opisano je u odjeljku [Početni podaci u produkciji](#početni-podaci-u-produkciji).
+
+Za ST-02 koristite osnovni katalog s 14 aktivnih plovila i jednom neaktivnom Zadrankom. Za ručno isprobavanje filtara i straničenja u lokalnom razvoju pokrenite sljedeću naredbu.
+
+```bash
+docker compose exec backend python manage.py seed_catalog --extended
+```
+
+Na praznoj bazi naredba stvara osnovni katalog i dodaje 72 plovila. Ako osnovni katalog već postoji, dopunjava ga bez promjene postojećih ID-jeva.
+
+Prošireni katalog bez drugih podataka ima 86 aktivnih plovila na pet stranica (20 + 20 + 20 + 20 + 6). Svaka od tri demo tvrtke ima plovilo svake kategorije u svih šest luka. Isprobajte sljedeće kombinacije filtara.
+
+- Za luku Split, kategoriju Katamaran, najmanje 10 osoba i najviše 500 € dnevno pojavljuju se Jugo i Čigra Plus.
+- Pretraga naziva `Max` daje 24 rezultata na dvije stranice.
+- Najniža cijena od 1.000 € dnevno daje šest rezultata.
+
+Ponovno pokretanje bez `--extended` ne uklanja dodatna plovila. Za povratak na osnovni katalog koristite zasebnu praznu bazu ili `seed_catalog --reset` samo na testnoj bazi čiji se podaci smiju obrisati. Reset briše i ručno dodana plovila demo tvrtki i njihove fotografije te može promijeniti ID-jeve. Za ponovno stvaranje proširenog kataloga mogu se kombinirati `--reset --extended`.
 
 Nakon punjenja kataloga trajno spremanje podataka provjerava se preko API-ja (ekran detalja plovila u Reactu predviđen je za kasniju iteraciju):
 
