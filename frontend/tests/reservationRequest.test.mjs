@@ -571,6 +571,59 @@ test('a 404 on the calendar refresh after a 504 keeps the warning and reservatio
   assert.equal(posts, 1)
 })
 
+test('a 404 on vessel refresh after an uncertain submit keeps the warning and reservation link', async (t) => {
+  let posts = 0
+  const p = await customer(t, {
+    '/api/vessels/5/': (send) => (posts ? send({}, 404) : send(vessel(5))),
+    [post]: (send) => {
+      posts++
+      return send({}, 504)
+    },
+    [busy]: (send) => send([]),
+    '/api/my-reservations/': (send) => send({ results: [], count: 0, next: null, previous: null }),
+  })
+  await restore(p)
+  await action(p).click()
+  const warning = p.getByRole('alert').filter({ hasText: 'Nije poznato je li zahtjev spremljen' })
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  assert(await warning.isVisible())
+  const link = warning.getByRole('link', { name: 'Moje rezervacije' })
+  assert(await link.isVisible())
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await link.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Enter')
+  await p.waitForURL('/moje-rezervacije')
+  assert.equal(posts, 1)
+})
+
+test('a 404 on vessel refresh after a successful submit keeps the confirmation', async (t) => {
+  let submitted = false
+  const p = await customer(t, {
+    '/api/vessels/5/': (send) => (submitted ? send({}, 404) : send(vessel(5))),
+    [post]: (send) => {
+      submitted = true
+      return send(saved, 201)
+    },
+    [busy]: (send) => send([]),
+  })
+  await restore(p)
+  await action(p).click()
+  const heading = p.getByRole('heading', { name: 'Zahtjev poslan' })
+  await heading.waitFor()
+  const refreshed = p.waitForResponse(
+    (res) => res.url().endsWith('/api/vessels/5/') && res.status() === 404,
+  )
+  await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await refreshed
+  assert(await heading.isVisible())
+  assert(await p.getByText('Zahtjev #92').isVisible())
+  assert(await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).isVisible())
+  assert.equal(await p.getByText('Traženi podaci nisu dostupni.').count(), 0)
+})
+
 test('signing in from vessel details restores the dates and services and reaches the pending request', async (t) => {
   let loggedIn = false
   let body

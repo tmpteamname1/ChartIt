@@ -211,7 +211,7 @@ function ServiceChoices({
   ))
 }
 
-function ReservationForm({ vessel }: { vessel: VesselDetail }) {
+function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vesselError: unknown }) {
   const { id, max_people } = vessel
   const { state } = useLocation()
   const navigationType = useNavigationType()
@@ -282,7 +282,9 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
   }, [submit.isError, submit.error, uncertain])
 
   if (submit.isSuccess) return <Confirmation reservation={submit.data} />
-  if ([busy.error, services.error, canQuote && quote.error, submit.error].some(isMissing)) {
+  if (
+    [vesselError, busy.error, services.error, canQuote && quote.error, submit.error].some(isMissing)
+  ) {
     return (
       <Stack gap="md">
         <Title order={1}>Zahtjev za rezervaciju</Title>
@@ -649,7 +651,7 @@ export default function ReservationRequestPage() {
 
   return (
     <Container size="md" px={0} style={{ overflowWrap: 'anywhere' }}>
-      {!valid || isMissing(vessel.error) ? (
+      {!valid || (!vessel.data && isMissing(vessel.error)) ? (
         <Stack gap="md">
           <Title order={1}>Zahtjev za rezervaciju</Title>
           <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
@@ -665,7 +667,11 @@ export default function ReservationRequestPage() {
           <LoadError retry={vessel.refetch} pending={vessel.isFetching} />
         </Stack>
       ) : (
-        <ReservationForm key={`${user?.id}-${key}`} vessel={vessel.data} />
+        <ReservationForm
+          key={`${user?.id}-${key}`}
+          vessel={vessel.data}
+          vesselError={vessel.error}
+        />
       )}
     </Container>
   )
