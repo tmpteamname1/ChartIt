@@ -135,8 +135,11 @@ export const reservationKeys = {
   myDetail: (id: number) => [...reservationKeys.my(), 'detail', id] as const,
   myCancel: (id: number) => [...reservationKeys.my(), 'cancel', id] as const,
   company: () => [...reservationKeys.all, 'company'] as const,
+  companyLists: (filters: CompanyReservationFilters = {}) =>
+    [...reservationKeys.company(), 'list', filters] as const,
   companyList: (filters: CompanyReservationFilters = {}, page = 1) =>
-    [...reservationKeys.company(), 'list', filters, page] as const,
+    [...reservationKeys.companyLists(filters), page] as const,
+  requestDecision: (userId: number) => [...reservationKeys.company(), 'decision', userId] as const,
   companyDetail: (id: number) => [...reservationKeys.company(), 'detail', id] as const,
   companyVessels: () => [...reservationKeys.company(), 'vessels'] as const,
   customer: (email: string) =>

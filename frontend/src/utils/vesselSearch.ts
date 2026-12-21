@@ -1,4 +1,3 @@
-import dayjs from 'dayjs'
 import type { NamedRef, VesselFilters } from '../api/catalog'
 import { formatDateRange, formatPrice } from './format'
 import { searchPeriod, todayInZagreb } from './rentalPeriod'
@@ -36,46 +35,62 @@ export function searchFilters(search: string | URLSearchParams, today = todayInZ
 
 const plural = new Intl.PluralRules('hr-HR')
 
-// The date is already part of the result heading. Only summarize the other applied filters.
-export function filterSummary(
+export type AppliedFilter = {
+  key: Exclude<keyof VesselFilters, 'page' | 'ordering' | 'end_date'>
+  label: string
+  name: string
+}
+
+export function appliedFilters(
   filters: VesselFilters,
   ports: NamedRef[] = [],
   categories: NamedRef[] = [],
   companies: NamedRef[] = [],
 ) {
-  const { people, min_price, max_price } = filters
-  const labels = [
-    ports.find((port) => port.id === filters.port)?.name,
-    categories.find((category) => category.id === filters.category)?.name,
-    companies.find((company) => company.id === filters.company)?.name,
-  ]
+  const items: AppliedFilter[] = []
+  const { start_date, end_date, people, min_price, max_price, search } = filters
+  if (start_date && end_date) {
+    items.push({ key: 'start_date', name: 'termin', label: formatDateRange(start_date, end_date) })
+  }
+  for (const [key, name, options] of [
+    ['port', 'luku', ports],
+    ['category', 'kategoriju', categories],
+    ['company', 'tvrtku', companies],
+  ] as const) {
+    const id = filters[key]
+    if (id !== undefined) {
+      const label = options.find((item) => item.id === id)?.name
+      items.push({
+        key,
+        name,
+        label: label ?? { port: 'Polazna luka', category: 'Kategorija', company: 'Tvrtka' }[key],
+      })
+    }
+  }
   if (people) {
     const form = plural.select(people)
-    labels.push(`Najmanje ${people} ${form === 'few' ? 'osobe' : 'osoba'}`)
+    items.push({
+      key: 'people',
+      name: 'broj osoba',
+      label: `Najmanje ${people} ${form === 'few' ? 'osobe' : 'osoba'}`,
+    })
   }
-  if (min_price !== undefined) labels.push(`Od ${formatPrice(String(min_price))} / dan`)
-  if (max_price !== undefined) labels.push(`Do ${formatPrice(String(max_price))} / dan`)
-  if (filters.search) labels.push(`„${filters.search}”`)
-  return labels.filter(Boolean).join(' · ')
+  if (min_price !== undefined)
+    items.push({
+      key: 'min_price',
+      name: 'najnižu cijenu',
+      label: `Od ${formatPrice(String(min_price))} / dan`,
+    })
+  if (max_price !== undefined)
+    items.push({
+      key: 'max_price',
+      name: 'najvišu cijenu',
+      label: `Do ${formatPrice(String(max_price))} / dan`,
+    })
+  if (search) items.push({ key: 'search', name: 'naziv', label: `„${search}”` })
+  return items
 }
 
-export function resultSummary(
-  count: number,
-  { start_date, end_date }: VesselFilters,
-  showYear = false,
-) {
-  const form = plural.select(count)
-  const vessels = `${count} ${form === 'one' ? 'plovilo' : 'plovila'}`
-  if (!start_date || !end_date) return vessels
-
-  const start = dayjs(start_date)
-  const end = dayjs(end_date)
-  let range = formatDateRange(start_date, end_date)
-  if (start.isSame(end, 'year')) {
-    const from = start.isSame(end, 'month')
-      ? start.format('D.') + '–'
-      : start.format('D. M.') + ' – '
-    range = from + end.format(showYear ? 'D. M. YYYY.' : 'D. M.')
-  }
-  return `${vessels} ${form === 'few' ? 'slobodna' : 'slobodno'} ${range}`
+export function resultSummary(count: number) {
+  return `${count} ${plural.select(count) === 'one' ? 'plovilo' : 'plovila'}`
 }

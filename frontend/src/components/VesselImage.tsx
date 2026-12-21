@@ -3,7 +3,15 @@ import { IconSailboat } from '@tabler/icons-react'
 import { useState } from 'react'
 import styles from './VesselCard.module.css'
 
-export function VesselImage({ src, name }: { src: string | null; name: string }) {
+export function VesselImage({
+  src,
+  name,
+  lazy,
+}: {
+  src: string | null
+  name: string
+  lazy?: boolean
+}) {
   const [failed, setFailed] = useState(false)
   if (!src || failed) {
     return (
@@ -16,6 +24,7 @@ export function VesselImage({ src, name }: { src: string | null; name: string })
   return (
     <img
       src={src}
+      loading={lazy ? 'lazy' : 'eager'}
       alt={`Fotografija plovila ${name}`}
       className={styles.image}
       onError={() => setFailed(true)}
