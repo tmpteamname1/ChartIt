@@ -63,6 +63,17 @@ services:
       # Open-Meteo forecast API (ADR-05, #172). No key needed, so not a secret.
       - key: WEATHER_API_URL
         value: https://api.open-meteo.com/v1/forecast
+      # E-mail notifications (F-07, #160, docs chapter 6). Free web services block SMTP
+      # ports, so mail goes through Brevo's HTTP API. The sender address must be verified
+      # in Brevo; the API key is set by hand in the dashboard.
+      - key: EMAIL_BACKEND
+        value: anymail.backends.brevo.EmailBackend
+      - key: DEFAULT_FROM_EMAIL
+        value: ChartIt <progiprojekt94.fer@gmail.com>
+      - key: BREVO_API_KEY
+        sync: false
+      - key: SITE_URL
+        value: https://chartit-okv1.onrender.com
 
 databases:
   # Free databases expire 30 days after creation (14-day grace period, then deleted).

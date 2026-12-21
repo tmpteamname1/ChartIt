@@ -24,6 +24,7 @@ from . import domain
 from .domain import ACTIVE_STATUSES, RentalPeriod
 from .exceptions import PeriodUnavailable, PriceChanged, invalid
 from .models import Reservation
+from .notifications import EmailReservationNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -292,27 +293,10 @@ class DjangoCustomerDirectory:
         return User.objects.filter(email__iexact=(email or '').strip()).first()
 
 
-class LoggingReservationNotifier:
-    """Writes notifications to the log; e-mail sending replaces it in #160."""
-
-    def notify_confirmed(self, reservation):
-        logger.info('Reservation %s confirmed', reservation.pk)
-
-    def notify_rejected(self, reservation):
-        logger.info('Reservation %s rejected', reservation.pk)
-
-    def notify_cancelled(self, reservation, by_customer):
-        logger.info(
-            'Reservation %s cancelled by %s',
-            reservation.pk,
-            'customer' if by_customer else 'company',
-        )
-
-
 def default_service():
     return ReservationService(
         repository=DjangoReservationRepository(),
         catalog=DjangoFleetCatalog(),
         customers=DjangoCustomerDirectory(),
-        notifier=LoggingReservationNotifier(),
+        notifier=EmailReservationNotifier(),
     )

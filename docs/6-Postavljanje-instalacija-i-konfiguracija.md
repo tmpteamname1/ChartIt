@@ -243,8 +243,12 @@ Varijable koje su već postavljene u okruženju (Docker, Render ili naredbeni re
 | `GOOGLE_CLIENT_ID` | ne | nema | OAuth Client ID iz Google Cloud Consolea (`xxx.apps.googleusercontent.com`). Lokalno ID klijenta "ChartIt Web Client (lokalno)", na Renderu ID produkcijskog klijenta. |
 | `GOOGLE_CLIENT_SECRET` | da | nema | OAuth Client Secret (`GOCSPX-...`) istog klijenta. Lokalno secret lokalnog klijenta; produkcijski secret postoji samo na Renderu. |
 | `ENABLE_TEST_LOGIN` | ne | `False` | Uključuje testnu prijavu (odjeljak [Testna prijava](#testna-prijava)). Samo lokalno. |
+| `EMAIL_BACKEND` | ne | `django.core.mail.backends.console.EmailBackend` | Način slanja e-pošte (odjeljak [Slanje e-pošte](#slanje-e-pošte)). Lokalno se poruke ispisuju u konzoli backenda; na Renderu `anymail.backends.brevo.EmailBackend`. |
+| `DEFAULT_FROM_EMAIL` | ne | `ChartIt <noreply@localhost>` | Pošiljatelj obavijesti. Na Renderu timska adresa iz odjeljka [Registracija OAuth aplikacije](#registracija-oauth-aplikacije), potvrđena kod Breva. |
+| `BREVO_API_KEY` | da | prazno | API ključ Breva (`xkeysib-...`). Postoji samo na Renderu; lokalno nije potreban. |
+| `SITE_URL` | ne | `http://localhost:5173` | Javna adresa aplikacije za poveznice u porukama (`/moje-rezervacije/<id>`). Na Renderu `https://chartit-okv1.onrender.com`. |
 
-Varijable koje će se dodati s kasnijim zadacima (slanje e-pošte) upisuju se u ovu tablicu i u `.env.example` u istom PR-u u kojem se uvode. `.env.example` sadrži samo primjere i vrijednosti za lokalni razvoj, nikad stvarne tajne.
+Nove varijable upisuju se u ovu tablicu i u `.env.example` u istom PR-u u kojem se uvode. `.env.example` sadrži samo primjere i vrijednosti za lokalni razvoj, nikad stvarne tajne.
 
 #### Frontend
 
@@ -306,6 +310,8 @@ Health check je `/api/health/`: promet prelazi na novu verziju tek kada ona odgo
 | `GOOGLE_CLIENT_SECRET` | Upisuje se ručno u Render > `chartit` > Environment (`sync: false`). Render ne traži vrijednost za postojeći Blueprint, pa se nakon dodavanja u `render.yaml` mora postaviti ručno. |
 | `MEDIA_S3_BUCKET`, `MEDIA_S3_ENDPOINT_URL`, `MEDIA_S3_PUBLIC_URL`, `MEDIA_S3_ACCESS_KEY_ID`, `MEDIA_S3_SECRET_ACCESS_KEY` | Upisuju se ručno (`sync: false`) prema odjeljku [Postavljanje spremnika](#postavljanje-spremnika-cloudflare-r2). Ključevi su tajne; ostale tri vrijednosti nisu, ali su na istom mjestu kao i ključevi. Dok `MEDIA_S3_BUCKET` nije postavljen, fotografije se spremaju na disk servisa i gube se. |
 | `WEATHER_API_URL` | `render.yaml`, adresa Open-Meteo API-ja. Nije tajna. |
+| `EMAIL_BACKEND`, `DEFAULT_FROM_EMAIL`, `SITE_URL` | `render.yaml`. Nisu tajne. |
+| `BREVO_API_KEY` | Upisuje se ručno u Render > `chartit` > Environment (`sync: false`) prema odjeljku [Slanje e-pošte](#slanje-e-pošte). Dok nije postavljen, slanje ne uspijeva i greška se bilježi u zapisima, a rezervacije rade normalno. |
 
 `DJANGO_DEBUG` nije postavljen, pa je `False`, a time su uključeni i preusmjeravanje na HTTPS, sigurni kolačići i HSTS. Render prekida TLS i prosljeđuje zahtjeve sa zaglavljem `X-Forwarded-Proto`, prema kojem Django prepoznaje HTTPS.
 
@@ -438,6 +444,43 @@ Privremena pohrana se prazni pri svakom ponovnom pokretanju servisa, što je pri
 1. U `providers.py` dodati klasu koja nasljeđuje `WeatherProvider` i vraća `{datum: {temperature_max, temperature_min, wind_speed_max, condition}}`.
 2. U `services.py` promijeniti `get_provider()`.
 3. Po potrebi promijeniti `WEATHER_API_URL`.
+
+### Slanje e-pošte
+
+Korisnik e-poštom dobiva potvrdu rezervacije s nazivom i kontaktom tvrtke te obavijest o odbijanju ili otkazivanju (F-07, C-05). Poruke šalje `EmailReservationNotifier` (`backend/reservations/notifications.py`) iz predložaka u `backend/reservations/templates/reservations/email/`, tek nakon spremanja promjene (`transaction.on_commit`). Neuspjelo slanje ne poništava promjenu: bilježi se u zapisima poslužitelja s ID-jem rezervacije, vrstom obavijesti i vrstom greške, bez adrese i sadržaja poruke (tehnički dug u 4.7).
+
+#### Odabir pružatelja
+
+Renderov besplatni plan od rujna 2025. blokira odlazni promet na SMTP portove 25, 465 i 587 ([Render changelog](https://render.com/changelog/free-web-services-will-no-longer-allow-outbound-traffic-to-smtp-ports)), pa se e-pošta šalje HTTP API-jem pružatelja (port 443) preko biblioteke [django-anymail](https://anymail.dev/). Uvjeti: besplatno bez kartice, HTTP API, slanje bilo kojem primatelju bez vlastite domene. Uvjeti su provjereni na službenim stranicama pružatelja u prosincu 2026.
+
+| Pružatelj | Besplatno | Prednosti | Nedostaci |
+| --- | --- | --- | --- |
+| **Brevo** (odabran) | 300 poruka dnevno | Bez kartice; dovoljno je potvrditi jednu adresu pošiljatelja; šalje bilo kojem primatelju | Poruke s adrese besplatne pošte (Gmail) mogu završiti u neželjenoj pošti |
+| Mailjet | 200 poruka dnevno (6 000 mjesečno) | Također potvrda jedne adrese | Manja dnevna kvota |
+| Resend, Mailgun | 100 poruka dnevno | Jednostavan API | Bez vlastite domene šalju samo na adrese vlasnika računa ili unaprijed odobrene adrese |
+
+Odabran je Brevo jer je dnevna kvota višestruko veća od očekivanog prometa, a za javnu instancu nije potrebna vlastita domena.
+
+#### Ponašanje poslužitelja
+
+| Svojstvo | Vrijednost |
+| --- | --- |
+| Poruke | potvrda (pri potvrdi zahtjeva i pri stvaranju rezervacije u panelu), odbijanje, otkazivanje (s naznakom je li otkazao korisnik ili tvrtka); tekstni oblik, na hrvatskom, s poveznicom na `/moje-rezervacije/<id>` |
+| Vrijeme čekanja | `ANYMAIL['REQUESTS_TIMEOUT'] = 10` s; zahtjev korisnika čeka na pružatelja najviše toliko |
+| Lokalno | konzolni backend: poruka se ispisuje u zapisima backenda (`docker compose logs backend`), račun kod pružatelja nije potreban |
+| Testovi | Django automatski koristi memorijski backend (`django.core.mail.outbox`) |
+| Ponovni pokušaji | nema; neuspjela poruka se ne šalje ponovno (4.7) |
+
+#### Postavljanje na Renderu
+
+Postavlja se jednom, na timskom računu.
+
+1. Na [brevo.com](https://www.brevo.com/) otvoriti besplatni račun s timskom adresom.
+2. Senders, Domains & Dedicated IPs > Senders: dodati timsku adresu kao pošiljatelja i potvrditi je poveznicom iz primljene poruke. Bez potvrđene adrese Brevo odbija slanje.
+3. SMTP & API > API Keys: stvoriti ključ (npr. `chartit-render`) i odmah ga upisati u Render > `chartit` > Environment kao `BREVO_API_KEY`. Ključ se ne sprema nigdje drugdje.
+4. Nakon ponovnog pokretanja servisa provjeriti potvrdu na javnoj instanci: testnim korisnikom poslati zahtjev, potvrditi ga kao djelatnik i provjeriti primljenu poruku. U Brevu (Transactional > Logs) vidi se je li poruka predana.
+
+Kod sumnje na curenje ključ se opoziva u Brevu i stvara novi (odjeljak [Postupak kada tajna završi u repozitoriju](#postupak-kada-tajna-završi-u-repozitoriju)).
 
 ### Pristup i administracija
 
