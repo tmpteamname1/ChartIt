@@ -1,0 +1,19 @@
+{% autoescape off %}Poštovani,
+
+vaša rezervacija plovila {{ vessel.name }} je potvrđena.
+
+Termin: od {{ reservation.start_date|date:"j. n. Y." }} do {{ reservation.end_date|date:"j. n. Y." }} (dan povratka)
+Luka preuzimanja: {{ reservation.pickup_port.name }}
+Broj osoba: {{ reservation.number_of_people }}
+Dodatne usluge:{% for item in selected_services %}
+- {{ item.service.name }} ({{ item.price_at_booking }} EUR){% empty %} nema{% endfor %}
+Ukupni iznos: {{ reservation.total_price }} EUR
+
+Charter tvrtka: {{ company.name }}
+E-pošta: {{ company.email }}
+Telefon: {{ company.phone }}
+
+Detalji rezervacije: {{ link }}
+
+ChartIt
+{% endautoescape %}

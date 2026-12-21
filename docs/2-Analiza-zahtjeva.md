@@ -96,7 +96,7 @@ Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *
 | F-04 | UC-02, UC-03, UC-05, UC-09, UC-12 | Usluga rezervacija i ograničenje isključivanja u bazi (ADR-03) | `DatabaseExtensionTests` provjerava proširenje `btree_gist`. Model rezervacije, ograničenje preklapanja i provjera istodobnih zahtjeva bili su planirani. |
 | F-05 | UC-02, UC-03, UC-05, UC-12, UC-13 | Usluga rezervacija | *na čekanju* |
 | F-06 | UC-03 | Korisnički dio; Usluga rezervacija | *na čekanju* |
-| F-07 | UC-03, UC-05, UC-12 | Usluga obavijesti | *na čekanju* |
+| F-07 | UC-03, UC-05, UC-12 | Usluga obavijesti (`reservations/notifications.py`, Brevo) | `EmailNotificationTests` provjerava sadržaj potvrde (i za rezervaciju iz panela), odbijanja i otkazivanja te da greška pružatelja ne mijenja status i bilježi se u zapisima (#160). Dostava na javnoj instanci provjerava se ručno. |
 | F-08 | UC-04 | Panel tvrtke i upravljanje flotom (`fleet`) | `VesselTests`, `PhotoTests`, `VesselAdminTests` i `CompanyVesselApiTests` provjeravaju model, Django admin i dohvat flote (#101). Obrazac novog plovila radio je s probnim podacima. Stvaranje kroz API spojeno je nakon predaje (#102). |
 | F-09 | UC-04 | Panel tvrtke i upravljanje flotom | `VesselTests` pokriva pohranu dnevne cijene. Uređivanje cijena u panelu i cjenik dodatnih usluga bili su planirani. |
 | F-10 | UC-09 | Panel tvrtke; Upravljanje flotom | *na čekanju* |
