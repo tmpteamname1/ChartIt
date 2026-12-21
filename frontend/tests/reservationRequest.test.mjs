@@ -495,6 +495,11 @@ test('missing vessel and invalid route never open a form', async (t) => {
   for (const url of [path, '/plovila/bad/rezervacija']) {
     await p.goto(url)
     await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+    assert.equal(await p.getByRole('heading', { level: 1 }).count(), 1)
+    assert.equal(
+      await p.getByRole('heading', { level: 1, name: 'Zahtjev za rezervaciju' }).count(),
+      1,
+    )
     assert.equal(await action(p).count(), 0)
   }
 })
@@ -513,6 +518,8 @@ for (const failure of ['network', 'server']) {
       await restore(p)
       await action(p).click()
       const alert = p.getByRole('alert').filter({ hasText: 'Prije ponovnog slanja' })
+      await alert.waitFor()
+      assert(await alert.evaluate((el) => el === document.activeElement))
       await alert.getByRole('link', { name: 'Moje rezervacije' }).click()
       assert.equal(calls, 1)
     },

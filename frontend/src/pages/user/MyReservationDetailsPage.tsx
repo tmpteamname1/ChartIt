@@ -52,7 +52,7 @@ function ReservationSummary({ reservation }: { reservation: MyReservation }) {
             {vessel.name}
           </Title>
           <Group gap="xs" wrap="nowrap" c="blue.9" fw={600} fz="sm">
-            <IconCalendarEvent size={20} aria-hidden />
+            <IconCalendarEvent size={20} aria-hidden style={{ flexShrink: 0 }} />
             {formatDateRange(reservation.start_date, reservation.end_date)}
           </Group>
         </Stack>
@@ -201,9 +201,21 @@ function Reservation({ id }: { id: number }) {
   if (opened && !canCancel && !pending) setOpened(false)
 
   if ((query.isSuccess && query.data === null) || isMissing(error)) {
-    return <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+    return (
+      <Stack gap="md">
+        <Title order={1}>Detalji rezervacije</Title>
+        <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+      </Stack>
+    )
   }
-  if (query.isPending) return <PageLoader />
+  if (query.isPending) {
+    return (
+      <Stack gap="md">
+        <Title order={1}>Detalji rezervacije</Title>
+        <PageLoader />
+      </Stack>
+    )
+  }
 
   // Keep the last known details on transient failures, never on a denied request.
   const unavailable =
@@ -229,6 +241,7 @@ function Reservation({ id }: { id: number }) {
 
   return (
     <Stack gap="md">
+      {!reservation && <Title order={1}>Detalji rezervacije</Title>}
       {feedbackMessage && (
         <div ref={feedback} tabIndex={-1} className={styles.feedback}>
           {feedbackMessage}
@@ -306,6 +319,7 @@ function Reservation({ id }: { id: number }) {
             styles={{ title: { fontWeight: 700, fontSize: 'var(--mantine-font-size-lg)' } }}
             centered
             withCloseButton={false}
+            returnFocus={!cancel.isSuccess && !error}
             closeOnEscape={!pending}
             closeOnClickOutside={!pending}
           >
@@ -374,7 +388,10 @@ export default function MyReservationDetailsPage() {
       {valid ? (
         <Reservation key={`${user?.id}-${id}`} id={reservationId} />
       ) : (
-        <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+        <Stack gap="md">
+          <Title order={1}>Detalji rezervacije</Title>
+          <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+        </Stack>
       )}
     </Container>
   )

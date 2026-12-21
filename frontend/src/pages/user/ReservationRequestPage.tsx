@@ -257,7 +257,12 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
 
   if (submit.isSuccess) return <Confirmation reservation={submit.data} />
   if ([busy.error, services.error, canQuote && quote.error, submit.error].some(isMissing)) {
-    return <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+    return (
+      <Stack gap="md">
+        <Title order={1}>Zahtjev za rezervaciju</Title>
+        <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+      </Stack>
+    )
   }
 
   const error = submit.error instanceof ApiError ? submit.error : null
@@ -477,23 +482,25 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                   )}
                   {missingService && services.isSuccess && services.fetchStatus === 'idle' && (
                     <Alert color="orange" role="alert">
-                      Odabrana usluga više nije dostupna.
-                      <Button
-                        variant="subtle"
-                        px="xs"
-                        className={styles.remove}
-                        mih={44}
-                        onClick={() => {
-                          if (!overlap) submit.reset()
-                          setIds(
-                            ids.filter((key) =>
-                              services.data.some((service) => service.id === key),
-                            ),
-                          )
-                        }}
-                      >
-                        Ukloni nedostupne usluge
-                      </Button>
+                      <Stack gap="xs" align="start">
+                        Odabrana usluga više nije dostupna.
+                        <Button
+                          variant="subtle"
+                          px="xs"
+                          className={styles.remove}
+                          mih={44}
+                          onClick={() => {
+                            if (!overlap) submit.reset()
+                            setIds(
+                              ids.filter((key) =>
+                                services.data.some((service) => service.id === key),
+                              ),
+                            )
+                          }}
+                        >
+                          Ukloni nedostupne usluge
+                        </Button>
+                      </Stack>
                     </Alert>
                   )}
                   {fields?.services && (
@@ -515,10 +522,13 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
           )}
           {uncertain ? (
             <Alert color="red" role="alert" tabIndex={-1} data-feedback>
-              Nije poznato je li zahtjev spremljen. Prije ponovnog slanja provjerite
-              <Button component={Link} to="/moje-rezervacije" variant="subtle" mih={44}>
-                Moje rezervacije
-              </Button>
+              <Stack gap="xs" align="start">
+                Nije poznato je li zahtjev spremljen. Prije ponovnog slanja provjerite Moje
+                rezervacije.
+                <Button component={Link} to="/moje-rezervacije" variant="subtle" mih={44}>
+                  Moje rezervacije
+                </Button>
+              </Stack>
             </Alert>
           ) : (
             submit.isError &&
@@ -617,11 +627,20 @@ export default function ReservationRequestPage() {
   return (
     <Container size="md" px={0} style={{ overflowWrap: 'anywhere' }}>
       {!valid || isMissing(vessel.error) ? (
-        <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+        <Stack gap="md">
+          <Title order={1}>Zahtjev za rezervaciju</Title>
+          <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+        </Stack>
       ) : vessel.isPending ? (
-        <PageLoader />
+        <Stack gap="md">
+          <Title order={1}>Zahtjev za rezervaciju</Title>
+          <PageLoader />
+        </Stack>
       ) : !vessel.data ? (
-        <LoadError retry={vessel.refetch} pending={vessel.isFetching} />
+        <Stack gap="md">
+          <Title order={1}>Zahtjev za rezervaciju</Title>
+          <LoadError retry={vessel.refetch} pending={vessel.isFetching} />
+        </Stack>
       ) : (
         <ReservationForm key={`${user?.id}-${key}`} vessel={vessel.data} />
       )}
