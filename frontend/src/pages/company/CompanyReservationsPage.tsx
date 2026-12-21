@@ -30,7 +30,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '../../auth/AuthContext'
 import { PAGE_SIZE } from '../../api/catalog'
@@ -325,6 +325,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const lookupSequence = useRef(0)
   const lookupAbort = useRef<AbortController | null>(null)
   const addFormRef = useRef<HTMLDivElement>(null)
+  const servicesLabelId = useId()
+  const servicesErrorId = useId()
   const cancelReasonRef = useRef<HTMLTextAreaElement>(null)
   const queryClient = useQueryClient()
 
@@ -390,6 +392,17 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     retry: false,
   })
 
+  function recheckAccess(error: unknown) {
+    if (!(error instanceof ApiError && error.status === 403)) return false
+    // Invalidation alone preserves the previous data if either access check fails.
+    const queryKey = reservationKeys.company()
+    void queryClient.cancelQueries({ queryKey })
+    queryClient.removeQueries({ queryKey, type: 'inactive' })
+    queryClient.setQueriesData({ queryKey, type: 'active' }, () => null)
+    void queryClient.invalidateQueries({ queryKey })
+    return true
+  }
+
   const lookup = useMutation({
     mutationFn: async ({ email, signal }: { email: string; signal: AbortSignal }) => {
       if (!navigator.onLine) throw new OfflineError()
@@ -398,9 +411,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     networkMode: 'always',
     retry: false,
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 403) {
-        void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
-      }
+      recheckAccess(error)
     },
   })
   // Keep the lock across Back/Forward navigation while the original POST is still in flight.
@@ -418,10 +429,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
-      if (error instanceof ApiError && error.status === 403) {
-        void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
-        return
-      }
+      if (recheckAccess(error)) return
       if (
         isUnknownOutcome(error) ||
         (error instanceof ApiError && error.code === 'period_unavailable')
@@ -442,6 +450,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
+      if (recheckAccess(error)) return
       if (error instanceof OfflineError || (error instanceof ApiError && error.status === 400)) {
         return
       }
@@ -450,7 +459,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   })
 
   const selectedReservation = listQuery.data?.results.find((item) => item.id === selectedId)
-  const accessDenied = listQuery.data === null || vesselsQuery.data === null
+  const accessDenied =
+    listQuery.data === null ||
+    vesselsQuery.data === null ||
+    [lookup.error, create.error, cancel.error].some(
+      (error) => error instanceof ApiError && error.status === 403,
+    )
   const resetLookup = lookup.reset
   const resetCreate = create.reset
   const resetCancel = cancel.reset
@@ -492,9 +506,15 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   useEffect(() => {
     if (!create.isError) return
-    const target = addFormRef.current?.querySelector<HTMLElement>(
+    const invalid = addFormRef.current?.querySelector<HTMLElement>(
       '[aria-invalid="true"]:not(:disabled)',
     )
+    const target =
+      invalid?.getAttribute('role') === 'group'
+        ? invalid.querySelector<HTMLElement>(
+            'input[type="checkbox"]:enabled, [role="alert"][tabindex="-1"]',
+          )
+        : invalid
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'center' })
   }, [create.isError, create.error])
@@ -782,6 +802,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     : ''
   const quotePeriodError = feedbackFor(quoteQuery.error, ['start_date', 'end_date'])
   const quoteServicesError = feedbackFor(quoteQuery.error, ['services'])
+  const servicesError = servicesFieldError ?? quoteServicesError
   const quoteVesselError = feedbackFor(quoteQuery.error, ['vessel'])
   const cancelNonFieldError =
     cancelError?.status === 400 ? feedbackFor(cancelError, ['non_field_errors']) : undefined
@@ -1186,8 +1207,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               Dan povrata može biti dan preuzimanja sljedećeg najma.
             </Text>
 
-            <Stack gap="xs">
-              <Text fw={600}>Dodatne usluge</Text>
+            <Stack
+              gap="xs"
+              role="group"
+              aria-labelledby={servicesLabelId}
+              aria-invalid={servicesError ? true : undefined}
+              aria-describedby={servicesError ? servicesErrorId : undefined}
+            >
+              <Text id={servicesLabelId} fw={600}>
+                Dodatne usluge
+              </Text>
               {!selectedVessel ? (
                 <Text size="sm" c="dimmed">
                   Najprije odaberite plovilo.
@@ -1247,9 +1276,9 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                   pending={servicesQuery.isFetching || quoteQuery.isFetching}
                 />
               )}
-              {(servicesFieldError || quoteServicesError) && (
-                <Text c="red.8" size="sm" role="alert">
-                  {servicesFieldError ?? quoteServicesError}
+              {servicesError && (
+                <Text id={servicesErrorId} tabIndex={-1} c="red.8" size="sm" role="alert">
+                  {servicesError}
                 </Text>
               )}
             </Stack>

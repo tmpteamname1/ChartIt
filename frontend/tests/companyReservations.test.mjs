@@ -1146,3 +1146,103 @@ test('failed refresh on page 2 keeps pagination available to return to page 1', 
   await nav.getByRole('button', { name: 'Stranica 1' }).click()
   await page.waitForFunction(() => !new URL(location.href).searchParams.has('page'))
 })
+
+for (const action of ['create', 'lookup', 'cancel']) {
+  test(`403 from ${action} hides company data through failed and partial access checks`, async (t) => {
+    const { page } = await setup(t)
+    await page.goto('/tvrtka/rezervacije')
+    const row = page.getByRole('row', { name: /#241/ })
+    await row.waitFor()
+    const dialog = page.getByRole('dialog')
+    if (action === 'cancel') {
+      await row.getByRole('checkbox').check()
+      await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+      await dialog.getByLabel('Razlog otkazivanja').fill('Promjena plana')
+    } else {
+      await fillValidAddReservation(page)
+    }
+
+    const list = '**/api/company/reservations/?*'
+    const vessels = '**/api/company/reservation-vessels/'
+    const target = {
+      create: '**/api/company/reservations/',
+      lookup: '**/api/company/customers/lookup/**',
+      cancel: '**/api/company/reservations/241/cancel/',
+    }[action]
+    await page.route(list, (route) => route.fulfill({ status: 500 }))
+    await page.route(vessels, (route) => route.fulfill({ status: 500 }))
+    await page.route(target, (route) => route.fulfill({ status: 403 }))
+    const failed = ['reservations', 'reservation-vessels'].map((path) =>
+      page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/company/' + path + '/') && response.status() === 500,
+      ),
+    )
+    const name = {
+      create: 'Spremi rezervaciju',
+      lookup: 'Pronađi korisnika',
+      cancel: 'Da, otkaži',
+    }[action]
+    await dialog.getByRole('button', { name }).click()
+    await Promise.all(failed)
+    const forbidden = page.getByRole('heading', { name: 'Nemate pristup' })
+    await forbidden.waitFor()
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await page.getByText(/Ana Kovač|ana@example.com|#241/).count(), 0)
+
+    await page.unroute(list)
+    const refreshed = page.waitForResponse(
+      (response) => response.url().includes('/api/company/reservations/?') && response.ok(),
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await refreshed
+    await forbidden.waitFor()
+    assert.equal(await row.count(), 0)
+
+    await page.unroute(vessels)
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await row.waitFor()
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await row.getByRole('checkbox').isChecked(), false)
+    await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+    assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), '')
+    assert.equal(await dialog.getByText(/Odabrani korisnik/).count(), 0)
+  })
+}
+
+for (const hasServices of [true, false]) {
+  test(`400 services error focuses the ${hasServices ? 'checkbox' : 'message'} and describes the group`, async (t) => {
+    const { page } = await setup(t, { width: 390 })
+    if (!hasServices) {
+      await page.route('**/api/vessels/5/services/', (route) => route.fulfill({ json: [] }))
+    }
+    await page.goto('/tvrtka/rezervacije')
+    const dialog = await fillValidAddReservation(page)
+    const checkbox = dialog.getByRole('checkbox', { name: /Završno čišćenje/ })
+    if (hasServices) {
+      await checkbox.check()
+      await dialog.getByText('635,00').waitFor()
+    }
+    const message = 'Provjerite odabrane usluge.'
+    await page.route('**/api/company/reservations/', (route) =>
+      route.fulfill({
+        status: 400,
+        json: { detail: 'Neispravan unos.', code: 'invalid', errors: { services: [message] } },
+      }),
+    )
+    await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+    const error = dialog.getByText(message)
+    await error.waitFor()
+    const group = dialog.getByRole('group', { name: 'Dodatne usluge' })
+    assert.equal(await group.getAttribute('aria-invalid'), 'true')
+    assert.ok(await error.getAttribute('id'))
+    assert.equal(await group.getAttribute('aria-describedby'), await error.getAttribute('id'))
+    await (hasServices ? checkbox : error).and(page.locator(':focus')).waitFor()
+    if (hasServices) {
+      await page.keyboard.press('Space')
+      await error.waitFor({ state: 'hidden' })
+      assert.equal(await group.getAttribute('aria-invalid'), null)
+      assert.equal(await group.getAttribute('aria-describedby'), null)
+    }
+  })
+}
