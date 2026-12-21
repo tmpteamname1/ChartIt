@@ -1,7 +1,10 @@
 import {
   Alert,
+  Anchor,
   Box,
   Button,
+  Card,
+  Divider,
   Fieldset,
   Flex,
   Group,
@@ -9,19 +12,27 @@ import {
   NativeSelect,
   SimpleGrid,
   Stack,
+  Text,
   TextInput,
   Textarea,
   Title,
 } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type SubmitEvent, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type SubmitEvent, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { catalogKeys, getCategories, getPorts } from '../../api/catalog'
 import { companyKeys, createVessel, type VesselCreate } from '../../api/company'
+import { LoadError } from '../../components/LoadError'
+import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
 const maxSmallInteger = 32_767
+
+function isUncertainOutcome(error: unknown) {
+  // A lost response or server error can occur after the vessel was saved.
+  return !(error instanceof ApiError) || error.status >= 500
+}
 
 function readVesselForm(form: HTMLFormElement) {
   const data = new FormData(form)
@@ -30,7 +41,7 @@ function readVesselForm(form: HTMLFormElement) {
 
   function required(field: keyof VesselCreate) {
     const value = read(field)
-    if (!value) errors[field] = 'Ovo je polje obavezno.'
+    if (!value) errors[field] = 'Ovo je polje obvezno.'
     return value
   }
 
@@ -68,7 +79,8 @@ function readVesselForm(form: HTMLFormElement) {
       digits.length > maxWholeDigits ||
       (isZero ? !allowZero : sign === '-')
     ) {
-      errors[field] = message
+      errors[field] =
+        field === 'daily_price' && sign === '-' ? 'Unesite cijenu od 0 € ili više.' : message
     }
     return `${digits}.${cents}`
   }
@@ -88,7 +100,7 @@ function readVesselForm(form: HTMLFormElement) {
     daily_price: decimal('daily_price', {
       maxWholeDigits: 8,
       allowZero: true,
-      message: 'Unesite cijenu od 0 do 99999999,99 € s najviše dvije decimale.',
+      message: 'Unesite cijenu od 0 do 99.999.999,99 € s najviše dvije decimale.',
     }),
     description: read('description'),
     equipment: read('equipment'),
@@ -103,7 +115,7 @@ function NewVesselForm() {
   const formErrorRef = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
-  const [formErrors, setFormErrors] = useState<string[]>([])
+  const [formError, setFormError] = useState<ReactNode>(null)
   const categories = useQuery({
     queryKey: catalogKeys.categories(),
     queryFn: ({ signal }) => getCategories(signal),
@@ -114,9 +126,14 @@ function NewVesselForm() {
   })
   const { mutate, isPending } = useMutation({
     mutationFn: createVessel,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: companyKeys.all }),
-    onSettled: () => {
+    // Never queue or retry a creation if the connection drops during submission.
+    networkMode: 'always',
+    retry: false,
+    onSettled: (_, error) => {
       submitting.current = false
+      if (!error || isUncertainOutcome(error)) {
+        return queryClient.invalidateQueries({ queryKey: companyKeys.all })
+      }
     },
   })
 
@@ -128,12 +145,14 @@ function NewVesselForm() {
   useEffect(() => {
     if (isPending) return
     if (Object.keys(fieldErrors).length > 0) {
-      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
-    } else if (formErrors.length > 0) {
+      const firstInvalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+      firstInvalid?.focus({ preventScroll: true })
+      firstInvalid?.scrollIntoView({ block: 'center' })
+    } else if (formError) {
       formErrorRef.current?.focus({ preventScroll: true })
       formErrorRef.current?.scrollIntoView({ block: 'center' })
     }
-  }, [fieldErrors, formErrors, isPending])
+  }, [fieldErrors, formError, isPending])
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -141,8 +160,14 @@ function NewVesselForm() {
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
-    setFormErrors([])
+    setFormError(null)
     if (Object.keys(errors).length > 0) return
+    if (!navigator.onLine) {
+      setFormError(
+        'Mrežna veza je prekinuta. Zahtjev nije poslan. Unos je sačuvan u obrascu. Nakon povratka veze pokušajte ponovno.',
+      )
+      return
+    }
 
     submitting.current = true
     mutate(values, {
@@ -150,6 +175,19 @@ function NewVesselForm() {
         void navigate(fleetPath, { replace: true, state: { createdVesselName: vessel.name } })
       },
       onError: (error) => {
+        if (isUncertainOutcome(error)) {
+          setFormError(
+            <>
+              Ne možemo potvrditi je li plovilo dodano. Unos je sačuvan u obrascu. Prije ponovnog
+              slanja{' '}
+              <Anchor href={fleetPath} target="_blank" rel="noopener" underline="always" inherit>
+                provjerite flotu (nova kartica)
+              </Anchor>
+              .
+            </>,
+          )
+          return
+        }
         const fieldMessages: Partial<Record<keyof VesselCreate, string>> = {}
         const generalMessages: string[] = []
         if (error instanceof ApiError && error.status === 400) {
@@ -168,14 +206,19 @@ function NewVesselForm() {
           generalMessages.push('Plovilo nije moguće spremiti. Pokušajte ponovno.')
         }
         setFieldErrors(fieldMessages)
-        setFormErrors(generalMessages)
+        setFormError(generalMessages.join(' '))
       },
     })
   }
 
   return (
-    <Stack maw={800}>
-      <Title order={1}>Novo plovilo</Title>
+    <Stack maw={840}>
+      <Stack gap="xs">
+        <Title order={1}>Novo plovilo</Title>
+        <Text size="sm" c="dimmed">
+          Polja označena zvjezdicom (*) obvezna su.
+        </Text>
+      </Stack>
       {loadingOptions && (
         <Group gap="xs" role="status">
           <Loader size="sm" />
@@ -183,103 +226,131 @@ function NewVesselForm() {
         </Group>
       )}
       {optionsError && (
-        <Alert color="red" title="Kategorije i luke nije moguće učitati.">
-          <Button
-            variant="light"
-            size="xs"
-            mih={44}
-            onClick={() => {
-              if (categories.isError) void categories.refetch()
-              if (ports.isError) void ports.refetch()
-            }}
-          >
-            Pokušaj ponovno
-          </Button>
-        </Alert>
+        <LoadError
+          message="Nije moguće učitati sve podatke za odabir kategorije i matične luke."
+          pending={categories.isFetching || ports.isFetching}
+          retry={() => {
+            if (categories.isError) void categories.refetch()
+            if (ports.isError) void ports.refetch()
+          }}
+        />
       )}
       {optionsEmpty && (
         <Alert color="yellow">Za dodavanje plovila potrebne su kategorije i matične luke.</Alert>
       )}
-      {formErrors.length > 0 && (
-        <Alert ref={formErrorRef} tabIndex={-1} color="red">
-          {formErrors.join(' ')}
+      {formError && (
+        <Alert ref={formErrorRef} tabIndex={-1} color="red" role="alert">
+          {formError}
         </Alert>
       )}
-      <Box component="form" ref={formRef} onSubmit={submit} noValidate>
+      <Box component="form" className={styles.form} ref={formRef} onSubmit={submit} noValidate>
         <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
           <Stack>
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              <TextInput name="name" label="Naziv" required error={fieldErrors.name} />
-              <NativeSelect
-                name="category"
-                label="Kategorija"
-                required
-                disabled={!categories.data?.length}
-                data={[
-                  { value: '', label: 'Odaberite kategoriju' },
-                  ...(categories.data ?? []).map(({ id, name }) => ({
-                    value: String(id),
-                    label: name,
-                  })),
-                ]}
-                error={fieldErrors.category}
-              />
-              <NativeSelect
-                name="home_port"
-                label="Matična luka"
-                required
-                disabled={!ports.data?.length}
-                data={[
-                  { value: '', label: 'Odaberite luku' },
-                  ...(ports.data ?? []).map(({ id, name }) => ({ value: String(id), label: name })),
-                ]}
-                error={fieldErrors.home_port}
-              />
-              <TextInput
-                name="length_m"
-                label="Duljina (m)"
-                inputMode="decimal"
-                required
-                error={fieldErrors.length_m}
-              />
-              <TextInput
-                name="max_people"
-                label="Najveći broj osoba"
-                inputMode="numeric"
-                required
-                error={fieldErrors.max_people}
-              />
-              <TextInput
-                name="cabins"
-                label="Broj kabina"
-                inputMode="numeric"
-                required
-                error={fieldErrors.cabins}
-              />
-              <TextInput
-                name="year_built"
-                label="Godina izgradnje"
-                inputMode="numeric"
-                required
-                error={fieldErrors.year_built}
-              />
-              <TextInput
-                name="daily_price"
-                label="Dnevna cijena (€)"
-                inputMode="decimal"
-                required
-                error={fieldErrors.daily_price}
-              />
-              <Textarea name="description" label="Opis" rows={3} error={fieldErrors.description} />
-              <Textarea name="equipment" label="Oprema" rows={3} error={fieldErrors.equipment} />
-            </SimpleGrid>
+            <Card>
+              <Stack>
+                <Title order={2} size="h4" id="basic-info">
+                  Osnovni podaci
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="basic-info" cols={{ base: 1, sm: 2 }}>
+                  <TextInput name="name" label="Naziv" required error={fieldErrors.name} />
+                  <NativeSelect
+                    name="category"
+                    label="Kategorija"
+                    required
+                    disabled={!categories.data?.length}
+                    data={[
+                      { value: '', label: 'Odaberite kategoriju' },
+                      ...(categories.data ?? []).map(({ id, name }) => ({
+                        value: String(id),
+                        label: name,
+                      })),
+                    ]}
+                    error={fieldErrors.category}
+                  />
+                  <NativeSelect
+                    name="home_port"
+                    label="Matična luka"
+                    required
+                    disabled={!ports.data?.length}
+                    data={[
+                      { value: '', label: 'Odaberite luku' },
+                      ...(ports.data ?? []).map(({ id, name }) => ({
+                        value: String(id),
+                        label: name,
+                      })),
+                    ]}
+                    error={fieldErrors.home_port}
+                  />
+                  <TextInput
+                    name="daily_price"
+                    label="Dnevna cijena (€)"
+                    inputMode="decimal"
+                    placeholder="npr. 250,00"
+                    required
+                    error={fieldErrors.daily_price}
+                  />
+                </SimpleGrid>
+                <Divider />
+                <Title order={2} size="h4" id="specifications">
+                  Tehnički podaci
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="specifications" cols={{ base: 1, sm: 2 }}>
+                  <TextInput
+                    name="length_m"
+                    label="Duljina (m)"
+                    placeholder="npr. 12,50"
+                    inputMode="decimal"
+                    required
+                    error={fieldErrors.length_m}
+                  />
+                  <TextInput
+                    name="max_people"
+                    label="Najveći broj osoba"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.max_people}
+                  />
+                  <TextInput
+                    name="cabins"
+                    label="Broj kabina"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.cabins}
+                  />
+                  <TextInput
+                    name="year_built"
+                    label="Godina izgradnje"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.year_built}
+                  />
+                </SimpleGrid>
+                <Divider />
+                <Title order={2} size="h4" id="extra-info">
+                  Opis i oprema
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="extra-info" cols={{ base: 1, sm: 2 }}>
+                  <Textarea
+                    name="description"
+                    label="Opis"
+                    rows={3}
+                    error={fieldErrors.description}
+                  />
+                  <Textarea
+                    name="equipment"
+                    label="Oprema"
+                    rows={3}
+                    error={fieldErrors.equipment}
+                  />
+                </SimpleGrid>
+              </Stack>
+            </Card>
             <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end" gap="sm">
-              <Button variant="default" mih={44} onClick={() => void navigate(fleetPath)}>
+              <Button type="button" variant="default" onClick={() => void navigate(fleetPath)}>
                 Odustani
               </Button>
               <Button
                 type="submit"
-                mih={44}
                 leftSection={isPending && <Loader size="xs" color="currentColor" />}
                 aria-busy={isPending}
                 disabled={isPending || loadingOptions || optionsError || optionsEmpty}

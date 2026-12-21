@@ -138,7 +138,7 @@ async function setup(t, options = {}) {
         first_name: sessionUserId === 21 ? 'Eva' : 'Mia',
         last_name: 'Djelatnica',
         email: sessionUserId === 21 ? 'eva@jugo.example' : 'mia@kornat.example',
-        role: 'DJELATNIK',
+        role: options.role ?? 'DJELATNIK',
       })
     }
     if (path === '/api/company/reservations/' && method === 'GET') {
@@ -329,10 +329,14 @@ test('rejecting offline fails immediately, preserves the reason and does not sen
 
   await page.context().setOffline(true)
   await dialog.getByRole('button', { name: 'Odbij zahtjev' }).click()
-  await dialog
-    .getByRole('alert')
-    .getByText(/Mrežna veza je prekinuta/)
-    .waitFor()
+  const offlineAlert = dialog.getByRole('alert').filter({ hasText: /Mrežna veza je prekinuta/ })
+  await offlineAlert.waitFor()
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document.activeElement?.closest('[role="dialog"]')?.querySelector('[role="alert"]') != null,
+    ),
+  )
   assert.equal(await reason.inputValue(), 'Termin se više ne može ponuditi')
   assert.equal(await dialog.getByRole('button', { name: 'Odustani' }).isDisabled(), false)
 
@@ -551,6 +555,7 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
   )
   await dialog.getByRole('button', { name: 'Odbij zahtjev' }).click()
   await dialog.getByText('Razlog mora imati barem 10 znakova.').waitFor()
+  await dialog.getByLabel('Razlog odbijanja').and(page.locator(':focus')).waitFor()
   assert.equal(await dialog.getByRole('alert').count(), 0)
   await dialog.getByLabel('Razlog odbijanja').fill('Detaljniji razlog odbijanja')
   assert.equal(await dialog.getByText('Razlog mora imati barem 10 znakova.').count(), 0)
@@ -628,8 +633,8 @@ test('a failed rejection and failed refresh require a list check before retrying
 })
 
 async function assertControlSize(locator, label) {
-  const height = await locator.evaluate((element) => element.offsetHeight)
-  assert.ok(height >= 44, `${label} height should be >= 44px`)
+  const [width, height] = await locator.evaluate((el) => [el.offsetWidth, el.offsetHeight])
+  assert.ok(width >= 44 && height >= 44, `${label} should be at least 44 × 44px`)
   assert.ok(await locator.boundingBox(), `${label} should be visible`)
 }
 
@@ -703,4 +708,78 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   const scheduleLink = page.getByRole('link', { name: 'Otvori raspored' })
   await scheduleLink.waitFor()
   await assertReadable(scheduleLink, 'Otvori raspored')
+})
+
+for (const [role, width] of [
+  ['VLASNIK', 320],
+  ['DJELATNIK', 820],
+  ['VLASNIK', 1280],
+  ['DJELATNIK', 375],
+]) {
+  test(`${role} can review the cost and process both decisions at ${width}px`, async (t) => {
+    const { page, calls } = await setup(t, {
+      role,
+      firstRequests: [
+        { ...firstRequest, services: [{ id: 1, name: 'Čišćenje', price_at_booking: '35.00' }] },
+        { ...secondRequest, end_date: '2027-06-11', total_price: '150.00' },
+      ],
+    })
+    await page.setViewportSize({ width, height: 640 })
+    await page.goto('/tvrtka/zahtjevi')
+    const entry = (id) =>
+      page.getByRole(width < 992 ? 'article' : 'row', { name: new RegExp(`#${id}`) })
+    const first = entry(451)
+    await first.getByText('635,00 €').waitFor()
+    const preview = first.getByRole('button', { name: 'Pregled' })
+    await preview.press('Enter')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('4 dana × 150,00 €').waitFor()
+    await dialog.getByText('35,00 €', { exact: true }).waitFor()
+    await dialog.getByText('635,00 €').waitFor()
+    const back = dialog.getByRole('button', { name: 'Povratak na popis' })
+    await assertControlSize(back, 'Close preview')
+    await page.keyboard.press('Escape')
+    await preview.and(page.locator(':focus')).waitFor()
+    await preview.press('Enter')
+    await dialog.getByRole('button', { name: 'Potvrdi' }).click()
+    await page.getByText('Zahtjev je potvrđen').waitFor()
+    await first.waitFor({ state: 'detached' })
+    const second = entry(452)
+    await second.getByRole('button', { name: 'Pregled' }).click()
+    await dialog.getByText('1 dan × 150,00 €').waitFor()
+    await dialog.getByText('Nisu odabrane dodatne usluge.').waitFor()
+    await dialog.getByRole('button', { name: 'Odbij' }).click()
+    await dialog.getByRole('button', { name: 'Odustani' }).and(page.locator(':focus')).waitFor()
+    const rejection = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+    await assertControlSize(
+      rejection.getByRole('button', { name: 'Povratak na popis' }),
+      'Close rejection',
+    )
+    const submit = dialog.getByRole('button', { name: 'Odbij zahtjev' })
+    await dialog.getByLabel('Razlog odbijanja').fill('   ')
+    assert(await submit.isDisabled())
+    await dialog.getByLabel('Razlog odbijanja').fill('  Plovilo je na servisu.  ')
+    await submit.click()
+    await page.getByText('Zahtjev je odbijen').waitFor()
+    await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'POST').map((call) => call.path),
+      ['/api/company/reservations/451/confirm/', '/api/company/reservations/452/reject/'],
+    )
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  })
+}
+
+test('cancelling rejection from the preview returns focus to the same request', async (t) => {
+  const { page, calls } = await setup(t, { firstRequests: [firstRequest, secondRequest] })
+  await page.goto('/tvrtka/zahtjevi')
+  const preview = page.getByRole('row', { name: /#452/ }).getByRole('button', { name: 'Pregled' })
+  await preview.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+  const cancel = page.getByRole('button', { name: 'Odustani' })
+  await cancel.and(page.locator(':focus')).waitFor()
+  await cancel.press('Enter')
+  await page.getByRole('dialog').first().waitFor({ state: 'hidden' })
+  await preview.and(page.locator(':focus')).waitFor()
+  assert(!calls.some((call) => call.method === 'POST'))
 })

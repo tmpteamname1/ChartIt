@@ -1,8 +1,8 @@
 import {
   Alert,
-  Box,
   Button,
   Card,
+  Divider,
   EmptyState,
   Flex,
   Group,
@@ -17,6 +17,7 @@ import {
   Textarea,
   Title,
 } from '@mantine/core'
+import { useFocusReturn } from '@mantine/hooks'
 import {
   IconAlertTriangle,
   IconCalendarEvent,
@@ -47,11 +48,17 @@ import {
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
+import { rentalDays } from '../../utils/quote'
+import styles from './RequestsPage.module.css'
 
 const REQUEST_FILTERS = { status: 'REQUESTED', ordering: 'start_date' } as const
 const CONFLICT_MESSAGE = 'Zahtjev više nije dostupan. Drugi djelatnik već ga je obradio.'
 const WRAP_ANYWHERE = { overflowWrap: 'anywhere' } as const
-const PRICE_STYLE = { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as const
+const PRICE_STYLE = {
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+  flexShrink: 0,
+} as const
 
 function pageFromParams(searchParams: URLSearchParams) {
   const rawPage = searchParams.get('page') ?? ''
@@ -84,15 +91,17 @@ function CustomerText({ reservation }: { reservation: CompanyReservation }) {
 }
 
 function ReservationDetails({ reservation }: { reservation: CompanyReservation }) {
+  // Both boundaries are ISO dates. The return day is not charged.
+  const days = (Date.parse(reservation.end_date) - Date.parse(reservation.start_date)) / 86_400_000
   return (
-    <Stack gap="md" style={WRAP_ANYWHERE}>
-      <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <div>
-          <Text size="sm" c="dimmed">
-            Plovilo
-          </Text>
-          <Text fw={600}>{reservation.vessel.name}</Text>
-        </div>
+    <Stack gap="sm" style={WRAP_ANYWHERE}>
+      <Paper bg="blue.0" p="sm">
+        <Text fw={700} size="lg">
+          {reservation.vessel.name}
+        </Text>
+        <Text size="sm">{formatDateRange(reservation.start_date, reservation.end_date)}</Text>
+      </Paper>
+      <SimpleGrid cols={2} spacing="sm">
         <div>
           <Text size="sm" c="dimmed">
             Luka polaska
@@ -101,56 +110,47 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
         </div>
         <div>
           <Text size="sm" c="dimmed">
-            Termin
-          </Text>
-          <Text>{formatDateRange(reservation.start_date, reservation.end_date)}</Text>
-        </div>
-        <div>
-          <Text size="sm" c="dimmed">
-            Korisnik
-          </Text>
-          <CustomerText reservation={reservation} />
-        </div>
-        <div>
-          <Text size="sm" c="dimmed">
             Broj osoba
           </Text>
           <Text>{reservation.number_of_people}</Text>
         </div>
       </SimpleGrid>
-
       <div>
-        <Text fw={600} mb="xs">
-          Dodatne usluge
+        <Text size="sm" c="dimmed">
+          Korisnik
         </Text>
-        {reservation.services.length ? (
-          <Stack gap={4}>
-            {reservation.services.map((service) => (
-              <Group
-                key={service.id}
-                justify="space-between"
-                align="baseline"
-                wrap="nowrap"
-                gap="sm"
-              >
-                <Text style={WRAP_ANYWHERE}>{service.name}</Text>
-                <Text style={PRICE_STYLE}>{formatPrice(service.price_at_booking)}</Text>
-              </Group>
-            ))}
-          </Stack>
-        ) : (
-          <Text c="dimmed">Nisu odabrane dodatne usluge.</Text>
-        )}
+        <CustomerText reservation={reservation} />
       </div>
-
-      <Paper withBorder p="sm">
-        <Group justify="space-between" wrap="nowrap" gap="sm">
-          <Text fw={700}>Ukupno</Text>
-          <Text fw={700} c="blue.9" style={PRICE_STYLE}>
-            {formatPrice(reservation.total_price)}
-          </Text>
-        </Group>
-      </Paper>
+      <Divider />
+      <Group justify="space-between" gap="xs">
+        <Text fw={600}>Najam</Text>
+        <Text>
+          {rentalDays(days)} ×{' '}
+          <span style={PRICE_STYLE}>{formatPrice(reservation.daily_price)}</span>
+        </Text>
+      </Group>
+      {reservation.services.length ? (
+        <Stack gap={4}>
+          <Text fw={600}>Dodatne usluge</Text>
+          {reservation.services.map((service) => (
+            <Group key={service.id} justify="space-between" align="baseline" wrap="nowrap" gap="xs">
+              <Text style={{ minWidth: 0 }}>{service.name}</Text>
+              <Text style={PRICE_STYLE}>{formatPrice(service.price_at_booking)}</Text>
+            </Group>
+          ))}
+        </Stack>
+      ) : (
+        <Text size="sm" c="dimmed">
+          Nisu odabrane dodatne usluge.
+        </Text>
+      )}
+      <Divider />
+      <Group justify="space-between" gap="xs">
+        <Text fw={700}>Ukupno</Text>
+        <Text size="lg" fw={700} c="blue.9" style={PRICE_STYLE}>
+          {formatPrice(reservation.total_price)}
+        </Text>
+      </Group>
     </Stack>
   )
 }
@@ -169,7 +169,7 @@ function RequestActions({
   onReject: () => void
 }) {
   return (
-    <Group gap="xs" wrap="wrap">
+    <div className={styles.actions}>
       <Button
         variant="default"
         leftSection={<IconEye size={16} aria-hidden />}
@@ -177,14 +177,6 @@ function RequestActions({
         disabled={busy}
       >
         Pregled
-      </Button>
-      <Button
-        leftSection={<IconCheck size={16} aria-hidden />}
-        onClick={onConfirm}
-        loading={pending}
-        disabled={busy}
-      >
-        Potvrdi
       </Button>
       <Button
         color="red.9"
@@ -195,7 +187,15 @@ function RequestActions({
       >
         Odbij
       </Button>
-    </Group>
+      <Button
+        leftSection={<IconCheck size={16} aria-hidden />}
+        onClick={onConfirm}
+        loading={pending}
+        disabled={busy}
+      >
+        Potvrdi
+      </Button>
+    </div>
   )
 }
 
@@ -217,37 +217,39 @@ function RequestsTable({
   onReject,
 }: RequestListProps) {
   return (
-    <Table.ScrollContainer minWidth={680} visibleFrom="md">
-      <Table tabularNums aria-label="Zahtjevi za rezervaciju">
-        <Table.Thead>
+    <Card p={0} visibleFrom="md">
+      <Table layout="fixed" tabularNums aria-label="Zahtjevi za rezervaciju">
+        <Table.Thead bg="blue.0">
           <Table.Tr>
-            <Table.Th style={{ whiteSpace: 'nowrap' }}>Broj zahtjeva</Table.Th>
-            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Plovilo i zahtjev</Table.Th>
             <Table.Th>Korisnik</Table.Th>
-            <Table.Th style={{ whiteSpace: 'nowrap' }}>Termin</Table.Th>
-            <Table.Th aria-label="Radnje" />
+            <Table.Th w="12.5rem">Termin i ukupna cijena</Table.Th>
+            <Table.Th className={styles.actionCell} ta="center">
+              Radnje
+            </Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {requests.map((request) => (
             <Table.Tr key={request.id}>
-              <Table.Th scope="row" style={{ whiteSpace: 'nowrap' }}>
-                #{request.id}
+              <Table.Th scope="row" style={WRAP_ANYWHERE}>
+                <Text fw={600}>{request.vessel.name}</Text>
+                <Text size="sm" c="dimmed">
+                  #{request.id}
+                </Text>
               </Table.Th>
               <Table.Td>
-                <Box miw="6rem" style={WRAP_ANYWHERE}>
-                  {request.vessel.name}
-                </Box>
+                <CustomerText reservation={request} />
               </Table.Td>
               <Table.Td>
-                <Box miw="6rem" style={WRAP_ANYWHERE}>
-                  <CustomerText reservation={request} />
-                </Box>
+                <Text size="sm" style={{ textWrap: 'balance' }}>
+                  {formatDateRange(request.start_date, request.end_date)}
+                </Text>
+                <Text fw={600} style={PRICE_STYLE}>
+                  {formatPrice(request.total_price)}
+                </Text>
               </Table.Td>
-              <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                {formatDateRange(request.start_date, request.end_date)}
-              </Table.Td>
-              <Table.Td>
+              <Table.Td className={styles.actionCell}>
                 <RequestActions
                   busy={busy}
                   pending={pendingId === request.id}
@@ -260,7 +262,7 @@ function RequestsTable({
           ))}
         </Table.Tbody>
       </Table>
-    </Table.ScrollContainer>
+    </Card>
   )
 }
 
@@ -275,9 +277,14 @@ function RequestCards({
   return (
     <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
       {requests.map((request) => (
-        <Card key={request.id} component="article" withBorder style={WRAP_ANYWHERE}>
-          <Stack gap="sm">
-            <Group justify="space-between" align="start" wrap="nowrap" gap="xs">
+        <Card
+          key={request.id}
+          component="article"
+          aria-label={`Zahtjev #${request.id}`}
+          style={WRAP_ANYWHERE}
+        >
+          <Stack gap="sm" h="100%">
+            <Group justify="space-between" align="start" gap="xs">
               <Text fw={700} size="lg" style={WRAP_ANYWHERE}>
                 {request.vessel.name}
               </Text>
@@ -285,12 +292,21 @@ function RequestCards({
                 Zahtjev #{request.id}
               </Text>
             </Group>
+            <Group gap="xs" wrap="nowrap" c="blue.9">
+              <IconCalendarEvent size={18} aria-hidden style={{ flexShrink: 0 }} />
+              <Text size="sm">{formatDateRange(request.start_date, request.end_date)}</Text>
+            </Group>
             <div>
               <CustomerText reservation={request} />
             </div>
-            <Group gap="xs" wrap="nowrap">
-              <IconCalendarEvent size={18} aria-hidden style={{ flexShrink: 0 }} />
-              <Text>{formatDateRange(request.start_date, request.end_date)}</Text>
+            <Divider mt="auto" />
+            <Group justify="space-between" gap="xs">
+              <Text size="sm" c="dimmed">
+                Ukupno
+              </Text>
+              <Text fw={700} style={PRICE_STYLE}>
+                {formatPrice(request.total_price)}
+              </Text>
             </Group>
             <RequestActions
               busy={busy}
@@ -323,6 +339,8 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const [conflict, setConflict] = useState(false)
   const [actionError, setActionError] = useState(false)
   const feedbackRef = useRef<HTMLDivElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const rejectErrorRef = useRef<HTMLDivElement>(null)
   const page = pageFromParams(searchParams)
   const queryClient = useQueryClient()
   const requestsQuery = useQuery({
@@ -351,6 +369,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const selected = dialog && requests.find((request) => request.id === dialog.id)
   const viewing = dialog?.kind === 'view' ? selected : null
   const rejecting = dialog?.kind === 'reject' ? selected : null
+
+  // The preview and rejection form share the same trigger on the list.
+  useFocusReturn({ opened: !!dialog })
 
   // The request may disappear while the dialog is open, including after a lost POST response.
   if (dialog && !selected) {
@@ -388,6 +409,23 @@ function RequestsPageContent({ userId }: { userId: number }) {
 
   const mutationKey = reservationKeys.requestDecision(userId)
   const decisionPending = useIsMutating({ mutationKey }) > 0
+  const rejectErrorKey =
+    rejecting && !decisionPending
+      ? reasonError
+        ? `reason-${reasonError}`
+        : requestsQuery.isError
+          ? 'refresh-error'
+          : actionError
+            ? 'action-error'
+            : null
+      : null
+
+  useEffect(() => {
+    if (!rejectErrorKey) return
+    if (reasonError) reasonRef.current?.focus()
+    else rejectErrorRef.current?.focus()
+  }, [rejectErrorKey, reasonError])
+
   const action = useMutation({
     mutationKey,
     gcTime: 0,
@@ -518,10 +556,12 @@ function RequestsPageContent({ userId }: { userId: number }) {
 
   return (
     <Stack gap="lg">
-      <Title order={1}>Zahtjevi za rezervaciju</Title>
-      <Text c="dimmed" size="sm">
-        Poredano prema početku najma, od najranijeg termina.
-      </Text>
+      <Stack gap="xs">
+        <Title order={1}>Zahtjevi za rezervaciju</Title>
+        <Text c="dimmed" size="sm">
+          Zahtjevi na čekanju poredani su od najranijeg termina.
+        </Text>
+      </Stack>
 
       {feedbackKey && !isForbidden && (
         <div ref={feedbackRef} tabIndex={-1} style={{ scrollMarginTop: 76 }}>
@@ -540,6 +580,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
           {success?.kind === 'confirmed' && (
             <Alert
               color="teal"
+              classNames={{ label: styles.success }}
               icon={<IconCheck aria-hidden />}
               role="status"
               title="Zahtjev je potvrđen"
@@ -564,6 +605,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
           {success?.kind === 'rejected' && (
             <Alert
               color="teal"
+              classNames={{ label: styles.success }}
               icon={<IconCheck aria-hidden />}
               role="status"
               title="Zahtjev je odbijen"
@@ -650,13 +692,15 @@ function RequestsPageContent({ userId }: { userId: number }) {
         opened={!!viewing}
         onClose={() => setDialog(null)}
         title={viewing ? `Pregled zahtjeva #${viewing.id}` : 'Pregled zahtjeva'}
-        centered
+        returnFocus={false}
+        closeButtonProps={{ 'aria-label': 'Povratak na popis', size: 44 }}
+        classNames={{ title: styles.dialogTitle }}
         size="lg"
       >
         {viewing && (
           <Stack gap="md">
             <ReservationDetails reservation={viewing} />
-            <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
+            <div className={styles.previewActions}>
               <Button variant="default" onClick={() => setDialog(null)}>
                 Zatvori
               </Button>
@@ -677,7 +721,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               >
                 Potvrdi
               </Button>
-            </Flex>
+            </div>
           </Stack>
         )}
       </Modal>
@@ -690,20 +734,23 @@ function RequestsPageContent({ userId }: { userId: number }) {
             ? `Odbiti zahtjev korisnika ${customerName(rejecting)}?`
             : 'Odbiti zahtjev za rezervaciju?'
         }
-        centered
+        returnFocus={false}
+        closeButtonProps={{ 'aria-label': 'Povratak na popis', size: 44 }}
+        classNames={{ title: styles.dialogTitle, body: styles.rejectBody }}
         closeOnEscape={!decisionPending}
         closeOnClickOutside={!decisionPending}
         withCloseButton={!decisionPending}
       >
         {rejecting && (
           <Stack gap="md" style={WRAP_ANYWHERE}>
-            <div>
+            <Paper bg="blue.0" p="sm">
               <Text fw={600}>
                 #{rejecting.id} · {rejecting.vessel.name}
               </Text>
-              <Text>{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
-            </div>
+              <Text size="sm">{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
+            </Paper>
             <Textarea
+              ref={reasonRef}
               label="Razlog odbijanja"
               description="Termin će se osloboditi. Korisnik će primiti obavijest."
               placeholder="Upišite razlog"
@@ -714,23 +761,27 @@ function RequestsPageContent({ userId }: { userId: number }) {
               }}
               error={reasonError}
               required
+              autosize
               minRows={3}
               maxRows={6}
               disabled={decisionPending}
             />
-            {requestsQuery.isError && (
-              <LoadError
-                retry={requestsQuery.refetch}
-                pending={requestsQuery.isFetching}
-                message="Osvježavanje nije uspjelo. Prije slanja ponovno učitajte popis zahtjeva."
-              />
-            )}
-            {!requestsQuery.isError && actionError && !reasonError && (
-              <Alert color="red" role="alert">
-                {isOfflineError(action.error)
-                  ? 'Mrežna veza je prekinuta. Razlog je sačuvan. Nakon povratka veze provjerite je li zahtjev još dostupan.'
-                  : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
-              </Alert>
+            {(requestsQuery.isError || (actionError && !reasonError)) && (
+              <div ref={rejectErrorRef} tabIndex={-1}>
+                {requestsQuery.isError ? (
+                  <LoadError
+                    retry={requestsQuery.refetch}
+                    pending={requestsQuery.isFetching}
+                    message="Osvježavanje nije uspjelo. Prije slanja ponovno učitajte popis zahtjeva."
+                  />
+                ) : (
+                  <Alert color="red" role="alert">
+                    {isOfflineError(action.error)
+                      ? 'Mrežna veza je prekinuta. Razlog je sačuvan. Nakon povratka veze provjerite je li zahtjev još dostupan.'
+                      : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
+                  </Alert>
+                )}
+              </div>
             )}
             <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
               <Button
