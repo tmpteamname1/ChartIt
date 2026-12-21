@@ -111,6 +111,7 @@ export default function PortMapView({
             variant="light"
             aria-label="Vrati prikaz na luku"
             title="Vrati prikaz na luku"
+            disabled={!map}
             onClick={() => map?.setView(position, zoom)}
           >
             <IconMapPin aria-hidden />
