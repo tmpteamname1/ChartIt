@@ -3,18 +3,24 @@ import {
   Box,
   Button,
   Container,
-  Divider,
   EmptyState,
   Group,
+  Paper,
   SimpleGrid,
   Stack,
   Text,
   Title,
 } from '@mantine/core'
-import { IconMapQuestion } from '@tabler/icons-react'
+import {
+  IconMapQuestion,
+  IconMapPin,
+  IconMail,
+  IconPhone,
+  IconChevronLeft,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useLayoutEffect, useRef } from 'react'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
@@ -24,21 +30,43 @@ import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
 
-const profileLayout = { size: 'xl', maw: 1180, py: 'xl' } as const
+const profileLayout = { size: 'xl', maw: 1180, px: 0, py: { base: 0, sm: 'md' } } as const
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
 function CompanyVessels({ companyId }: { companyId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { key, state } = useLocation()
+  const position = window.history.state?.resultPosition ?? state?.resultPosition
+  const restored = useRef<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   const filters = { company: companyId, page }
-  const { data, error, isPending, isFetching, refetch } = useQuery({
+  const { data, error, isPending, fetchStatus, isFetching, refetch } = useQuery({
     queryKey: catalogKeys.vessels(filters),
     queryFn: ({ signal }) => getVessels(filters, signal),
     retry: false,
   })
+
+  useLayoutEffect(() => {
+    if (!position || restored.current === key || isPending || fetchStatus !== 'idle') return
+    const heading = headingRef.current
+    if (!heading) return
+    restored.current = key
+    // Do not steal focus after the visitor has already moved to another control.
+    if (document.activeElement !== document.body) return
+    const link = Number.isSafeInteger(position.id)
+      ? heading
+          .closest('section')
+          ?.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
+      : null
+    const target = link ?? heading
+    target.focus({ preventScroll: true })
+    if (link && position.top >= 80 && position.top < window.innerHeight - link.offsetHeight) {
+      window.scrollBy(0, link.getBoundingClientRect().top - position.top)
+    } else target.scrollIntoView({ block: link ? 'center' : 'start' })
+  }, [key, position, isPending, fetchStatus])
 
   // A bookmarked page may no longer exist after vessels are deactivated.
   if (page > 1 && error instanceof ApiError && error.status === 404) {
@@ -50,7 +78,13 @@ function CompanyVessels({ companyId }: { companyId: number }) {
   return (
     <Stack component="section" aria-labelledby="company-vessels">
       <Group justify="space-between">
-        <Title order={2} id="company-vessels" ref={headingRef} tabIndex={-1}>
+        <Title
+          order={2}
+          id="company-vessels"
+          className={styles.fleetHeading}
+          ref={headingRef}
+          tabIndex={-1}
+        >
           Plovila tvrtke
         </Title>
         <Text c="dimmed" size="sm" aria-live="polite">
@@ -59,12 +93,22 @@ function CompanyVessels({ companyId }: { companyId: number }) {
             : null}
         </Text>
       </Group>
+      <Anchor
+        component={Link}
+        to={`/?company=${companyId}`}
+        w="fit-content"
+        maw="100%"
+        onClick={() => window.scrollTo({ top: 0 })}
+      >
+        Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
+      </Anchor>
       {isPending ? (
         <VesselListSkeleton count={3} />
       ) : !data ? (
         <LoadError retry={refetch} pending={isFetching} />
       ) : (
         <>
+          {error && <LoadError retry={refetch} pending={isFetching} />}
           {data.count === 0 ? (
             <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
           ) : (
@@ -111,8 +155,9 @@ function CompanyPage() {
     retry: false,
   })
 
-  useEffect(() => {
-    window.scrollTo({ top: 0 })
+  useLayoutEffect(() => {
+    const entry = window.history.state
+    if (!entry?.resultPosition && !entry?.usr?.resultPosition) window.scrollTo({ top: 0 })
   }, [companyId])
 
   if (!validId || (error instanceof ApiError && error.status === 404)) {
@@ -144,46 +189,48 @@ function CompanyPage() {
 
   return (
     <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
-      <Stack gap="xl">
+      <Stack gap="xl" className={styles.profile}>
         <Stack gap="xs" align="start">
-          <Anchor component="button" type="button" onClick={goBack}>
-            <span aria-hidden="true">‹</span> Natrag
+          <Anchor component="button" type="button" mih={44} onClick={goBack}>
+            <Group component="span" gap={4}>
+              <IconChevronLeft size={17} aria-hidden />
+              Natrag
+            </Group>
           </Anchor>
           <Title order={1}>{company.name}</Title>
         </Stack>
         <Stack gap="sm">
           <Title order={2}>Osnovni podaci</Title>
-          <Box component="dl" className={styles.details}>
-            <Text component="dt" c="dimmed">
-              Adresa
-            </Text>
-            <Text component="dd" m={0}>
-              {company.address}
-            </Text>
-            <Text component="dt" c="dimmed">
-              E-pošta
-            </Text>
-            <Text component="dd" m={0}>
-              {company.email}
-            </Text>
-            <Text component="dt" c="dimmed">
-              Telefon
-            </Text>
-            <Text component="dd" m={0}>
-              {company.phone}
-            </Text>
-          </Box>
+          <Paper component="dl" withBorder radius="md" p="md" className={styles.details}>
+            <div>
+              <dt>
+                <IconMapPin aria-hidden size={20} />
+                Adresa
+              </dt>
+              <dd>{company.address}</dd>
+            </div>
+            <div>
+              <dt>
+                <IconMail aria-hidden size={20} />
+                E-pošta
+              </dt>
+              <dd>
+                <Anchor href={`mailto:${company.email}`}>{company.email}</Anchor>
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <IconPhone aria-hidden size={20} />
+                Telefon
+              </dt>
+              <dd>
+                <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
+              </dd>
+            </div>
+          </Paper>
         </Stack>
-        <Divider />
+        {error && <LoadError retry={refetch} pending={isFetching} />}
         <CompanyVessels companyId={company.id} />
-        <Anchor
-          component={Link}
-          to={`/?company=${company.id}`}
-          w="fit-content"
-          onClick={() => window.scrollTo({ top: 0 })}
-        >
-          Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
-        </Anchor>
       </Stack>
     </Container>
   )

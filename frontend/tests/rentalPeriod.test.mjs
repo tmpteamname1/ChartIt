@@ -140,3 +140,21 @@ test('readHistoryReservationDraft validates vessel identity and draft fields', (
   assert.equal(readHistoryReservationDraft({ reservationDraft: 'invalid' }, 5, today), null)
   assert.equal(readHistoryReservationDraft(null, 5, today), null)
 })
+
+test('only a valid price snapshot for an unchanged draft survives history restoration', () => {
+  const snapshot = { price: '15000/3500/18500', changed: true }
+  const draft = {
+    vessel: 5,
+    start_date: '2027-06-12',
+    end_date: '2027-06-13',
+    services: [1],
+    snapshot,
+  }
+  const restore = (changes) =>
+    readHistoryReservationDraft({ reservationDraft: { ...draft, ...changes } }, 5, today)
+  assert.deepEqual(restore({}).snapshot, snapshot)
+  assert.equal(restore({ services: [1, -2] }).snapshot, undefined)
+  assert.equal(restore({ end_date: '' }).snapshot, undefined)
+  assert.equal(restore({ snapshot: { price: 'invalid', changed: true } }).snapshot, undefined)
+  assert.equal(restore({ snapshot: { ...snapshot, changed: 'false' } }).snapshot, undefined)
+})

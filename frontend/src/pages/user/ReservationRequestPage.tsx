@@ -2,7 +2,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Divider,
   Container,
   Group,
@@ -36,10 +35,10 @@ import {
   getVesselServices,
   invalidateBooking,
   reservationKeys,
-  type VesselService,
 } from '../../api/reservations'
 import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
+import { ServiceChoices } from '../../components/ServiceChoices'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
 import { servicePricesMatch } from '../../utils/quote'
@@ -168,47 +167,6 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
       }
     },
   })
-}
-
-function ServiceChoices({
-  services,
-  ids,
-  errorId,
-  hideSelectedPrices,
-  onChange,
-}: {
-  services: VesselService[]
-  ids: number[]
-  errorId?: string
-  hideSelectedPrices: boolean
-  onChange: (ids: number[]) => void
-}) {
-  return services.map((service) => (
-    <Checkbox
-      key={service.id}
-      checked={ids.includes(service.id)}
-      className={styles.choice}
-      classNames={{ inner: styles.control, label: styles.service }}
-      styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
-      aria-invalid={!!errorId}
-      aria-describedby={errorId}
-      label={
-        <>
-          <span>{service.name}</span>
-          {!(hideSelectedPrices && ids.includes(service.id)) && (
-            <span>{formatPrice(service.price)}</span>
-          )}
-        </>
-      }
-      onChange={(event) =>
-        onChange(
-          event.currentTarget.checked
-            ? [...ids, service.id]
-            : ids.filter((key) => key !== service.id),
-        )
-      }
-    />
-  ))
 }
 
 function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vesselError: unknown }) {
@@ -488,30 +446,25 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
                   ) : services.data.length === 0 ? (
                     <Text>Nema dodatnih usluga.</Text>
                   ) : (
-                    <>
-                      <ServiceChoices
-                        services={services.data}
-                        ids={ids}
-                        errorId={fields?.services ? serviceErrorId : undefined}
-                        hideSelectedPrices={
-                          stalePrices || changed || (submit.isPending && !showBreakdown)
+                    <ServiceChoices
+                      services={services.data}
+                      ids={ids}
+                      errorId={fields?.services ? serviceErrorId : undefined}
+                      hideSelectedPrices={
+                        stalePrices || changed || (submit.isPending && !showBreakdown)
+                      }
+                      onChange={(next) => {
+                        if (!overlap) resetSubmissionError()
+                        // Keep the viewport anchored when removing rows at the bottom of the page.
+                        const rect = summary.current?.getBoundingClientRect()
+                        if (rect) {
+                          setMinSummaryHeight(
+                            Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
+                          )
                         }
-                        onChange={(next) => {
-                          if (!overlap) resetSubmissionError()
-                          // Keep the viewport anchored when removing rows at the bottom of the page.
-                          const rect = summary.current?.getBoundingClientRect()
-                          if (rect) {
-                            setMinSummaryHeight(
-                              Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
-                            )
-                          }
-                          setIds(next)
-                        }}
-                      />
-                      <Text c="dimmed" size="sm">
-                        Cijena usluge vrijedi za cijeli najam.
-                      </Text>
-                    </>
+                        setIds(next)
+                      }}
+                    />
                   )}
                   {missingService && services.isSuccess && services.fetchStatus === 'idle' && (
                     <Alert color="orange" role="alert">

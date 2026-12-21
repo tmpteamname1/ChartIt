@@ -11,7 +11,7 @@ const newAttempt = () => ({
 })
 
 // Keep failures in the lazy module and tile service local to the map.
-export default class PortMap extends Component<{ port: Port }> {
+export default class PortMap extends Component<{ port: Port; interactive?: boolean }> {
   state = newAttempt()
   private timeout?: number
 
@@ -79,6 +79,7 @@ export default class PortMap extends Component<{ port: Port }> {
         <Suspense fallback={placeholder}>
           <MapView
             port={this.props.port}
+            interactive={this.props.interactive}
             stylesReady={stylesReady}
             onTileStart={this.startTimeout}
             onTileLoad={this.clearTimeout}

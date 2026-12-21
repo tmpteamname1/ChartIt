@@ -32,35 +32,6 @@
   display: block;
   font-size: var(--mantine-font-size-sm);
 }
-.choice {
-  position: relative;
-  padding-inline: var(--mantine-spacing-xs);
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-sm);
-}
-.choice:has(input:enabled) .service,
-.choice input:enabled {
-  cursor: pointer;
-}
-/* Extend the label across the padding while keeping the checkbox directly clickable. */
-.service::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-.control {
-  z-index: 1;
-}
-.service {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  padding-block: 6px;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.service span + span,
 .breakdown span,
 .breakdown dd,
 .total span {
@@ -91,7 +62,6 @@
   margin: 0;
   font-weight: 600;
 }
-.service span + span,
 .breakdown dd,
 .total span {
   margin-left: auto;
@@ -111,11 +81,6 @@
   }
 }
 
-.choice:has(input:checked) {
-  background: var(--mantine-color-blue-0);
-  border-color: var(--mantine-color-blue-4);
-}
-.choice:has(input:focus-visible),
 .people input:focus-visible {
   outline: 2px solid var(--mantine-color-blue-7);
   outline-offset: 2px;

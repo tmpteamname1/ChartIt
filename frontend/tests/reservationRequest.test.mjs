@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { action, button, dates, day, detail, service, setup, vessel } from './vesselBrowser.mjs'
+import {
+  action as continueToRequest,
+  button,
+  dates,
+  day,
+  detail,
+  service,
+  setup,
+  vessel,
+} from './vesselBrowser.mjs'
 
 // Exercise the real login redirect with the test account picker in this build only.
 process.env.VITE_ENABLE_TEST_LOGIN = 'true'
 
+const action = (page) => button(page, 'Pošalji zahtjev')
 const path = detail + '/rezervacija'
 const post = '/api/reservation-requests/'
 const quote = '/api/reservation-quotes/'
@@ -52,7 +62,7 @@ for (const width of [320, 375, 1280]) {
           throw new Error('blocked')
         }
       })
-    await action(p).click()
+    await continueToRequest(p).click()
     await total(p, '185,00')
     assert(await cleaning(p).isChecked())
     assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)
@@ -434,11 +444,13 @@ test('server validation focuses the first invalid input and renders field and fo
   await action(p).click()
   for (const message of ['Smanjite broj putnika.', 'Provjerite usluge.', 'Provjerite obrazac.'])
     await p.getByText(message).waitFor()
-  assert(await people(p).evaluate((el) => el === document.activeElement))
   assert.equal(
-    await cleaning(p).getAttribute('aria-describedby'),
-    await p.getByText('Provjerite usluge.').getAttribute('id'),
+    await cleaning(p).evaluate(
+      (el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent,
+    ),
+    'Provjerite usluge.',
   )
+  assert(await people(p).evaluate((el) => el === document.activeElement))
 })
 
 test('a failed service lookup keeps the draft until retry and unavailable services require review', async (t) => {
@@ -658,7 +670,7 @@ test('signing in from vessel details restores the dates and services and reaches
   await p.goto(detail + dates)
   await cleaning(p).check()
   await p.getByText(/185,00/).waitFor()
-  await action(p).click()
+  await continueToRequest(p).click()
   await p.waitForURL('/prijava')
   await p.getByPlaceholder('Testni korisnik').click()
   await p.getByRole('option', { name: /Eva Test/ }).click()
@@ -755,9 +767,12 @@ test('long service names wrap cleanly at 320 px with right-aligned price', async
   const price = label.locator('span').nth(1)
   const labelBox = await label.boundingBox()
   const priceBox = await price.boundingBox()
+  const paddingRight = await label.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).paddingRight),
+  )
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
   assert(priceBox.x + priceBox.width <= 320)
   assert(labelBox.height >= 44)
-  assert(Math.abs(priceBox.x + priceBox.width - (labelBox.x + labelBox.width)) <= 2)
+  assert(Math.abs(priceBox.x + priceBox.width - (labelBox.x + labelBox.width - paddingRight)) <= 2)
   assert(priceBox.y + priceBox.height <= labelBox.y + labelBox.height - 5)
 })

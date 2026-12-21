@@ -42,6 +42,8 @@ U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vid
 
 Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
 
+Za dodatne usluge na detaljima i obrascu koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose.
+
 ### Detalji i oporavak
 
 [Detalji plovila](src/pages/public/VesselDetailsPage.tsx) prikazuju [LoadError](src/components/LoadError.tsx) uz podatke koji nedostaju.
