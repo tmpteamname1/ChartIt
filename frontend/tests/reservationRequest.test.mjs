@@ -538,6 +538,39 @@ for (const failure of ['network', 'server']) {
   )
 }
 
+test('a 404 on the calendar refresh after a 504 keeps the warning and reservation link', async (t) => {
+  let posts = 0
+  const refresh = Promise.withResolvers()
+  const p = await customer(t, {
+    [post]: (send) => {
+      posts++
+      return send({}, 504)
+    },
+    [busy]: async (send) => {
+      if (!posts) return send([])
+      await refresh.promise
+      return send({}, 404)
+    },
+    '/api/my-reservations/': (send) => send({ results: [], count: 0, next: null, previous: null }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await restore(p)
+  await action(p).click()
+  const warning = p.getByRole('alert').filter({ hasText: 'Nije poznato je li zahtjev spremljen' })
+  await warning.and(p.locator(':focus')).waitFor()
+  refresh.resolve()
+  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  assert(await warning.isVisible())
+  const link = warning.getByRole('link', { name: 'Moje rezervacije' })
+  assert(await link.isVisible())
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await link.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Enter')
+  await p.waitForURL('/moje-rezervacije')
+  assert.equal(posts, 1)
+})
+
 test('signing in from vessel details restores the dates and services and reaches the pending request', async (t) => {
   let loggedIn = false
   let body

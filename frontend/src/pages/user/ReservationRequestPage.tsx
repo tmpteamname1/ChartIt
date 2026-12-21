@@ -128,6 +128,25 @@ function isUnknownOutcome(error: unknown) {
   return !(error instanceof ApiError) || error.status >= 500
 }
 
+function focusFeedback(target: HTMLElement | null) {
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'center' })
+}
+
+function UnknownOutcomeAlert() {
+  return (
+    <Alert ref={focusFeedback} color="red" role="alert" tabIndex={-1}>
+      <Stack gap="xs" align="start">
+        Nije poznato je li zahtjev spremljen. Prije ponovnog slanja provjerite Moje rezervacije. Ako
+        zahtjeva nema na popisu, otvorite novi obrazac na stranici plovila.
+        <Button component={Link} to="/moje-rezervacije" variant="subtle" mih={44}>
+          Moje rezervacije
+        </Button>
+      </Stack>
+    </Alert>
+  )
+}
+
 function useSubmitReservation(id: number, clearPeriod: () => void) {
   const client = useQueryClient()
   return useMutation({
@@ -252,20 +271,22 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     if (stalePrices) void refreshServices()
   }, [stalePrices, quote.dataUpdatedAt, refreshServices])
 
+  const uncertain = submit.isError && isUnknownOutcome(submit.error)
   useEffect(() => {
-    if (!submit.isError) return
-    const target = form.current?.querySelector<HTMLElement>(
-      '[aria-invalid="true"]:not(:disabled), [data-feedback]',
+    if (!submit.isError || uncertain || !form.current) return
+    focusFeedback(
+      form.current.querySelector<HTMLElement>(
+        '[aria-invalid="true"]:not(:disabled), [data-feedback]',
+      ),
     )
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'center' })
-  }, [submit.isError, submit.error])
+  }, [submit.isError, submit.error, uncertain])
 
   if (submit.isSuccess) return <Confirmation reservation={submit.data} />
   if ([busy.error, services.error, canQuote && quote.error, submit.error].some(isMissing)) {
     return (
       <Stack gap="md">
         <Title order={1}>Zahtjev za rezervaciju</Title>
+        {uncertain && <UnknownOutcomeAlert />}
         <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
       </Stack>
     )
@@ -314,7 +335,6 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
         ? quote.data.total
         : null
   const showBreakdown = available && !changed && total === quote.data.total
-  const uncertain = submit.isError && isUnknownOutcome(submit.error)
   const canSubmit = available && !!total && validPeople && !submit.isPending && !uncertain
 
   function resetSubmissionError() {
@@ -532,15 +552,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
             </Alert>
           )}
           {uncertain ? (
-            <Alert color="red" role="alert" tabIndex={-1} data-feedback>
-              <Stack gap="xs" align="start">
-                Nije poznato je li zahtjev spremljen. Prije ponovnog slanja provjerite Moje
-                rezervacije. Ako zahtjeva nema na popisu, otvorite novi obrazac na stranici plovila.
-                <Button component={Link} to="/moje-rezervacije" variant="subtle" mih={44}>
-                  Moje rezervacije
-                </Button>
-              </Stack>
-            </Alert>
+            <UnknownOutcomeAlert />
           ) : (
             submit.isError &&
             !overlap &&
