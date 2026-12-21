@@ -1,5 +1,7 @@
 # ChartIt frontend
 
+[Smjernice za izgled, komponente i pristupačnost](DESIGN_SYSTEM.md)
+
 React (Vite + TypeScript) aplikacija. Pokretanje u razvoju opisano je u glavnom README-u; ukratko:
 
 ```bash

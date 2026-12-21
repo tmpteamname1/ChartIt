@@ -22,7 +22,7 @@ import {
   saveHistoryReservationDraft,
   saveReservationDraft,
 } from '../../utils/reservationDraft'
-import { LoadError } from './LoadError'
+import { LoadError } from '../../components/LoadError'
 import styles from './VesselDetailsPage.module.css'
 
 // API amounts have two decimal places. Keep comparisons and subtraction in integer cents.
