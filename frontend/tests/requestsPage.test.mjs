@@ -627,6 +627,12 @@ test('a failed rejection and failed refresh require a list check before retrying
   await page.getByText('Zahtjev je odbijen').waitFor()
 })
 
+async function assertControlSize(locator, label) {
+  const height = await locator.evaluate((element) => element.offsetHeight)
+  assert.ok(height >= 44, `${label} height should be >= 44px`)
+  assert.ok(await locator.boundingBox(), `${label} should be visible`)
+}
+
 async function assertReadable(locator, label) {
   const { color, backgroundColor } = await locator.evaluate((element) => {
     const style = getComputedStyle(element)
@@ -662,8 +668,7 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   for (const label of ['Pregled', 'Potvrdi', 'Odbij']) {
     const button = card.getByRole('button', { name: label })
-    const box = await button.boundingBox()
-    assert.ok(box && box.height >= 44, `${label} button height should be >= 44px`)
+    await assertControlSize(button, `Card ${label}`)
     await assertReadable(button, `Card ${label}`)
   }
 
@@ -673,8 +678,7 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   for (const label of ['Zatvori', 'Odbij', 'Potvrdi']) {
     const button = preview.getByRole('button', { name: label })
-    const box = await button.boundingBox()
-    assert.ok(box && box.height >= 44, `Preview ${label} height should be >= 44px`)
+    await assertControlSize(button, `Preview ${label}`)
     await assertReadable(button, `Preview ${label}`)
   }
 
@@ -685,8 +689,7 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   await rejectDialog.getByLabel('Razlog odbijanja').fill('Provjera čitljivosti gumba')
   for (const label of ['Odustani', 'Odbij zahtjev']) {
     const button = rejectDialog.getByRole('button', { name: label })
-    const box = await button.boundingBox()
-    assert.ok(box && box.height >= 44, `Reject ${label} height should be >= 44px`)
+    await assertControlSize(button, `Reject ${label}`)
     await assertReadable(button, `Reject ${label}`)
   }
   await rejectDialog.getByRole('button', { name: 'Odustani' }).click()
