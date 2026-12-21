@@ -132,6 +132,7 @@ async function setup(t, options = {}) {
   let loseCreateResponse = false
   let loseCancelResponse = false
   let timeoutCreateResponse = false
+  let offlinePostAttempts = 0
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -156,6 +157,7 @@ async function setup(t, options = {}) {
     }
 
     if (!(await page.evaluate(() => navigator.onLine))) {
+      if (route.request().method() === 'POST') offlinePostAttempts++
       return route.abort('internetdisconnected')
     }
 
@@ -311,6 +313,9 @@ async function setup(t, options = {}) {
   return {
     page,
     calls,
+    get offlinePostAttempts() {
+      return offlinePostAttempts
+    },
     get cancellationReason() {
       return cancellationReason
     },
@@ -630,6 +635,7 @@ test('creating a reservation offline fails immediately and does not send after r
 
   await page.context().setOffline(false)
   await page.waitForTimeout(150)
+  assert.equal(app.offlinePostAttempts, 0)
   assert.equal(
     app.calls.filter((call) => call.method === 'POST' && call.path === '/api/company/reservations/')
       .length,
@@ -661,6 +667,7 @@ test('cancelling offline fails immediately, preserves the reason and does not se
 
   await page.context().setOffline(false)
   await page.waitForTimeout(150)
+  assert.equal(app.offlinePostAttempts, 0)
   assert.equal(
     app.calls.filter((call) => call.method === 'POST' && /\/cancel\/$/.test(call.path)).length,
     0,
@@ -715,6 +722,7 @@ test('a lost cancel response refreshes reservation status and does not resend th
     .waitFor()
   assert.equal(await dialog.getByLabel('Razlog otkazivanja').inputValue(), 'Promjena plana')
   assert.equal(await dialog.isVisible(), true)
+  assert.equal(await dialog.getByRole('button', { name: 'Da, otkaži' }).isDisabled(), true)
   await page.context().setOffline(false)
   await row.getByText('Otkazana').waitFor()
   await dialog.waitFor({ state: 'hidden' })
@@ -762,6 +770,7 @@ test('create and cancel invalidate the reservation list when their page unmounts
   await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
   await page.goForward()
   await page.getByRole('row', { name: /#241/ }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Dodaj rezervaciju' }).isDisabled(), true)
   app.releasePost()
   await page.getByRole('row', { name: /#300/ }).waitFor()
 
@@ -777,6 +786,167 @@ test('create and cancel invalidate the reservation list when their page unmounts
   await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
   await page.goForward()
   await page.getByRole('row', { name: /#300/ }).waitFor()
+  await createdRow.getByRole('checkbox').check()
+  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).isDisabled(), true)
   app.releasePost()
   await page.getByRole('row', { name: /#300/ }).getByText('Otkazana').waitFor()
+})
+
+test('a failed refresh after a cancellation conflict can be retried inside the dialog', async (t) => {
+  const app = await setup(t, { cancelTransitionConflict: true })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('checkbox', { name: /#241/ }).check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  const confirm = dialog.getByRole('button', { name: 'Da, otkaži' })
+  await dialog.getByLabel('Razlog otkazivanja').fill('Promjena plana')
+  app.failNextListRequest()
+  await confirm.click()
+  const retry = dialog.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+  assert.equal(await confirm.isDisabled(), true)
+  assert.equal(await dialog.getByLabel('Razlog otkazivanja').inputValue(), 'Promjena plana')
+  await retry.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByText('Preuzimanje je već evidentirano.').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+  assert.equal(app.calls.filter((call) => call.method === 'POST').length, 1)
+})
+
+test('an unreadable success response and failed refresh keep the draft until the list is checked', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  let attempts = 0
+  await page.route('**/api/company/reservations/', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    attempts++
+    return route.fulfill({ status: 201, contentType: 'application/json', body: '{"id":' })
+  })
+  app.failNextListRequest()
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  await save.click()
+  await dialog.getByText(/ne možemo potvrditi je li rezervacija spremljena/i).waitFor()
+  const retry = dialog.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await dialog.getByLabel('Broj putnika').fill('4')
+  assert.equal(await save.isDisabled(), true)
+  await retry.click()
+  await retry.waitFor({ state: 'hidden' })
+  await dialog.getByRole('button', { name: 'Provjeri popis' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '4')
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+  await dialog.getByText('600,00').waitFor()
+  assert.equal(await save.isEnabled(), true)
+  assert.equal(attempts, 1)
+})
+
+test('a failed vessel lookup can be retried without losing the customer in the dialog', async (t) => {
+  const { page } = await setup(t)
+  await page.route('**/api/company/reservation-vessels/', (route) => route.fulfill({ status: 503 }))
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Adresa e-pošte korisnika').fill('ana@example.com')
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+  await page.unroute('**/api/company/reservation-vessels/')
+  await dialog.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  await dialog.getByRole('combobox', { name: 'Plovilo' }).click()
+  await page.getByRole('option', { name: 'Adria 38 · Split' }).waitFor()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+})
+
+test('losing company access hides cached reservations and closes an open dialog', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('checkbox', { name: /#241/ }).check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await page.getByRole('dialog').waitFor()
+  await page.route('**/api/company/reservations/**', (route) => route.fulfill({ status: 403 }))
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(await page.getByText(/Ana Kovač/).count(), 0)
+})
+
+test('the mobile cancellation controls remain readable with long names and keyboard navigation', async (t) => {
+  const item = reservation(241)
+  item.vessel.name = 'ImePlovilaBezRazmaka'.repeat(4)
+  item.customer.last_name = 'DugačkoPrezime'.repeat(4)
+  const { page } = await setup(t, { width: 320, bookings: [item] })
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Odaberi', exact: true }).press('Enter')
+  const cancel = page.getByRole('button', { name: 'Otkaži rezervaciju' })
+  await cancel.waitFor()
+  const checkButton = async (button) => {
+    const { foreground, background, height } = await button.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return {
+        foreground: style.color,
+        background: style.backgroundColor,
+        height: element.offsetHeight,
+      }
+    })
+    assert.notEqual(foreground, background)
+    assert.ok(height >= 44)
+  }
+  await checkButton(cancel)
+  await cancel.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await page.waitForFunction(() => document.activeElement.textContent === 'Zadrži rezervaciju')
+  await checkButton(dialog.getByRole('button', { name: 'Da, otkaži' }))
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement.textContent === 'Otkaži rezervaciju')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+})
+
+test('service changes cannot submit a stale price or an invisible service', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  await dialog.getByLabel(/Završno čišćenje/).check()
+  await dialog.getByText('635,00').waitFor()
+  await page.route('**/api/vessels/5/services/', (route) =>
+    route.fulfill({ json: [{ ...service, price: '40.00' }] }),
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await dialog.getByText(/Cijene usluga promijenile su se/).waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await page.route('**/api/vessels/5/services/', (route) => route.fulfill({ json: [] }))
+  await dialog.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  const remove = dialog.getByRole('button', { name: /Ukloni nedostupne/ })
+  await remove.waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await remove.click()
+  await dialog.getByText('600,00').waitFor()
+  await save.click()
+  await page.getByText(/Rezervacija #300 je spremljena/).waitFor()
+  assert.deepEqual(app.createdPayload.services, [])
+})
+
+test('denied access discards a customer draft even if access is restored for the same login', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const vessels = '**/api/company/reservation-vessels/'
+  await page.route(vessels, (route) => route.fulfill({ status: 403 }))
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  await page.unroute(vessels)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+  assert.equal(await dialog.count(), 0)
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), '')
+  assert.equal(await dialog.getByText('Odabrani korisnik: Ana Kovač').count(), 0)
 })
