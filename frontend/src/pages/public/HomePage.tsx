@@ -689,7 +689,7 @@ function HomePage() {
 
           {vesselsQuery.isFetching && results && (
             <Text c="dimmed" size="sm" role="status" aria-live="polite">
-              Učitavanje novih rezultata…
+              Osvježavanje rezultata…
             </Text>
           )}
 
