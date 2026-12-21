@@ -36,7 +36,7 @@ import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
 import {
-  PAGE_SIZE,
+  type VesselListParams,
   catalogKeys,
   getCategories,
   getCompanies,
@@ -55,6 +55,9 @@ import {
   searchFilters,
 } from '../../utils/vesselSearch'
 import styles from './HomePage.module.css'
+
+// Full rows in the three-column desktop and two-column tablet grids.
+const SEARCH_PAGE_SIZE = 24
 
 const ORDERING_VALUES: VesselOrdering[] = [
   //nacini sortiranja
@@ -113,12 +116,13 @@ function validOrdering(value: string | null): value is VesselOrdering {
 //vraca vesselFilters
 //http://localhost:5173/?port=1&people=6&ordering=name
 //searchParams sadrzi parametre iz URL adrese
-function readFilters(searchParams: URLSearchParams): VesselFilters {
+function readFilters(searchParams: URLSearchParams): VesselListParams {
   const ordering = searchParams.get('ordering')
   //http://localhost:5173/?search=Adriana
   const search = searchParams.get('search')?.trim()
   //ako nije null trimaj
   return {
+    page_size: SEARCH_PAGE_SIZE,
     start_date: searchParams.get('start_date') ?? undefined,
     end_date: searchParams.get('end_date') ?? undefined,
     port: positiveInteger(searchParams.get('port')),
@@ -425,7 +429,7 @@ function HomePage() {
     })
     return () => cancelAnimationFrame(frame)
   }, [key, state, fetching, opened])
-  const pageCount = results ? Math.ceil(results.count / PAGE_SIZE) : 0 //ukupan broj stranica
+  const pageCount = results ? Math.ceil(results.count / SEARCH_PAGE_SIZE) : 0 //ukupan broj stranica
   const failedLookups = [portsQuery, categoriesQuery, companiesQuery].filter(
     (query) => query.isError,
   )

@@ -93,10 +93,10 @@ docker compose exec backend python manage.py seed_catalog --extended
 
 Na praznoj bazi naredba stvara osnovni katalog i dodaje 72 plovila. Ako osnovni katalog već postoji, dopunjava ga bez promjene postojećih ID-jeva.
 
-Prošireni katalog bez drugih podataka ima 86 aktivnih plovila na pet stranica (20 + 20 + 20 + 20 + 6). Svaka od tri demo tvrtke ima plovilo svake kategorije u svih šest luka. Isprobajte sljedeće kombinacije filtara.
+Prošireni katalog bez drugih podataka ima 86 aktivnih plovila na četiri stranice javne pretrage (24 + 24 + 24 + 14). API bez parametra `page_size` i dalje vraća po 20 rezultata. Svaka od tri demo tvrtke ima plovilo svake kategorije u svih šest luka. Isprobajte sljedeće kombinacije filtara.
 
 - Za luku Split, kategoriju Katamaran, najmanje 10 osoba i najviše 500 € dnevno pojavljuju se Jugo i Čigra Plus.
-- Pretraga naziva `Max` daje 24 rezultata na dvije stranice.
+- Pretraga naziva `Max` daje 24 rezultata na jednoj stranici javne pretrage.
 - Najniža cijena od 1.000 € dnevno daje šest rezultata.
 
 Ponovno pokretanje bez `--extended` ne uklanja dodatna plovila. Za povratak na osnovni katalog koristite zasebnu praznu bazu ili `seed_catalog --reset` samo na testnoj bazi čiji se podaci smiju obrisati. Reset briše i ručno dodana plovila demo tvrtki i njihove fotografije te može promijeniti ID-jeve. Za ponovno stvaranje proširenog kataloga mogu se kombinirati `--reset --extended`.

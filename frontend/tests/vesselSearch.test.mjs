@@ -74,7 +74,7 @@ test('only a complete period is applied, resets pagination and survives reload a
   await button(p, 'Pretraži').click()
   await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   const expected = { people: '3', start_date: '2027-06-12', end_date: '2027-06-17' }
-  assert.deepEqual(requests.at(-1), expected)
+  assert.deepEqual(requests.at(-1), { ...expected, page_size: '24' })
   assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), expected)
   assert.equal(await card(p, 6).count(), 0)
   await p.reload()
@@ -92,7 +92,7 @@ test('only a complete period is applied, resets pagination and survives reload a
   await button(p, 'Ukloni filtre').click()
   await card(p, 6).waitFor()
   assert.equal(p.url(), origin + '/')
-  assert.deepEqual(requests.at(-1), {})
+  assert.deepEqual(requests.at(-1), { page_size: '24' })
   await p.goBack()
   await checkPeriod(p, '1 plovilo', '06-12', '06-17')
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
@@ -189,8 +189,8 @@ test('changing dates hides previous results until the API responds and preserves
       requests.push(Object.fromEntries(params))
       if (params.get('end_date') === '2027-06-13') return send(list(5))
       await pending.promise
-      if (params.get('page') === '2') return send({ ...list(813), count: 21 })
-      return send({ ...list(...Array.from({ length: 20 }, (_, i) => i + 10)), count: 21 })
+      if (params.get('page') === '2') return send({ ...list(813), count: 25 })
+      return send({ ...list(...Array.from({ length: 24 }, (_, i) => i + 10)), count: 25 })
     },
   })
   await p.goto('/' + dates)
@@ -205,11 +205,11 @@ test('changing dates hides previous results until the API responds and preserves
   } finally {
     pending.resolve()
   }
-  await checkPeriod(p, '21 plovilo', '06-12', '06-17')
+  await checkPeriod(p, '25 plovila', '06-12', '06-17')
   await p.getByRole('button', { name: '2', exact: true }).click()
   await card(p, 813).waitFor()
   const expected = { start_date: '2027-06-12', end_date: '2027-06-17', page: '2' }
-  assert.deepEqual(requests.at(-1), expected)
+  assert.deepEqual(requests.at(-1), { ...expected, page_size: '24' })
   assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), expected)
 })
 
@@ -232,7 +232,7 @@ test('invalid URL periods never reach the API or vessel links', async (t) => {
     await p.goto('/?people=2&' + invalid)
     await p.getByText('Termin nije primijenjen').waitFor()
     assert.equal(await card(p, 813).getAttribute('href'), '/plovila/813?people=2&from=search')
-    assert.deepEqual(requests.at(-1), { people: '2' })
+    assert.deepEqual(requests.at(-1), { page_size: '24', people: '2' })
   }
   await button(p, 'Pretraži').click()
   await p.waitForURL(origin + '/?people=2')
@@ -260,7 +260,11 @@ test('reselecting the same pickup rechecks availability once without adding hist
   await button(p, 'Pretraži').click()
   await p.getByText('Promijenite termin ili filtre.').waitFor()
   assert.equal(requests.length, initialRequests + 1)
-  assert.deepEqual(requests.at(-1), { start_date: '2027-06-12', end_date: '2027-06-13' })
+  assert.deepEqual(requests.at(-1), {
+    page_size: '24',
+    start_date: '2027-06-12',
+    end_date: '2027-06-13',
+  })
   assert.equal(await p.evaluate(() => history.length), initialHistory)
   assert.equal(await card(p, 813).count(), 0)
 })
@@ -392,7 +396,7 @@ test('Zagreb midnight expires an applied period and keeps the remaining filters'
   await p.clock.fastForward(35_000)
   await p.getByText('Termin nije primijenjen').waitFor()
   assert.equal(await card(p, 813).getAttribute('href'), '/plovila/813?people=2&from=search')
-  assert.deepEqual(requests.at(-1), { people: '2' })
+  assert.deepEqual(requests.at(-1), { page_size: '24', people: '2' })
   await start(p).click()
   assert(await day(p, '2027-06-12').isDisabled())
   assert(await day(p, '2027-06-13').isEnabled())
@@ -500,7 +504,7 @@ test('long vessel names wrap and search pagination has named keyboard controls',
     [api]: (send, params) =>
       send({
         ...list(813),
-        count: 21,
+        count: 25,
         results: [{ ...vessel(813), name: params.get('page') === '2' ? 'Pučina' : name }],
       }),
   })
@@ -605,7 +609,7 @@ test('removing each applied filter preserves ordering and resets the page in the
     params.delete(field)
     if (field === 'start_date') params.delete('end_date')
     assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), Object.fromEntries(params))
-    assert.deepEqual(requests.at(-1), Object.fromEntries(params))
+    assert.deepEqual(requests.at(-1), { ...Object.fromEntries(params), page_size: '24' })
   }
   await p.reload()
   await card(p, 5).waitFor()
@@ -755,4 +759,34 @@ test('moving to the next filter before the next paint keeps Enter on that filter
   await p.keyboard.press('Enter')
   await next.waitFor({ state: 'detached' })
   assert.equal(p.url(), origin + '/?ordering=name')
+})
+
+test('24 vessels fit one search page while the company still uses pages of 20', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      const size = Number(params.get('page_size') ?? 20)
+      const offset = (Number(params.get('page') ?? 1) - 1) * size
+      const ids = Array.from({ length: 24 }, (_, i) => i + 5)
+      return send({ ...list(...ids.slice(offset, offset + size)), count: 24 })
+    },
+  })
+  await p.goto('/?company=5&page=1')
+  await card(p, 28).waitFor()
+  assert.equal(await p.getByRole('article').count(), 24)
+  assert.equal(await p.getByRole('navigation', { name: 'Stranice rezultata' }).count(), 0)
+  assert.deepEqual(requests.at(-1), { company: '5', page: '1', page_size: '24' })
+  await p
+    .getByRole('link', { name: /Tvrtka 5/ })
+    .first()
+    .click()
+  const pages = p.getByRole('navigation', { name: 'Stranice plovila tvrtke' })
+  await pages.waitFor()
+  assert.equal(await p.getByRole('article').count(), 20)
+  assert.deepEqual(requests.at(-1), { company: '5', page: '1' })
+  await button(pages, 'Sljedeća stranica').click()
+  await card(p, 28).waitFor()
+  assert.equal(await p.getByRole('article').count(), 4)
+  assert.deepEqual(requests.at(-1), { company: '5', page: '2' })
 })
