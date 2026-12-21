@@ -436,6 +436,12 @@ test('server validation focuses the first invalid input and renders field and fo
   await action(p).click()
   for (const message of ['Smanjite broj putnika.', 'Provjerite usluge.', 'Provjerite obrazac.'])
     await p.getByText(message).waitFor()
+  assert.equal(
+    await cleaning(p).evaluate(
+      (el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent,
+    ),
+    'Provjerite usluge.',
+  )
   assert(await people(p).evaluate((el) => el === document.activeElement))
 })
 

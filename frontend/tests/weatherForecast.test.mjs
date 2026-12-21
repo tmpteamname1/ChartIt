@@ -22,6 +22,13 @@ test('seven days by default, then selected dates including return and missing da
   assert(await block.getByRole('list').evaluate((el) => el.scrollWidth > el.clientWidth))
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
+  assert.match(await cards.first().textContent(), /subota.*19 °C/)
+  await button(block, 'Sljedeći dan').click()
+  await page.waitForFunction(
+    () => document.querySelector('ul[aria-label="Prognoza po danima"]').scrollLeft > 50,
+  )
+  assert(await button(block, 'Prethodni dan').isEnabled())
+
   await day(page, 12).click()
   await day(page, 17).click()
   await block.getByText('Za 15.–17. 6. prognoza još nije dostupna.').waitFor()
@@ -77,10 +84,10 @@ test('empty days within range allow retry, identical days outside range do not',
   await page.goto(detail)
   const block = weather(page)
   await block.getByRole('alert').getByText('Prognoza trenutačno nije dostupna.').waitFor()
-  assert.equal(await block.getByText(/Servis daje prognozu/).count(), 0)
+  assert.equal(await block.getByText(/Provjerite prognozu/).count(), 0)
   response = empty
   await button(block, 'Pokušaj ponovno').click()
-  await block.getByRole('status').filter({ hasText: 'Servis daje prognozu' }).waitFor()
+  await block.getByRole('status').filter({ hasText: 'Provjerite prognozu' }).waitFor()
   assert.equal(await block.getByRole('button').count(), 0)
 })
 
@@ -153,4 +160,21 @@ test('selecting dates cancels the pending default forecast and shows the new dat
   assert.equal((await cancelled).failure().errorText, 'net::ERR_ABORTED')
   await block.getByText('sunčano').first().waitFor()
   assert.deepEqual(await block.locator('time').allTextContents(), ['12. 6.', '13. 6.'])
+})
+
+test('a minimum alone is displayed without inventing maximum, wind or conditions', async (t) => {
+  const page = await setup(t, {
+    [endpoint]: (send, params) => {
+      const data = forecast(params, '2027-06-01')
+      data.days[0].temperature_min = '0.0'
+      data.forecast_until = data.days[0].date
+      return send(data)
+    },
+  })
+  await page.goto(detail + dates)
+  const block = weather(page)
+  await block.getByText('0 °C').waitFor()
+  assert.equal(await block.getByRole('alert').count(), 0)
+  assert.equal(await block.getByRole('button').count(), 0)
+  assert.equal(await block.getByText(/sunčano/).count(), 0)
 })

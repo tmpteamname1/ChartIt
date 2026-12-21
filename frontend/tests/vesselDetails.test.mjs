@@ -484,7 +484,11 @@ for (const width of [320, 375, 1280]) {
     const cursor = (el) => getComputedStyle(el).cursor
     assert.equal(await checkbox.evaluate(cursor), 'pointer')
     assert.equal(await label.evaluate(cursor), 'pointer')
-    await label.click()
+    const row = p.locator('label').filter({ has: label })
+    const background = (el) => getComputedStyle(el).backgroundColor
+    const before = await row.evaluate(background)
+    await row.click({ position: { x: 5, y: 5 } })
+    assert.notEqual(await row.evaluate(background), before)
     await p.getByText(/185,00/).waitFor()
     assert.equal(await checkbox.evaluate(cursor), 'pointer')
     const next = button(p, 'Sljedeći mjesec')
@@ -879,7 +883,35 @@ test('full photo fits the screen and keyboard navigation preserves selection and
   const image = dialog.getByRole('img', { name: 'Fotografija plovila Plovilo 5' })
   assert.equal(await image.getAttribute('src'), photos[1].image)
   assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), 'contain')
-  assert((await image.boundingBox()).width <= 320)
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+  const box = await image.boundingBox()
+  assert(box.width <= 320 && box.height > 400)
+  const center = p.viewportSize().height / 2
+  assert(Math.abs(box.y + box.height / 2 - center) < 1)
+  for (const name of ['Sljedeća fotografija', 'Prethodna fotografija']) {
+    const control = button(dialog, name)
+    await control.hover()
+    const arrow = await control.boundingBox()
+    assert(Math.abs(arrow.y + arrow.height / 2 - center) < 1)
+    await p.mouse.down()
+    assert.deepEqual(await control.boundingBox(), arrow)
+    await p.mouse.up()
+  }
+  const swipe = async (x, y) => {
+    await image.dispatchEvent('touchstart', {
+      touches: [{ identifier: 1, clientX: 160, clientY: 240 }],
+      changedTouches: [{ identifier: 1, clientX: 160, clientY: 240 }],
+    })
+    await image.dispatchEvent('touchend', {
+      changedTouches: [{ identifier: 1, clientX: x, clientY: y }],
+    })
+  }
+  await swipe(80, 400)
+  assert.equal(await image.getAttribute('src'), photos[1].image)
+  await swipe(50, 240)
+  await dialog.getByText('Fotografija 1 / 2').waitFor()
+  await swipe(260, 240)
+  await dialog.getByText('Fotografija 2 / 2').waitFor()
   await p.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   await p.waitForFunction(
@@ -1001,4 +1033,66 @@ test('company visits restore edited dates and services only for the current deta
   await p.getByRole('link', { name: 'Plovilo 5' }).click()
   await total(p)
   assert(!(await p.getByRole('checkbox').isChecked()))
+})
+
+test('expanded map zooms, resets and returns focus without losing the booking', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto(detail + dates)
+  await total(p)
+  const link = p.getByRole('link', { name: 'Otvori u Google kartama' })
+  const url = new URL(await link.getAttribute('href'))
+  assert.equal(url.origin, 'https://www.google.com')
+  assert.equal(url.searchParams.get('query'), '43.508133,16.440193')
+  const open = button(p, 'Proširi kartu')
+  await open.focus()
+  await p.keyboard.press('Enter')
+  const dialog = p.getByRole('dialog')
+  const loaded = (z) =>
+    dialog
+      .locator('.leaflet-tile-loaded[src*="/' + z + '/"]')
+      .first()
+      .waitFor()
+  await loaded(13)
+  await button(dialog, 'Približi kartu').click()
+  await loaded(14)
+  await button(dialog, 'Vrati prikaz na luku').click()
+  await loaded(13)
+  assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await p.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await p.waitForFunction(() => document.activeElement.innerText === 'Proširi kartu')
+  assert(await action(p).isEnabled())
+  assert.equal(await p.locator('.leaflet-container').count(), 1)
+})
+
+test('company fleet restores the original vessel on browser Back and the details link', async (t) => {
+  const p = await setup(t, {
+    '/api/vessels/': (send) =>
+      send({
+        results: Array.from({ length: 16 }, (_, i) => vessel(i + 1)),
+        count: 23,
+        next: 'page2',
+        previous: null,
+      }),
+  })
+  await p.setViewportSize({ width: 375, height: 720 })
+  await p.goto('/tvrtke/5')
+  const link = p.getByRole('link', { name: 'Plovilo 5', exact: true })
+  for (const browserBack of [false, true]) {
+    await link.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    const y = (await link.boundingBox()).y
+    await link.click()
+    const back = p.getByRole('link', { name: /Natrag na tvrtku/ })
+    await back.waitFor()
+    if (browserBack) await p.goBack()
+    else await back.click()
+    await p.waitForFunction(() => document.activeElement.dataset.vesselId === '5')
+    assert(Math.abs((await link.boundingBox()).y - y) < 2)
+  }
+  await button(p, 'Sljedeća stranica').click()
+  const heading = p.getByRole('heading', { name: 'Plovila tvrtke' })
+  await p.waitForURL(/page=2/)
+  const top = (await heading.boundingBox()).y
+  assert(top >= 60 && top < 160)
 })

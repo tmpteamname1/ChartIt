@@ -1,7 +1,6 @@
 import {
   Alert,
   Button,
-  Checkbox,
   Container,
   Group,
   Loader,
@@ -33,10 +32,10 @@ import {
   getVesselServices,
   invalidateBooking,
   reservationKeys,
-  type VesselService,
 } from '../../api/reservations'
 import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
+import { ServiceChoices } from '../../components/ServiceChoices'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
 import { servicePricesMatch } from '../../utils/quote'
@@ -142,47 +141,8 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
   })
 }
 
-function ServiceChoices({
-  services,
-  ids,
-  invalid,
-  hideSelectedPrices,
-  onChange,
-}: {
-  services: VesselService[]
-  ids: number[]
-  invalid: boolean
-  hideSelectedPrices: boolean
-  onChange: (ids: number[]) => void
-}) {
-  return services.map((service) => (
-    <Checkbox
-      key={service.id}
-      checked={ids.includes(service.id)}
-      className={styles.choice}
-      classNames={{ inner: styles.control, label: styles.service }}
-      styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
-      aria-invalid={invalid}
-      label={
-        <>
-          <span>{service.name}</span>
-          {!(hideSelectedPrices && ids.includes(service.id)) && (
-            <span>{formatPrice(service.price)}</span>
-          )}
-        </>
-      }
-      onChange={(event) =>
-        onChange(
-          event.currentTarget.checked
-            ? [...ids, service.id]
-            : ids.filter((key) => key !== service.id),
-        )
-      }
-    />
-  ))
-}
-
 function ReservationForm({ vessel }: { vessel: VesselDetail }) {
+  const serviceErrorId = useId()
   const { id, max_people } = vessel
   const { state } = useLocation()
   const navigationType = useNavigationType()
@@ -337,8 +297,8 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               <Title order={2}>Termin</Title>
               {overlap && (
                 <Alert color="red" role="alert" data-feedback tabIndex={-1}>
-                  Termin je u međuvremenu zauzet. Odaberi novi termin. Broj putnika i odabir usluga
-                  su sačuvani.
+                  Termin je u međuvremenu zauzet. Odaberite novi termin. Broj putnika i odabir
+                  usluga su sačuvani.
                 </Alert>
               )}
               {busy.isPending ? (
@@ -367,7 +327,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                 />
               )}
               {(checking || available) && (
-                <Text role="status" c={showAvailable ? 'teal.8' : 'dimmed'} fw={600}>
+                <Text role="status" c={showAvailable ? 'teal.9' : 'dimmed'} fw={600}>
                   {showAvailable ? 'Termin je dostupan.' : 'Provjera termina…'}
                 </Text>
               )}
@@ -416,31 +376,26 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                 ) : services.data.length === 0 ? (
                   <Text>Nema dodatnih usluga.</Text>
                 ) : (
-                  <>
-                    <ServiceChoices
-                      services={services.data}
-                      ids={ids}
-                      invalid={!!fields?.services}
-                      hideSelectedPrices={
-                        stalePrices || changed || (submit.isPending && !showBreakdown)
+                  <ServiceChoices
+                    services={services.data}
+                    ids={ids}
+                    errorId={fields?.services ? serviceErrorId : undefined}
+                    hideSelectedPrices={
+                      stalePrices || changed || (submit.isPending && !showBreakdown)
+                    }
+                    onChange={(next) => {
+                      if (!overlap) submit.reset()
+                      // Keep the viewport anchored when removing rows at the bottom of the page.
+                      const rect = summary.current?.getBoundingClientRect()
+                      if (rect) {
+                        setMinSummaryHeight(
+                          Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
+                        )
                       }
-                      onChange={(next) => {
-                        if (!overlap) submit.reset()
-                        // Keep the viewport anchored when removing rows at the bottom of the page.
-                        const rect = summary.current?.getBoundingClientRect()
-                        if (rect) {
-                          setMinSummaryHeight(
-                            Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
-                          )
-                        }
-                        setKeepAvailability(showAvailable)
-                        setIds(next)
-                      }}
-                    />
-                    <Text c="dimmed" size="sm">
-                      Cijena usluge vrijedi za cijeli najam.
-                    </Text>
-                  </>
+                      setKeepAvailability(showAvailable)
+                      setIds(next)
+                    }}
+                  />
                 )}
                 {missingService && services.isSuccess && services.fetchStatus === 'idle' && (
                   <Alert color="orange" role="alert">
@@ -460,7 +415,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                   </Alert>
                 )}
                 {fields?.services && (
-                  <Text role="alert" c="red.8" tabIndex={-1} data-feedback>
+                  <Text id={serviceErrorId} role="alert" c="red.8" tabIndex={-1} data-feedback>
                     {fields.services.join(' ')}
                   </Text>
                 )}

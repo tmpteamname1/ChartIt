@@ -36,6 +36,15 @@
 .thumbnail[aria-pressed='true'] {
   border: 3px solid var(--mantine-primary-color-filled);
 }
+@media (hover: hover) {
+  .thumbnail[aria-pressed='false']:hover {
+    outline: 2px solid var(--mantine-color-blue-5);
+    outline-offset: 2px;
+  }
+  .media .expand:hover svg {
+    background: var(--mantine-primary-color-filled);
+  }
+}
 .thumbnail:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 2px;
@@ -50,22 +59,12 @@
   margin: 0;
   font-weight: 600;
 }
-.serviceInput:enabled {
-  cursor: pointer;
-}
-.service {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  gap: 8px;
-  cursor: pointer;
-  flex-wrap: wrap;
-}
+
 .price {
   display: inline-block;
   max-width: 100%;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 @media (width < 62em) {
@@ -90,6 +89,10 @@
   height: 44px;
   border-radius: var(--mantine-radius-sm);
 }
+.media .expand:active,
+.thumbnail:active {
+  transform: none;
+}
 .media .expand:focus-visible {
   outline: 3px solid white;
   outline-offset: -6px;
@@ -98,8 +101,95 @@
 .media:not(:has(img)) .expand {
   display: none;
 }
+.photoNav [aria-live] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 6rem;
+  padding: 6px 12px;
+  border-radius: 100px;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--mantine-color-default-border);
+  color: var(--mantine-color-blue-9);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.photoNav button:active {
+  transform: none;
+}
+.gallery.gallery {
+  background: #081522;
+  color: white;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.gallery .galleryHeader {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  background: linear-gradient(rgb(4 16 28 / 80%), transparent);
+  padding: 8px var(--mantine-spacing-md);
+}
+.gallery .galleryBody {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+.viewer {
+  position: relative;
+  height: 100%;
+}
 .preview {
-  height: max(10rem, calc(100dvh - 10rem));
+  height: 100%;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+.preview > div {
+  color: white;
+}
+.viewer button,
+.gallery .galleryClose,
+.viewer [aria-live] {
+  background: rgb(4 16 28 / 75%);
+  border-radius: 100px;
+  color: white;
+}
+.viewer button:hover,
+.gallery .galleryClose:hover {
+  background: var(--mantine-color-blue-7);
+}
+.viewer button:focus-visible,
+.gallery .galleryClose:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.viewer button {
+  position: absolute;
+  inset-block: 0;
+  margin-block: auto;
+}
+.viewer button:active,
+.gallery .galleryClose:active {
+  transform: none;
+  background: var(--mantine-color-blue-9);
+}
+.viewer button:first-child {
+  left: clamp(12px, 3vw, 48px);
+}
+.viewer button:last-child {
+  right: clamp(12px, 3vw, 48px);
+}
+.viewer [aria-live] {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .preview img {
   object-fit: contain;
@@ -120,5 +210,42 @@
 @media (width < 30em) {
   .rental {
     padding: var(--mantine-spacing-md) var(--mantine-spacing-xs);
+  }
+}
+
+.company {
+  container-type: inline-size;
+}
+.companyLayout {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+}
+.contacts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--mantine-spacing-lg);
+  padding-top: var(--mantine-spacing-xs);
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+.contacts .contact {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-height: 44px;
+  max-width: 100%;
+}
+.contact svg {
+  flex-shrink: 0;
+}
+@container (min-width: 28rem) {
+  .companyLayout {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .companyLink {
+    grid-area: 1 / 2;
+  }
+  .contacts {
+    grid-column: 1 / -1;
   }
 }

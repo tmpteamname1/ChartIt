@@ -1,7 +1,28 @@
-import { Alert, Anchor, Button, Container, Group, Paper, Stack, Text, Title } from '@mantine/core'
-import { IconCalendarEvent, IconMapPin } from '@tabler/icons-react'
+import {
+  Alert,
+  Anchor,
+  Button,
+  Container,
+  Group,
+  Modal,
+  Paper,
+  Stack,
+  Text,
+  ThemeIcon,
+  Title,
+} from '@mantine/core'
+import {
+  IconBuilding,
+  IconMail,
+  IconPhone,
+  IconChevronRight,
+  IconCalendarEvent,
+  IconMapPin,
+  IconMaximize,
+  IconExternalLink,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
@@ -16,6 +37,7 @@ import styles from './VesselDetailsPage.module.css'
 
 function VesselInformation({ vessel }: { vessel: VesselDetail }) {
   const { company, home_port } = vessel
+  const [expanded, setExpanded] = useState(false)
   return (
     <Stack gap="lg">
       <VesselGallery vessel={vessel} />
@@ -50,39 +72,75 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
       </Stack>
       <Stack gap="xs">
         <Title order={2}>Tvrtka</Title>
-        <Paper withBorder p="md">
-          <Stack gap={4}>
-            <Text fw={600}>{company.name}</Text>
-            <Anchor
-              w="fit-content"
-              maw="100%"
-              display="flex"
-              mih={44}
-              style={{ alignItems: 'center' }}
-              href={`mailto:${company.email}`}
+        <Paper withBorder radius="md" p="md" className={styles.company}>
+          <div className={styles.companyLayout}>
+            <Group gap="sm" wrap="nowrap">
+              <ThemeIcon size={44} variant="light" radius="md">
+                <IconBuilding size={24} aria-hidden />
+              </ThemeIcon>
+              <Text fw={700} size="lg">
+                {company.name}
+              </Text>
+            </Group>
+            <div className={styles.contacts}>
+              <Anchor className={styles.contact} href={`mailto:${company.email}`}>
+                <IconMail size={19} aria-hidden />
+                <span>{company.email}</span>
+              </Anchor>
+              <Anchor className={styles.contact} href={`tel:${company.phone}`}>
+                <IconPhone size={19} aria-hidden />
+                <span>{company.phone}</span>
+              </Anchor>
+            </div>
+            <Button
+              component={Link}
+              to={`/tvrtke/${company.id}`}
+              variant="light"
+              className={styles.companyLink}
+              rightSection={<IconChevronRight size={17} aria-hidden />}
             >
-              {company.email}
-            </Anchor>
-            <Anchor
-              w="fit-content"
-              maw="100%"
-              display="flex"
-              mih={44}
-              style={{ alignItems: 'center' }}
-              href={`tel:${company.phone}`}
-            >
-              {company.phone}
-            </Anchor>
-            <Anchor w="fit-content" component={Link} to={`/tvrtke/${company.id}`} py="xs">
-              Podaci o tvrtki ›
-            </Anchor>
-          </Stack>
+              Podaci o tvrtki
+            </Button>
+          </div>
         </Paper>
       </Stack>
       <Stack gap="xs">
         <Title order={2}>Matična luka</Title>
         <Text>{home_port.name} · mjesto preuzimanja plovila</Text>
         <PortMap key={`${home_port.latitude},${home_port.longitude}`} port={home_port} />
+        <Group gap="xs">
+          <Button
+            variant="light"
+            leftSection={<IconMaximize size={18} aria-hidden />}
+            onClick={() => setExpanded(true)}
+          >
+            Proširi kartu
+          </Button>
+          <Anchor
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(home_port.latitude + ',' + home_port.longitude)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            py="sm"
+            mih={44}
+            size="sm"
+          >
+            Otvori u Google kartama{' '}
+            <IconExternalLink size={16} aria-hidden style={{ verticalAlign: 'middle' }} />
+          </Anchor>
+        </Group>
+        <Modal
+          opened={expanded}
+          onClose={() => setExpanded(false)}
+          fullScreen
+          title={
+            <Text fw={600} lineClamp={1}>
+              Matična luka · {home_port.name}
+            </Text>
+          }
+          closeButtonProps={{ 'aria-label': 'Zatvori kartu', size: 44 }}
+        >
+          <PortMap port={home_port} interactive />
+        </Modal>
       </Stack>
     </Stack>
   )
@@ -120,7 +178,14 @@ function VesselDetailsPage() {
     <Container className={styles.page} size="lg" px={0}>
       <Stack gap="md">
         {fromCompany ? (
-          <Anchor component={Link} to={`/tvrtke/${vessel.company.id}${companyPage}`} py="xs">
+          <Anchor
+            component={Link}
+            to={`/tvrtke/${vessel.company.id}${companyPage}`}
+            state={{ resultPosition: state?.resultPosition ?? { id: vesselId } }}
+            py="xs"
+            w="fit-content"
+            mih={44}
+          >
             ‹ Natrag na tvrtku
           </Anchor>
         ) : (
@@ -131,6 +196,8 @@ function VesselDetailsPage() {
               fromSearch ? { resultPosition: state?.resultPosition ?? { id: vesselId } } : null
             }
             py="xs"
+            w="fit-content"
+            mih={44}
           >
             {fromSearch ? '‹ Natrag na rezultate' : '‹ Na pretragu'}
           </Anchor>

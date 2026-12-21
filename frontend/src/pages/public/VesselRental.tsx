@@ -1,17 +1,7 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Divider,
-  Group,
-  Skeleton,
-  Stack,
-  Text,
-  Title,
-} from '@mantine/core'
+import { Alert, Button, Divider, Group, Skeleton, Stack, Text, Title } from '@mantine/core'
 import { useNetwork } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useId, useRef, useState, type Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   getBusyPeriods,
@@ -24,6 +14,8 @@ import {
 import { useAuth } from '../../auth/AuthContext'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
+import { ServiceChoices } from '../../components/ServiceChoices'
+import { cents, rentalDays, rentalAmount, servicePricesMatch } from '../../utils/quote'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { WeatherForecast } from '../../components/WeatherForecast'
 import { formatDateRange, formatPrice } from '../../utils/format'
@@ -36,23 +28,15 @@ import {
 import { LoadError } from '../../components/LoadError'
 import styles from './VesselDetailsPage.module.css'
 
-// API amounts have two decimal places. Keep comparisons and subtraction in integer cents.
-function cents(price: string) {
-  const [whole, fraction = ''] = price.split('.')
-  return BigInt(whole + fraction.padEnd(2, '0'))
-}
-
 function PriceEstimate({ quote, services }: { quote: Quote; services: VesselService[] }) {
-  const rent = cents(quote.total) - cents(quote.services_total)
-  const rentalAmount = `${rent / 100n}.${String(rent % 100n).padStart(2, '0')}`
   return (
     <Stack gap="xs">
       <Group justify="space-between">
         <Text>
-          Najam: {quote.days} {quote.days % 10 === 1 && quote.days % 100 !== 11 ? 'dan' : 'dana'} ×{' '}
+          Najam: {rentalDays(quote.days)} ×{' '}
           <span className={styles.price}>{formatPrice(quote.daily_price)}</span>
         </Text>
-        <span className={styles.price}>{formatPrice(rentalAmount)}</span>
+        <span className={styles.price}>{formatPrice(rentalAmount(quote))}</span>
       </Group>
       {services.length > 0 && (
         <Group justify="space-between">
@@ -87,6 +71,7 @@ export function VesselRental({
   const { status, user } = useAuth()
   const navigate = useNavigate()
   const { state, key } = useLocation()
+  const serviceErrorId = useId()
   const servicesHeading = useRef<HTMLHeadingElement>(null)
   const [params] = useSearchParams()
   const today = todayInZagreb()
@@ -151,10 +136,7 @@ export function VesselRental({
     .join(' ')
   const periodError =
     otherErrors || (invalid && !serviceError ? 'Provjerite odabrane datume i usluge.' : '')
-  const stalePrices =
-    available &&
-    selected.reduce((sum, service) => sum + cents(service.price), 0n) !==
-      cents(quote.data.services_total)
+  const stalePrices = available && !servicePricesMatch(quote.data, selected)
   const refreshServices = services.refetch
 
   // Refresh once per conflicting response. The quote remains authoritative even if the
@@ -242,7 +224,7 @@ export function VesselRental({
             </Text>
           )}
           {available && (
-            <Text c="teal.8" role="status">
+            <Text c="teal.9" role="status">
               Termin je dostupan.
             </Text>
           )}
@@ -263,7 +245,7 @@ export function VesselRental({
             Dodatne usluge
           </Title>
           {(serviceError || serviceWarning) && (
-            <Text role="alert" c="red.8">
+            <Text role="alert" id={serviceErrorId} c="red.8">
               {serviceError || serviceWarning}
             </Text>
           )}
@@ -293,37 +275,18 @@ export function VesselRental({
           ) : unresolvedServices || !services.data ? null : services.data.length === 0 ? (
             <Text>Nema dodatnih usluga.</Text>
           ) : (
-            <>
-              {services.data.map((service) => (
-                <Checkbox
-                  key={service.id}
-                  classNames={{ input: styles.serviceInput, label: styles.service }}
-                  styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
-                  checked={ids.includes(service.id)}
-                  label={
-                    <>
-                      <span>{service.name}</span>
-                      {!(stalePrices && ids.includes(service.id)) && (
-                        <span className={styles.price}>{formatPrice(service.price)}</span>
-                      )}
-                    </>
-                  }
-                  onChange={() => {
-                    lastServiceError.current = ''
-                    setServiceWarning('')
-                    setStorageError(false)
-                    setIds((current) =>
-                      current.includes(service.id)
-                        ? current.filter((id) => id !== service.id)
-                        : [...current, service.id],
-                    )
-                  }}
-                />
-              ))}
-              <Text size="sm" c="dimmed">
-                Cijena usluge vrijedi za cijeli najam.
-              </Text>
-            </>
+            <ServiceChoices
+              services={services.data}
+              ids={ids}
+              errorId={serviceError ? serviceErrorId : undefined}
+              hideSelectedPrices={stalePrices}
+              onChange={(next) => {
+                lastServiceError.current = ''
+                setServiceWarning('')
+                setStorageError(false)
+                setIds(next)
+              }}
+            />
           )}
         </Stack>
         {!complete && busy.isSuccess && (
