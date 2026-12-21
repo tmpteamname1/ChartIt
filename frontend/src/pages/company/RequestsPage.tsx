@@ -313,8 +313,7 @@ export default function RequestsPage() {
 
 function RequestsPageContent({ userId }: { userId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [viewing, setViewing] = useState<CompanyReservation | null>(null)
-  const [rejecting, setRejecting] = useState<CompanyReservation | null>(null)
+  const [dialog, setDialog] = useState<{ kind: 'view' | 'reject'; id: number } | null>(null)
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState<string | null>(null)
   const [success, setSuccess] = useState<{
@@ -328,7 +327,16 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const queryClient = useQueryClient()
   const requestsQuery = useQuery({
     queryKey: reservationKeys.companyList(REQUEST_FILTERS, page),
-    queryFn: ({ signal }) => getCompanyReservations(REQUEST_FILTERS, page, signal),
+    queryFn: ({ signal }) =>
+      getCompanyReservations(REQUEST_FILTERS, page, signal).catch((error: unknown) => {
+        if (!(error instanceof ApiError && error.status === 403)) throw error
+        // A later network failure must not bring back pages from before access was denied.
+        queryClient.removeQueries({
+          queryKey: reservationKeys.companyLists(REQUEST_FILTERS),
+          type: 'inactive',
+        })
+        return null
+      }),
     placeholderData: keepPreviousData,
     retry: false,
   })
@@ -336,6 +344,21 @@ function RequestsPageContent({ userId }: { userId: number }) {
   useEffect(() => {
     window.scrollTo({ top: 0 })
   }, [page])
+
+  const isForbidden = requestsQuery.data === null && !requestsQuery.isError
+  const showFatalError = isForbidden || (requestsQuery.isError && !requestsQuery.data)
+  const requests = requestsQuery.data?.results ?? []
+  const selected = dialog && requests.find((request) => request.id === dialog.id)
+  const viewing = dialog?.kind === 'view' ? selected : null
+  const rejecting = dialog?.kind === 'reject' ? selected : null
+
+  // The request may disappear while the dialog is open, including after a lost POST response.
+  if (dialog && !selected) {
+    setDialog(null)
+    setReason('')
+    setReasonError(null)
+  }
+  if (requestsQuery.data === null && success) setSuccess(null)
 
   const feedbackKey = conflict
     ? 'conflict'
@@ -388,7 +411,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       if (error instanceof ApiError && error.code === 'invalid_status_transition') {
         removeProcessedRequest(variables.id)
         setConflict(true)
-        setRejecting(null)
+        setDialog(null)
         setReason('')
         setReasonError(null)
         invalidateBooking(queryClient, variables.vesselId)
@@ -404,7 +427,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
         return
       }
       setActionError(true)
-      if (!isOfflineError(error) && !(error instanceof ApiError && error.status === 400)) {
+      if (!(error instanceof ApiError && error.status === 400)) {
         invalidateBooking(queryClient, variables.vesselId)
       }
     },
@@ -417,7 +440,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
     setConflict(false)
     setActionError(false)
     setSuccess(null)
-    setRejecting(request)
+    setDialog({ kind: 'reject', id: request.id })
   }
 
   function startConfirm(request: CompanyReservation) {
@@ -433,7 +456,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
           setSuccess({ kind: variables.kind, reservation })
           setConflict(false)
           setActionError(false)
-          setRejecting(null)
+          setDialog(null)
           setReason('')
           setReasonError(null)
         },
@@ -453,7 +476,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
           setSuccess({ kind: variables.kind, reservation })
           setConflict(false)
           setActionError(false)
-          setRejecting(null)
+          setDialog(null)
           setReason('')
           setReasonError(null)
         },
@@ -464,7 +487,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
   function closeReject() {
     if (decisionPending) return
     action.reset()
-    setRejecting(null)
+    setDialog(null)
     setActionError(false)
     setReasonError(null)
   }
@@ -473,14 +496,10 @@ function RequestsPageContent({ userId }: { userId: number }) {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const isForbidden = requestsQuery.error instanceof ApiError && requestsQuery.error.status === 403
-  const showFatalError =
-    requestsQuery.isError && (!requestsQuery.data || requestsQuery.isPlaceholderData || isForbidden)
-  const requests = showFatalError ? [] : (requestsQuery.data?.results ?? [])
-  const count = showFatalError ? 0 : (requestsQuery.data?.count ?? 0)
+  const count = requestsQuery.data?.count ?? 0
   // Keep the way back until the server confirms the last page is gone (404).
   const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
-  const busy = decisionPending || requestsQuery.isFetching
+  const busy = decisionPending || requestsQuery.isFetching || requestsQuery.isError
   const pendingId = action.isPending ? action.variables?.id : undefined
 
   const pagination = !isForbidden && pageCount > 1 && (
@@ -504,7 +523,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
         Poredano prema početku najma, od najranijeg termina.
       </Text>
 
-      {feedbackKey && (
+      {feedbackKey && !isForbidden && (
         <div ref={feedbackRef} tabIndex={-1} style={{ scrollMarginTop: 76 }}>
           {conflict && (
             <Alert color="orange" icon={<IconAlertTriangle aria-hidden />} role="alert">
@@ -514,8 +533,8 @@ function RequestsPageContent({ userId }: { userId: number }) {
           {actionError && !rejecting && (
             <Alert color="red" role="alert">
               {isOfflineError(action.error)
-                ? 'Mrežna veza je prekinuta. Radnju nije bilo moguće završiti. Vratite vezu i pokušajte ponovno.'
-                : 'Radnju nije bilo moguće završiti. Pokušajte ponovno.'}
+                ? 'Mrežna veza je prekinuta. Nakon povratka veze provjerite je li zahtjev još na popisu.'
+                : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
             </Alert>
           )}
           {success?.kind === 'confirmed' && (
@@ -604,7 +623,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
                   requests={requests}
                   pendingId={pendingId}
                   busy={busy}
-                  onView={setViewing}
+                  onView={(request) => setDialog({ kind: 'view', id: request.id })}
                   onConfirm={startConfirm}
                   onReject={startReject}
                 />
@@ -612,7 +631,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
                   requests={requests}
                   pendingId={pendingId}
                   busy={busy}
-                  onView={setViewing}
+                  onView={(request) => setDialog({ kind: 'view', id: request.id })}
                   onConfirm={startConfirm}
                   onReject={startReject}
                 />
@@ -629,8 +648,8 @@ function RequestsPageContent({ userId }: { userId: number }) {
       )}
 
       <Modal
-        opened={viewing !== null}
-        onClose={() => setViewing(null)}
+        opened={!!viewing}
+        onClose={() => setDialog(null)}
         title={viewing ? `Pregled zahtjeva #${viewing.id}` : 'Pregled zahtjeva'}
         centered
         size="lg"
@@ -639,26 +658,21 @@ function RequestsPageContent({ userId }: { userId: number }) {
           <Stack gap="md">
             <ReservationDetails reservation={viewing} />
             <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
-              <Button variant="default" onClick={() => setViewing(null)}>
+              <Button variant="default" onClick={() => setDialog(null)}>
                 Zatvori
               </Button>
               <Button
                 color="red.9"
                 variant="light"
-                onClick={() => {
-                  const request = viewing
-                  setViewing(null)
-                  startReject(request)
-                }}
+                onClick={() => startReject(viewing)}
                 disabled={busy}
               >
                 Odbij
               </Button>
               <Button
                 onClick={() => {
-                  const request = viewing
-                  setViewing(null)
-                  startConfirm(request)
+                  setDialog(null)
+                  startConfirm(viewing)
                 }}
                 disabled={busy}
               >
@@ -670,7 +684,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       </Modal>
 
       <Modal
-        opened={rejecting !== null}
+        opened={!!rejecting}
         onClose={closeReject}
         title={
           rejecting
@@ -705,11 +719,18 @@ function RequestsPageContent({ userId }: { userId: number }) {
               maxRows={6}
               disabled={decisionPending}
             />
-            {actionError && !reasonError && (
+            {requestsQuery.isError && (
+              <LoadError
+                retry={requestsQuery.refetch}
+                pending={requestsQuery.isFetching}
+                message="Osvježavanje nije uspjelo. Prije slanja ponovno učitajte popis zahtjeva."
+              />
+            )}
+            {!requestsQuery.isError && actionError && !reasonError && (
               <Alert color="red" role="alert">
                 {isOfflineError(action.error)
-                  ? 'Mrežna veza je prekinuta. Zahtjev nije obrađen. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
-                  : 'Zahtjev nije odbijen. Provjerite vezu i pokušajte ponovno.'}
+                  ? 'Mrežna veza je prekinuta. Razlog je sačuvan. Nakon povratka veze provjerite je li zahtjev još dostupan.'
+                  : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
               </Alert>
             )}
             <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
@@ -724,7 +745,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               <Button
                 color="red.9"
                 onClick={submitReject}
-                disabled={!reason.trim() || decisionPending}
+                disabled={!reason.trim() || busy}
                 loading={decisionPending}
               >
                 Odbij zahtjev

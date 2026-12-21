@@ -92,6 +92,7 @@ async function setup(t, options = {}) {
     [22, options.secondRequests ?? [structuredClone(secondRequest)]],
   ])
   let listUnavailable = false
+  let forbidden = false
   const unavailablePages = new Set()
   let conflictNextAction = false
   let nextActionError = null
@@ -141,6 +142,9 @@ async function setup(t, options = {}) {
       })
     }
     if (path === '/api/company/reservations/' && method === 'GET') {
+      if (forbidden) {
+        return send({ detail: 'Nemate pristup.', code: 'permission_denied', errors: null }, 403)
+      }
       const requestedPage = Number(url.searchParams.get('page') ?? 1)
       if (listUnavailable || unavailablePages.has(requestedPage)) {
         return send({ detail: 'Privremena pogreška.', code: 'server_error', errors: null }, 500)
@@ -210,6 +214,12 @@ async function setup(t, options = {}) {
     },
     setListUnavailable(value) {
       listUnavailable = value
+    },
+    setForbidden(value) {
+      forbidden = value
+    },
+    clearRequests() {
+      requestsByUser.set(sessionUserId, [])
     },
     setPageUnavailable(pageNumber, value) {
       if (value) unavailablePages.add(pageNumber)
@@ -363,6 +373,9 @@ test('a confirmation refreshes requests after navigating away while the action i
   assert.ok(await row.getByRole('button', { name: 'Potvrdi' }).isDisabled())
   assert.ok(await row.getByRole('button', { name: 'Odbij' }).isDisabled())
   app.setListUnavailable(false)
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  await page.getByText(/Osvježavanje nije uspjelo/).waitFor({ state: 'hidden' })
+  assert.ok(await row.getByRole('button', { name: 'Potvrdi' }).isDisabled())
   app.releaseAction()
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
@@ -520,7 +533,7 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
   await firstRow.getByRole('button', { name: 'Potvrdi' }).click()
   await page
     .getByRole('alert')
-    .getByText(/Radnju nije bilo moguće završiti/)
+    .getByText(/Nije moguće potvrditi je li odluka spremljena/)
     .waitFor()
   await firstRow.waitFor({ state: 'hidden' })
 
@@ -541,6 +554,77 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
   assert.equal(await dialog.getByRole('alert').count(), 0)
   await dialog.getByLabel('Razlog odbijanja').fill('Detaljniji razlog odbijanja')
   assert.equal(await dialog.getByText('Razlog mora imati barem 10 znakova.').count(), 0)
+})
+
+test('a 403 closes the preview and a later failed refresh cannot restore customer data', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByText('ana@example.com').waitFor()
+  app.setForbidden(true)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText(/Nemate pristup/).waitFor()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  app.setForbidden(false)
+  app.setListUnavailable(true)
+  const failed = page.waitForResponse((response) => response.status() === 500)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await failed
+  await page.getByText(/Podatke nije moguće učitati/).waitFor()
+  assert.equal(await page.getByText('ana@example.com').count(), 0)
+})
+
+test('an open rejection closes when another employee processes the request', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('button', { name: 'Odbij' }).click()
+  await page.getByLabel('Razlog odbijanja').fill('Plovilo je na servisu')
+  app.clearRequests()
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(app.calls.filter((call) => call.method === 'POST').length, 0)
+})
+
+test('a rejection saved before a POST 500 cannot be resubmitted after the list refreshes', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('button', { name: 'Odbij' }).click()
+  await page.getByLabel('Razlog odbijanja').fill('Plovilo je na servisu')
+  app.failNextAction({ detail: 'Greška.', code: 'server_error', errors: null }, 500, true)
+  await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
+  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('button', { name: 'Odbij zahtjev' }).count(), 0)
+  assert.equal(app.calls.filter((call) => call.method === 'POST').length, 1)
+})
+
+test('a failed rejection and failed refresh require a list check before retrying', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('button', { name: 'Odbij' }).click()
+  const dialog = page.getByRole('dialog')
+  const reason = dialog.getByLabel('Razlog odbijanja')
+  const submit = dialog.getByRole('button', { name: 'Odbij zahtjev' })
+  await reason.fill('Plovilo je na servisu')
+  app.failNextAction({ detail: 'Greška.', code: 'server_error', errors: null }, 500)
+  app.setListUnavailable(true)
+  await submit.click()
+  const retry = dialog.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+  assert.ok(await submit.isDisabled())
+  app.setListUnavailable(false)
+  await retry.press('Enter')
+  await retry.waitFor({ state: 'hidden' })
+  assert.equal(await reason.inputValue(), 'Plovilo je na servisu')
+  assert.equal(app.calls.filter((call) => call.method === 'POST').length, 1)
+  await submit.click()
+  await page.getByText('Zahtjev je odbijen').waitFor()
 })
 
 test('long values fit 320px cards, modals and 992px table with 44px controls', async (t) => {
