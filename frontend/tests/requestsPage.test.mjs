@@ -329,10 +329,14 @@ test('rejecting offline fails immediately, preserves the reason and does not sen
 
   await page.context().setOffline(true)
   await dialog.getByRole('button', { name: 'Odbij zahtjev' }).click()
-  await dialog
-    .getByRole('alert')
-    .getByText(/Mrežna veza je prekinuta/)
-    .waitFor()
+  const offlineAlert = dialog.getByRole('alert').filter({ hasText: /Mrežna veza je prekinuta/ })
+  await offlineAlert.waitFor()
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document.activeElement?.closest('[role="dialog"]')?.querySelector('[role="alert"]') != null,
+    ),
+  )
   assert.equal(await reason.inputValue(), 'Termin se više ne može ponuditi')
   assert.equal(await dialog.getByRole('button', { name: 'Odustani' }).isDisabled(), false)
 
@@ -551,6 +555,7 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
   )
   await dialog.getByRole('button', { name: 'Odbij zahtjev' }).click()
   await dialog.getByText('Razlog mora imati barem 10 znakova.').waitFor()
+  await dialog.getByLabel('Razlog odbijanja').and(page.locator(':focus')).waitFor()
   assert.equal(await dialog.getByRole('alert').count(), 0)
   await dialog.getByLabel('Razlog odbijanja').fill('Detaljniji razlog odbijanja')
   assert.equal(await dialog.getByText('Razlog mora imati barem 10 znakova.').count(), 0)

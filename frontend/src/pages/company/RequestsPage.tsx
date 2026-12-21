@@ -54,7 +54,11 @@ import styles from './RequestsPage.module.css'
 const REQUEST_FILTERS = { status: 'REQUESTED', ordering: 'start_date' } as const
 const CONFLICT_MESSAGE = 'Zahtjev više nije dostupan. Drugi djelatnik već ga je obradio.'
 const WRAP_ANYWHERE = { overflowWrap: 'anywhere' } as const
-const PRICE_STYLE = { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as const
+const PRICE_STYLE = {
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+  flexShrink: 0,
+} as const
 
 function pageFromParams(searchParams: URLSearchParams) {
   const rawPage = searchParams.get('page') ?? ''
@@ -129,8 +133,8 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
         <Stack gap={4}>
           <Text fw={600}>Dodatne usluge</Text>
           {reservation.services.map((service) => (
-            <Group key={service.id} justify="space-between" align="baseline" gap="xs">
-              <Text>{service.name}</Text>
+            <Group key={service.id} justify="space-between" align="baseline" wrap="nowrap" gap="xs">
+              <Text style={{ minWidth: 0 }}>{service.name}</Text>
               <Text style={PRICE_STYLE}>{formatPrice(service.price_at_booking)}</Text>
             </Group>
           ))}
@@ -335,6 +339,8 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const [conflict, setConflict] = useState(false)
   const [actionError, setActionError] = useState(false)
   const feedbackRef = useRef<HTMLDivElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const rejectErrorRef = useRef<HTMLDivElement>(null)
   const page = pageFromParams(searchParams)
   const queryClient = useQueryClient()
   const requestsQuery = useQuery({
@@ -403,6 +409,23 @@ function RequestsPageContent({ userId }: { userId: number }) {
 
   const mutationKey = reservationKeys.requestDecision(userId)
   const decisionPending = useIsMutating({ mutationKey }) > 0
+  const rejectErrorKey =
+    rejecting && !decisionPending
+      ? reasonError
+        ? `reason-${reasonError}`
+        : requestsQuery.isError
+          ? 'refresh-error'
+          : actionError
+            ? 'action-error'
+            : null
+      : null
+
+  useEffect(() => {
+    if (!rejectErrorKey) return
+    if (reasonError) reasonRef.current?.focus()
+    else rejectErrorRef.current?.focus()
+  }, [rejectErrorKey, reasonError])
+
   const action = useMutation({
     mutationKey,
     gcTime: 0,
@@ -727,6 +750,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               <Text size="sm">{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
             </Paper>
             <Textarea
+              ref={reasonRef}
               label="Razlog odbijanja"
               description="Termin će se osloboditi. Korisnik će primiti obavijest."
               placeholder="Upišite razlog"
@@ -742,19 +766,22 @@ function RequestsPageContent({ userId }: { userId: number }) {
               maxRows={6}
               disabled={decisionPending}
             />
-            {requestsQuery.isError && (
-              <LoadError
-                retry={requestsQuery.refetch}
-                pending={requestsQuery.isFetching}
-                message="Osvježavanje nije uspjelo. Prije slanja ponovno učitajte popis zahtjeva."
-              />
-            )}
-            {!requestsQuery.isError && actionError && !reasonError && (
-              <Alert color="red" role="alert">
-                {isOfflineError(action.error)
-                  ? 'Mrežna veza je prekinuta. Razlog je sačuvan. Nakon povratka veze provjerite je li zahtjev još dostupan.'
-                  : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
-              </Alert>
+            {(requestsQuery.isError || (actionError && !reasonError)) && (
+              <div ref={rejectErrorRef} tabIndex={-1}>
+                {requestsQuery.isError ? (
+                  <LoadError
+                    retry={requestsQuery.refetch}
+                    pending={requestsQuery.isFetching}
+                    message="Osvježavanje nije uspjelo. Prije slanja ponovno učitajte popis zahtjeva."
+                  />
+                ) : (
+                  <Alert color="red" role="alert">
+                    {isOfflineError(action.error)
+                      ? 'Mrežna veza je prekinuta. Razlog je sačuvan. Nakon povratka veze provjerite je li zahtjev još dostupan.'
+                      : 'Nije moguće potvrditi je li odluka spremljena. Provjerite popis zahtjeva prije ponovnog slanja.'}
+                  </Alert>
+                )}
+              </div>
             )}
             <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
               <Button

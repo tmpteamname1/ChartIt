@@ -28,6 +28,10 @@ import styles from './Fleet.module.css'
 const fleetPath = '/tvrtka/flota'
 const maxSmallInteger = 32_767
 
+function isOfflineError(error: unknown) {
+  return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
+}
+
 function readVesselForm(form: HTMLFormElement) {
   const data = new FormData(form)
   const errors: Partial<Record<keyof VesselCreate, string>> = {}
@@ -120,6 +124,8 @@ function NewVesselForm() {
   })
   const { mutate, isPending } = useMutation({
     mutationFn: createVessel,
+    // An offline submission must fail visibly, never resume silently on reconnect.
+    networkMode: 'always',
     onSuccess: () => queryClient.invalidateQueries({ queryKey: companyKeys.all }),
     onSettled: () => {
       submitting.current = false
@@ -172,6 +178,10 @@ function NewVesselForm() {
           if (generalMessages.length === 0 && Object.keys(fieldMessages).length === 0) {
             generalMessages.push('Provjerite unesene podatke.')
           }
+        } else if (isOfflineError(error)) {
+          generalMessages.push(
+            'Mrežna veza je prekinuta. Podaci su sačuvani. Nakon povratka veze pokušajte ponovno.',
+          )
         } else {
           generalMessages.push('Plovilo nije moguće spremiti. Pokušajte ponovno.')
         }

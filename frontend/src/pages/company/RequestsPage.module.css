@@ -30,7 +30,7 @@
 }
 
 .success {
-  color: var(--mantine-color-teal-9);
+  color: color-mix(in srgb, var(--mantine-color-teal-9) 75%, black);
 }
 
 @media (min-width: 48em) {

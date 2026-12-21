@@ -204,3 +204,79 @@ test('the first successful creation never shows the cached empty state while ref
   refresh.resolve()
   await page.getByRole('table').getByText(saved.name).waitFor()
 })
+
+test('submitting a vessel offline fails immediately, preserves input and does not replay on reconnect', async (t) => {
+  const saved = { ...vessel(1), name: 'Školjić', is_active: true }
+  let posts = 0
+  const page = await setup(t, {
+    ...owner,
+    [api]: async (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        if (!(await page.evaluate(() => navigator.onLine))) {
+          return route.abort('internetdisconnected')
+        }
+        posts++
+        return send(saved, 201)
+      }
+      return send(list([saved]))
+    },
+  })
+  await page.goto(form)
+  await fillForm(page)
+  await page.context().setOffline(true)
+  await save(page).click()
+  const alert = page.getByRole('alert').filter({ hasText: /Mrežna veza je prekinuta/ })
+  await alert.and(page.locator(':focus')).waitFor()
+  assert.equal(await field(page, 'name').inputValue(), 'Školjić')
+  assert.equal(await field(page, 'daily_price').inputValue(), '250,50')
+  assert.equal(await save(page).isDisabled(), false)
+  assert.equal(await button(page, 'Odustani').isDisabled(), false)
+
+  await page.context().setOffline(false)
+  await page.waitForTimeout(150)
+  assert.equal(posts, 0)
+  assert.equal(new URL(page.url()).pathname, form)
+
+  await save(page).click()
+  await page.waitForURL(fleet)
+  await page.getByText('Plovilo je dodano u flotu.').waitFor()
+  assert.equal(posts, 1)
+})
+
+test('retrying a failed refresh of an empty fleet after creation keeps the error visible', async (t) => {
+  const saved = { ...vessel(1), name: 'Školjić', is_active: true }
+  const retryPending = Promise.withResolvers()
+  let created = false
+  let failRefresh = true
+  const page = await setup(t, {
+    ...owner,
+    [api]: async (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        created = true
+        return send(saved, 201)
+      }
+      if (!created) return send(list([]))
+      if (failRefresh) return send({}, 400)
+      await retryPending.promise
+      return send(list([saved]))
+    },
+  })
+  await page.goto(fleet)
+  const empty = page.getByText('Još nemate plovila')
+  await empty.waitFor()
+  await add(page).click()
+  await fillForm(page)
+  await save(page).click()
+  await page.getByText('Plovilo je dodano u flotu.').waitFor()
+  const alert = page.getByRole('alert').filter({ hasText: 'Flotu nije moguće učitati.' })
+  await alert.waitFor()
+  assert.equal(await empty.count(), 0)
+
+  failRefresh = false
+  await button(page, 'Pokušaj ponovno').click()
+  await alert.waitFor()
+  assert.equal(await page.getByText('Učitavanje rezultata…').count(), 0)
+  retryPending.resolve()
+  await page.getByRole('table').getByText(saved.name).waitFor()
+  assert.equal(await alert.count(), 0)
+})

@@ -164,7 +164,7 @@ function VesselList({
   const { data, error, isPending, isPlaceholderData, refetch } = query
 
   // The cached empty list can be stale immediately after the first successful creation.
-  if (isPending || (data?.count === 0 && query.isFetching)) {
+  if (isPending || (data?.count === 0 && !error && query.isFetching)) {
     return <VesselListSkeleton count={3} />
   }
 
@@ -238,7 +238,7 @@ function FleetPage() {
     <Stack>
       <Group justify="space-between" gap="xs">
         <Title order={1}>Flota</Title>
-        {(query.data?.count !== 0 || query.isError) && <NewVesselButton />}
+        {(query.data?.count !== 0 || query.isError || query.isFetching) && <NewVesselButton />}
       </Group>
       {query.data && query.data.count > 0 && (
         <Title order={2} size="h4" id={LIST_HEADING_ID}>
