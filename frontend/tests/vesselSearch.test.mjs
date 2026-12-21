@@ -172,6 +172,7 @@ test('mobile summary reflects applied filters and actions stay visible at both e
   await p.getByLabel('Najmanje osoba').fill('5')
   await apply.click()
   await button(p, 'Ukloni broj osoba: Najmanje 5 osoba').waitFor()
+  await p.locator('section[aria-labelledby="search-results-title"]:focus').waitFor()
   assert.equal(new URL(p.url()).searchParams.has('page'), false)
 })
 
@@ -854,5 +855,59 @@ for (const moveFocus of [false, true]) {
     const expected = moveFocus ? chip : target
     assert(await expected.evaluate((el) => el === document.activeElement))
     if (!moveFocus) assert(Math.abs((await target.boundingBox()).y - y) < 2)
+  })
+}
+
+for (const scenario of ['slow response', 'reconnect', 'missing page']) {
+  test(`mobile Filters keeps keyboard focus on Back: ${scenario}`, async (t) => {
+    const gate = Promise.withResolvers()
+    let returning = false
+    const p = await setup(t, {
+      [api]: async (send, params) => {
+        if (returning) {
+          await gate.promise
+          if (scenario === 'missing page' && params.has('page')) {
+            return send({ code: 'not_found', detail: 'Nema stranice.', errors: null }, 404)
+          }
+        }
+        const ids = Array.from({ length: 16 }, (_, i) => i + 10)
+        return send({ ...list(...ids, 5, 6), count: params.has('page') ? 42 : 18 })
+      },
+    })
+    await p.setViewportSize({ width: 375, height: 660 })
+    await p.goto('/' + dates + (scenario === 'missing page' ? '&page=2' : ''))
+    await card(p, 5).click()
+    await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
+    returning = true
+    const filters = button(p, 'Filtri (1)')
+    let y
+    try {
+      if (scenario === 'reconnect') {
+        await p.context().setOffline(true)
+        await p.waitForFunction(() => !navigator.onLine)
+      }
+      await p.goBack()
+      await p
+        .getByText(scenario === 'reconnect' ? /Nema veze s poslužiteljem/ : /Učitavanje rezultata/)
+        .waitFor()
+      for (
+        let i = 0;
+        i < 10 && !(await filters.evaluate((el) => el === document.activeElement));
+        i++
+      ) {
+        await p.keyboard.press('Tab')
+      }
+      assert(await filters.evaluate((el) => el === document.activeElement))
+      y = await p.evaluate(() => scrollY)
+    } finally {
+      gate.resolve()
+      if (scenario === 'reconnect') await p.context().setOffline(false)
+    }
+    await card(p, 5).waitFor()
+    await afterPaint(p)
+    assert(await filters.evaluate((el) => el === document.activeElement))
+    assert.equal(await p.evaluate(() => scrollY), y)
+    await p.keyboard.press('Enter')
+    await p.getByRole('dialog', { name: 'Filtri' }).waitFor()
   })
 }

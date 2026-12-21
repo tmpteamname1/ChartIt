@@ -203,7 +203,7 @@ interface FilterDraft {
 
 function HomePage() {
   //parametri url adrese, mijenjanje tih parametra
-  const { key, state } = useLocation()
+  const { key: locationKey, state } = useLocation()
   const [urlParams, setSearchParams] = useSearchParams()
   const today = useSyncExternalStore(watchDayChange, todayInZagreb)
   const searchParams = searchFilters(urlParams, today)
@@ -217,8 +217,8 @@ function HomePage() {
     !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
   const [draftState, setDraftState] = useState<FilterDraft | null>(null)
   // Recovering a missing page replaces the history entry, but it is still the same search.
-  const draftKey: string = state?.draftKey ?? key
-  const draft = draftState?.key === draftKey ? draftState : null
+  const searchKey: string = state?.searchKey ?? locationKey
+  const draft = draftState?.key === searchKey ? draftState : null
   const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
   const start = draftFilters.start_date
@@ -291,14 +291,14 @@ function HomePage() {
           next.delete('page')
           return next
         },
-        { replace: true, state: { draftKey, showResults: true } },
+        { replace: true, state: { searchKey, showResults: true } },
       )
     }
-  }, [draftKey, filters.page, setSearchParams, vesselsQuery.error])
+  }, [searchKey, filters.page, setSearchParams, vesselsQuery.error])
 
   const updateFilter = (field: keyof VesselFilters, value: string | number | null) => {
     setDraftState((current) => {
-      const active = current?.key === draftKey ? current : null
+      const active = current?.key === searchKey ? current : null
       const next = new URLSearchParams(active?.params ?? searchParams)
       if (value === null || value === '') {
         next.delete(field)
@@ -310,7 +310,7 @@ function HomePage() {
         next.delete('end_date')
       }
       const error = field === 'start_date' || field === 'end_date' ? undefined : active?.error
-      return { key: draftKey, params: next, error }
+      return { key: searchKey, params: next, error }
     })
   }
 
@@ -342,7 +342,7 @@ function HomePage() {
       const error = needsStart
         ? { start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.' }
         : { end: 'Odaberite kraj termina.' }
-      setDraftState({ key: draftKey, params: draftSearchParams, error })
+      setDraftState({ key: searchKey, params: draftSearchParams, error })
       const field = needsStart ? startField : endField
       field.current?.focus()
       return
@@ -401,25 +401,30 @@ function HomePage() {
   const filterCount = applied.length
   const resultsRef = useRef<HTMLElement>(null)
   const restored = useRef<string | null>(null)
+  // The user's choice takes priority over a pending return to a card.
+  const keepFocus = () => {
+    restored.current = searchKey
+  }
+  // Closing the modal also focuses its trigger. A new search should still go to the results.
+  const position = window.history.state?.resultPosition ?? state?.resultPosition
   const waitingForResults = vesselsQuery.fetchStatus !== 'idle'
   useLayoutEffect(() => {
     const section = resultsRef.current
-    const position = window.history.state?.resultPosition ?? state?.resultPosition
-    if (!section || restored.current === key || (!position && !state?.showResults)) return
+    if (!section || restored.current === searchKey || (!position && !state?.showResults)) return
     // A slow return must not interrupt someone already editing the next search.
     if (
-      (position || state?.draftKey) &&
+      (position || state?.searchKey) &&
       (opened || filterForm.current?.contains(document.activeElement))
     ) {
-      restored.current = key
+      restored.current = searchKey
       return
     }
     // Offline queries are paused, not fetching. Wait for the refresh after reconnect.
     if (position && waitingForResults) return
     const frame = requestAnimationFrame(() => {
       // Focus may have moved to another result control since this frame was queued.
-      if (restored.current === key) return
-      restored.current = key
+      if (restored.current === searchKey) return
+      restored.current = searchKey
       const link = Number.isSafeInteger(position?.id)
         ? section.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
         : null
@@ -434,7 +439,7 @@ function HomePage() {
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [key, state, waitingForResults, opened])
+  }, [searchKey, state, position, waitingForResults, opened])
   const pageCount = results ? Math.ceil(results.count / SEARCH_PAGE_SIZE) : 0 //ukupan broj stranica
   const failedLookups = [portsQuery, categoriesQuery, companiesQuery].filter(
     (query) => query.isError,
@@ -475,6 +480,7 @@ function HomePage() {
                 mih={44}
                 px="sm"
                 leftSection={<IconAdjustmentsHorizontal size={18} aria-hidden />}
+                onFocus={position ? keepFocus : undefined}
                 onClick={panel.open}
               >
                 {filterCount ? `Filtri (${filterCount})` : 'Filtri'}
@@ -649,10 +655,7 @@ function HomePage() {
           inert={filtersInDialog}
           tabIndex={-1}
           ref={resultsRef}
-          onFocusCapture={() => {
-            // Moving within the results takes priority over pending focus and scroll restoration.
-            restored.current = key
-          }}
+          onFocusCapture={keepFocus}
           className={styles.results}
           aria-labelledby="search-results-title"
         >
