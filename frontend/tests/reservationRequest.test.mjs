@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { action, button, dates, day, detail, service, setup, vessel } from './vesselBrowser.mjs'
+import {
+  action as continueToRequest,
+  button,
+  dates,
+  day,
+  detail,
+  service,
+  setup,
+  vessel,
+} from './vesselBrowser.mjs'
 
+const action = (page) => button(page, 'Pošalji zahtjev')
 const path = detail + '/rezervacija'
 const post = '/api/reservation-requests/'
 const quote = '/api/reservation-quotes/'
@@ -49,7 +59,7 @@ for (const width of [320, 375, 1280]) {
           throw new Error('blocked')
         }
       })
-    await action(p).click()
+    await continueToRequest(p).click()
     await total(p, '185,00')
     assert(await cleaning(p).isChecked())
     assert.equal(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5')), null)

@@ -149,6 +149,6 @@ export async function setup(t, overrides = {}) {
 }
 
 export const button = (page, name) => page.getByRole('button', { name })
-export const action = (page) => button(page, 'Pošalji zahtjev')
+export const action = (page) => button(page, 'Nastavi na zahtjev')
 export const day = (page, n) =>
   button(page, new RegExp('^' + formatDate('2027-06-' + String(n).padStart(2, '0')) + ' ·'))

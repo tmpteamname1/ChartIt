@@ -1,6 +1,7 @@
-import { Alert, Anchor, Container, Group, Paper, Stack, Text, Title } from '@mantine/core'
+import { Alert, Anchor, Button, Container, Group, Paper, Stack, Text, Title } from '@mantine/core'
+import { IconCalendarEvent, IconMapPin } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
@@ -18,31 +19,33 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
   return (
     <Stack gap="lg">
       <VesselGallery vessel={vessel} />
-      <Stack gap="xs">
-        <Title order={2}>Karakteristike</Title>
+      <Paper withBorder radius="md" p="md">
+        <Title order={2} mb="sm">
+          Karakteristike
+        </Title>
         <dl className={styles.specifications}>
           <dt>Kategorija</dt>
           <dd>{vessel.category.name}</dd>
           <dt>Godina proizvodnje</dt>
           <dd>{vessel.year_built}.</dd>
           <dt>Duljina</dt>
-          <dd>{vessel.length_m.replace('.', ',')} m</dd>
+          <dd>{Number(vessel.length_m).toLocaleString('hr-HR', { maximumFractionDigits: 2 })} m</dd>
           <dt>Kapacitet</dt>
           <dd>{formatCapacity(vessel.max_people)}</dd>
           <dt>Kabine</dt>
           <dd>{vessel.cabins}</dd>
         </dl>
-      </Stack>
+      </Paper>
       <Stack gap="xs">
         <Title order={2}>Oprema</Title>
         <Text style={{ whiteSpace: 'pre-line' }}>
-          {vessel.equipment || 'Oprema nije navedena.'}
+          {vessel.equipment.trim() || 'Oprema nije navedena.'}
         </Text>
         <Title order={2} mt="sm">
           Opis
         </Title>
         <Text style={{ whiteSpace: 'pre-line' }}>
-          {vessel.description || 'Opis nije dostupan.'}
+          {vessel.description.trim() || 'Opis nije dostupan.'}
         </Text>
       </Stack>
       <Stack gap="xs">
@@ -50,9 +53,13 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
         <Paper withBorder p="md">
           <Stack gap={4}>
             <Text fw={600}>{company.name}</Text>
-            <Anchor href={`mailto:${company.email}`}>{company.email}</Anchor>
-            <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
-            <Anchor component={Link} to={`/tvrtke/${company.id}`} py="xs">
+            <Anchor w="fit-content" maw="100%" href={`mailto:${company.email}`}>
+              {company.email}
+            </Anchor>
+            <Anchor w="fit-content" maw="100%" href={`tel:${company.phone}`}>
+              {company.phone}
+            </Anchor>
+            <Anchor w="fit-content" component={Link} to={`/tvrtke/${company.id}`} py="xs">
               Podaci o tvrtki ›
             </Anchor>
           </Stack>
@@ -71,6 +78,7 @@ function VesselDetailsPage() {
   const { id } = useParams()
   const { key: locationKey, search, state } = useLocation()
   const navigationType = useNavigationType()
+  const rentalHeading = useRef<HTMLHeadingElement>(null)
   const vesselId = Number(id)
 
   useEffect(() => {
@@ -96,7 +104,7 @@ function VesselDetailsPage() {
 
   return (
     <Container className={styles.page} size="lg" px={0}>
-      <Stack gap="lg">
+      <Stack gap="md">
         {fromCompany ? (
           <Anchor component={Link} to={`/tvrtke/${vessel.company.id}${companyPage}`} py="xs">
             ‹ Natrag na tvrtku
@@ -131,23 +139,47 @@ function VesselDetailsPage() {
         ) : (
           <>
             {query.isRefetchError && <LoadError retry={query.refetch} pending={query.isFetching} />}
-            <Group justify="space-between">
+            <Group justify="space-between" gap="sm">
               <div>
-                <Title order={1}>{vessel.name}</Title>
+                <Title order={1} mb={4}>
+                  {vessel.name}
+                </Title>
                 <Text c="dimmed">
-                  {vessel.category.name} · {vessel.home_port.name} ·{' '}
+                  <IconMapPin size={16} aria-hidden style={{ verticalAlign: 'middle' }} />{' '}
+                  {vessel.home_port.name} · {vessel.category.name} ·{' '}
                   <Anchor component={Link} to={`/tvrtke/${vessel.company.id}`}>
                     {vessel.company.name}
                   </Anchor>
                 </Text>
               </div>
-              <Text size="xl" fw={700}>
-                {formatPrice(vessel.daily_price)} / dan
-              </Text>
+              <Group justify="space-between" gap="xs" className={styles.rate}>
+                <Text size="xl" fw={700} c="blue.9">
+                  {formatPrice(vessel.daily_price)}{' '}
+                  <Text span size="sm" c="dimmed">
+                    / dan
+                  </Text>
+                </Text>
+                <Button
+                  hiddenFrom="md"
+                  leftSection={<IconCalendarEvent size={18} aria-hidden />}
+                  onClick={() => {
+                    rentalHeading.current?.focus({ preventScroll: true })
+                    rentalHeading.current?.scrollIntoView()
+                  }}
+                >
+                  Termin i cijena
+                </Button>
+              </Group>
             </Group>
             <div className={styles.columns}>
               <VesselInformation key={`information-${vessel.id}`} vessel={vessel} />
-              <VesselRental key={rentalKey} vesselId={vessel.id} portName={vessel.home_port.name} />
+              <VesselRental
+                headingRef={rentalHeading}
+                key={rentalKey}
+                vesselId={vessel.id}
+                portName={vessel.home_port.name}
+                dailyPrice={vessel.daily_price}
+              />
             </div>
           </>
         )}

@@ -3,9 +3,9 @@ import {
   Box,
   Button,
   Container,
-  Divider,
   EmptyState,
   Group,
+  Paper,
   SimpleGrid,
   Stack,
   Text,
@@ -24,7 +24,7 @@ import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
 
-const profileLayout = { size: 'xl', maw: 1180, py: 'xl' } as const
+const profileLayout = { size: 'xl', maw: 1180, px: 0, py: 'md' } as const
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
@@ -59,12 +59,22 @@ function CompanyVessels({ companyId }: { companyId: number }) {
             : null}
         </Text>
       </Group>
+      <Anchor
+        component={Link}
+        to={`/?company=${companyId}`}
+        w="fit-content"
+        maw="100%"
+        onClick={() => window.scrollTo({ top: 0 })}
+      >
+        Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
+      </Anchor>
       {isPending ? (
         <VesselListSkeleton count={3} />
       ) : !data ? (
         <LoadError retry={refetch} pending={isFetching} />
       ) : (
         <>
+          {error && <LoadError retry={refetch} pending={isFetching} />}
           {data.count === 0 ? (
             <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
           ) : (
@@ -146,14 +156,14 @@ function CompanyPage() {
     <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
       <Stack gap="xl">
         <Stack gap="xs" align="start">
-          <Anchor component="button" type="button" onClick={goBack}>
+          <Anchor component="button" type="button" mih={44} onClick={goBack}>
             <span aria-hidden="true">‹</span> Natrag
           </Anchor>
           <Title order={1}>{company.name}</Title>
         </Stack>
         <Stack gap="sm">
           <Title order={2}>Osnovni podaci</Title>
-          <Box component="dl" className={styles.details}>
+          <Paper component="dl" withBorder radius="md" p="md" className={styles.details}>
             <Text component="dt" c="dimmed">
               Adresa
             </Text>
@@ -164,26 +174,18 @@ function CompanyPage() {
               E-pošta
             </Text>
             <Text component="dd" m={0}>
-              {company.email}
+              <Anchor href={`mailto:${company.email}`}>{company.email}</Anchor>
             </Text>
             <Text component="dt" c="dimmed">
               Telefon
             </Text>
             <Text component="dd" m={0}>
-              {company.phone}
+              <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
             </Text>
-          </Box>
+          </Paper>
         </Stack>
-        <Divider />
+        {error && <LoadError retry={refetch} pending={isFetching} />}
         <CompanyVessels companyId={company.id} />
-        <Anchor
-          component={Link}
-          to={`/?company=${company.id}`}
-          w="fit-content"
-          onClick={() => window.scrollTo({ top: 0 })}
-        >
-          Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
-        </Anchor>
       </Stack>
     </Container>
   )

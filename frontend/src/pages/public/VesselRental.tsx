@@ -1,6 +1,17 @@
-import { Alert, Button, Checkbox, Divider, Group, Stack, Text, Title } from '@mantine/core'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Divider,
+  Group,
+  Skeleton,
+  Stack,
+  Text,
+  Title,
+} from '@mantine/core'
+import { useNetwork } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   getBusyPeriods,
@@ -50,18 +61,29 @@ function PriceEstimate({ quote, services }: { quote: Quote; services: VesselServ
         </Group>
       )}
       <Divider />
-      <Group justify="space-between" fw={700} aria-live="polite">
+      <Group justify="space-between" fw={700} fz="lg" c="blue.9" aria-live="polite">
         <span>Procjena ukupno</span>
         <span className={styles.price}>{formatPrice(quote.total)}</span>
       </Group>
       <Text c="dimmed" size="sm">
-        Iznos je procjena. Konačni iznos izračunava poslužitelj pri slanju zahtjeva.
+        Konačni iznos provjerit ćemo pri slanju zahtjeva.
       </Text>
     </Stack>
   )
 }
 
-export function VesselRental({ vesselId, portName }: { vesselId: number; portName: string }) {
+export function VesselRental({
+  vesselId,
+  portName,
+  dailyPrice,
+  headingRef,
+}: {
+  vesselId: number
+  portName: string
+  dailyPrice: string
+  headingRef: Ref<HTMLHeadingElement>
+}) {
+  const { online } = useNetwork()
   const { status, user } = useAuth()
   const navigate = useNavigate()
   const { state } = useLocation()
@@ -103,7 +125,15 @@ export function VesselRental({ vesselId, portName }: { vesselId: number; portNam
     enabled: canQuote,
     retry: false,
   })
-  const available = canQuote && quote.isSuccess && quote.data.available && !quote.isFetching
+  const offline = !online || busy.isPaused || (canQuote && quote.isPaused)
+  const ready =
+    canQuote &&
+    !offline &&
+    busy.fetchStatus === 'idle' &&
+    quote.isSuccess &&
+    quote.fetchStatus === 'idle'
+  const available = ready && quote.data.available
+  const checking = canQuote && !offline && !ready && !quote.isError
   const invalid =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const serviceError = invalid?.errors?.services?.join(' ')
@@ -155,144 +185,173 @@ export function VesselRental({ vesselId, portName }: { vesselId: number; portNam
   }
 
   return (
-    <Stack gap="xl">
-      <Stack gap="xs">
-        <Title order={2}>Slobodni termini</Title>
-        {busy.isPending ? (
-          <PageLoader />
-        ) : busy.isError ? (
-          <>
-            <LoadError retry={busy.refetch} pending={busy.isFetching} />
-            {complete && (
-              <Text>Odabrani termin: {formatDateRange(period.start_date, period.end_date)}</Text>
-            )}
-          </>
-        ) : (
-          <RentalPeriodPicker
-            today={today}
-            busy={busy.data}
-            value={period}
-            onChange={(next) => {
-              lastServiceError.current = ''
-              setServiceWarning('')
-              setStorageError(false)
-              setPeriod(next)
-            }}
-          />
-        )}
-        {periodError && (
-          <Text role="alert" c="red.8">
-            {periodError}
-          </Text>
-        )}
-        {available && (
-          <Text c="teal.8" role="status">
-            Termin je dostupan.
-          </Text>
-        )}
-        {canQuote && quote.isSuccess && !quote.data.available && (
-          <Alert role="alert" color="red">
-            Termin nije dostupan. Odaberite drugi termin.
-          </Alert>
-        )}
-      </Stack>
-      <WeatherForecast vesselId={vesselId} portName={portName} period={complete ? period : null} />
-      <Stack gap="xs">
-        <Title order={2}>Dodatne usluge</Title>
-        {(serviceError || serviceWarning) && (
-          <Text role="alert" c="red.8">
-            {serviceError || serviceWarning}
-          </Text>
-        )}
-        {services.isError && <LoadError retry={services.refetch} pending={services.isFetching} />}
-        {unresolvedServices && services.isError && (
-          <Stack gap="xs" align="start">
-            <Text size="sm" c="dimmed">
-              Odabrane dodatne usluge ne mogu se provjeriti dok se popis ne učita.
-            </Text>
-            <Button
-              size="sm"
-              mih={44}
-              variant="subtle"
-              onClick={() => {
+    <Stack gap="lg" miw={0}>
+      <Stack gap="lg" className={styles.rental}>
+        <Stack gap="xs">
+          <Title ref={headingRef} order={2} tabIndex={-1} className={styles.rentalHeading}>
+            Termin najma
+          </Title>
+          {offline && (
+            <Alert role="status" color="yellow">
+              Nema internetske veze. Nakon ponovnog spajanja provjerit ćemo termin i cijenu.
+            </Alert>
+          )}
+          {busy.isPending ? (
+            <PageLoader />
+          ) : busy.isError ? (
+            <>
+              <LoadError retry={busy.refetch} pending={busy.isFetching} />
+              {complete && (
+                <Text>Odabrani termin: {formatDateRange(period.start_date, period.end_date)}</Text>
+              )}
+            </>
+          ) : (
+            <RentalPeriodPicker
+              today={today}
+              busy={busy.data}
+              value={period}
+              onChange={(next) => {
                 lastServiceError.current = ''
                 setServiceWarning('')
                 setStorageError(false)
-                setIds([])
+                setPeriod(next)
               }}
-            >
-              Nastavi bez dodatnih usluga
-            </Button>
-          </Stack>
-        )}
-        {services.isPending || (unresolvedServices && services.isFetching) ? (
-          <PageLoader />
-        ) : unresolvedServices || !services.data ? null : services.data.length === 0 ? (
-          <Text>Nema dodatnih usluga.</Text>
-        ) : (
-          <>
-            {services.data.map((service) => (
-              <Checkbox
-                key={service.id}
-                classNames={{ label: styles.service }}
-                styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
-                checked={ids.includes(service.id)}
-                label={
-                  <>
-                    <span>{service.name}</span>
-                    {!(stalePrices && ids.includes(service.id)) && (
-                      <span className={styles.price}>{formatPrice(service.price)}</span>
-                    )}
-                  </>
-                }
-                onChange={() => {
+            />
+          )}
+          {periodError && (
+            <Text role="alert" c="red.8">
+              {periodError}
+            </Text>
+          )}
+          {available && (
+            <Text c="teal.8" role="status">
+              Termin je dostupan.
+            </Text>
+          )}
+          {checking && (
+            <Text role="status" c="dimmed">
+              Provjeravamo termin i cijenu…
+            </Text>
+          )}
+          {ready && !quote.data.available && (
+            <Alert role="alert" color="red">
+              Termin nije dostupan. Odaberite drugi termin.
+            </Alert>
+          )}
+        </Stack>
+        <Divider />
+        <Stack gap="xs">
+          <Title order={2}>Dodatne usluge</Title>
+          {(serviceError || serviceWarning) && (
+            <Text role="alert" c="red.8">
+              {serviceError || serviceWarning}
+            </Text>
+          )}
+          {services.isError && <LoadError retry={services.refetch} pending={services.isFetching} />}
+          {unresolvedServices && services.isError && (
+            <Stack gap="xs" align="start">
+              <Text size="sm" c="dimmed">
+                Odabrane dodatne usluge ne mogu se provjeriti dok se popis ne učita.
+              </Text>
+              <Button
+                size="sm"
+                mih={44}
+                variant="subtle"
+                onClick={() => {
                   lastServiceError.current = ''
                   setServiceWarning('')
                   setStorageError(false)
-                  setIds((current) =>
-                    current.includes(service.id)
-                      ? current.filter((id) => id !== service.id)
-                      : [...current, service.id],
-                  )
+                  setIds([])
                 }}
-              />
-            ))}
-            <Text size="sm" c="dimmed">
-              Cijena usluge vrijedi za cijeli najam.
-            </Text>
+              >
+                Nastavi bez dodatnih usluga
+              </Button>
+            </Stack>
+          )}
+          {services.isPending || (unresolvedServices && services.isFetching) ? (
+            <PageLoader />
+          ) : unresolvedServices || !services.data ? null : services.data.length === 0 ? (
+            <Text>Nema dodatnih usluga.</Text>
+          ) : (
+            <>
+              {services.data.map((service) => (
+                <Checkbox
+                  key={service.id}
+                  classNames={{ label: styles.service }}
+                  styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
+                  checked={ids.includes(service.id)}
+                  label={
+                    <>
+                      <span>{service.name}</span>
+                      {!(stalePrices && ids.includes(service.id)) && (
+                        <span className={styles.price}>{formatPrice(service.price)}</span>
+                      )}
+                    </>
+                  }
+                  onChange={() => {
+                    lastServiceError.current = ''
+                    setServiceWarning('')
+                    setStorageError(false)
+                    setIds((current) =>
+                      current.includes(service.id)
+                        ? current.filter((id) => id !== service.id)
+                        : [...current, service.id],
+                    )
+                  }}
+                />
+              ))}
+              <Text size="sm" c="dimmed">
+                Cijena usluge vrijedi za cijeli najam.
+              </Text>
+            </>
+          )}
+        </Stack>
+        {!complete && busy.isSuccess && (
+          <Text size="sm" c="dimmed">
+            Za procjenu cijene odaberite datum preuzimanja i povrata.
+          </Text>
+        )}
+        {checking && <Skeleton height={190} radius="sm" aria-hidden />}
+        {canQuote && !offline && !invalid && (available || quote.isError) && (
+          <Stack gap="xs" bg="blue.0" p="sm" bdrs="sm">
+            <Title order={2} size="h3">
+              Procjena cijene
+            </Title>
+            <Text size="sm">{formatDateRange(period.start_date, period.end_date)}</Text>
+            {quote.isError ? (
+              <LoadError retry={quote.refetch} pending={quote.isFetching} />
+            ) : (
+              <>
+                {(stalePrices || cents(dailyPrice) !== cents(quote.data.daily_price)) && (
+                  <Text role="status" fw={600}>
+                    Cijena se promijenila. Provjerite novu procjenu prije nastavka.
+                  </Text>
+                )}
+                <PriceEstimate quote={quote.data} services={selected} />
+              </>
+            )}
+          </Stack>
+        )}
+        {(status === 'anonymous' || user?.role === 'KORISNIK') && (
+          <>
+            {storageError && (
+              <Alert role="alert" color="red">
+                Odabir nije moguće spremiti. Omogućite pohranu podataka u pregledniku i pokušajte
+                ponovno.
+              </Alert>
+            )}
+            <Button fullWidth size="md" mih={44} disabled={!available} onClick={proceed}>
+              Nastavi na zahtjev
+            </Button>
+            {status === 'anonymous' && (
+              <Text size="sm" c="dimmed">
+                Prijavite se za nastavak. Odabrani termin i usluge ostat će spremljeni.
+              </Text>
+            )}
           </>
         )}
       </Stack>
-      {canQuote && !invalid && (quote.isPending || quote.isError || quote.data.available) && (
-        <Stack gap="xs">
-          <Title order={2}>Procjena cijene</Title>
-          {quote.isPending || quote.isFetching ? (
-            <PageLoader />
-          ) : quote.isError ? (
-            <LoadError retry={quote.refetch} />
-          ) : (
-            <PriceEstimate quote={quote.data} services={selected} />
-          )}
-        </Stack>
-      )}
-      {(status === 'anonymous' || user?.role === 'KORISNIK') && (
-        <>
-          {storageError && (
-            <Alert role="alert" color="red">
-              Odabir nije moguće spremiti. Omogućite pohranu podataka u pregledniku i pokušajte
-              ponovno.
-            </Alert>
-          )}
-          <Button fullWidth size="md" mih={44} disabled={!available} onClick={proceed}>
-            Pošalji zahtjev
-          </Button>
-          {status === 'anonymous' && (
-            <Text size="sm" c="dimmed">
-              Prije slanja zahtjeva potrebno je prijaviti se.
-            </Text>
-          )}
-        </>
-      )}
+      <WeatherForecast vesselId={vesselId} portName={portName} period={complete ? period : null} />
     </Stack>
   )
 }

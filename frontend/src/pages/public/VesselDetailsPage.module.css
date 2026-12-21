@@ -8,10 +8,11 @@
 }
 @media (min-width: 62em) {
   .columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 }
 .media {
+  position: relative;
   aspect-ratio: 16 / 10;
   overflow: hidden;
   border-radius: var(--mantine-radius-md);
@@ -56,8 +57,48 @@
   min-height: 44px;
   gap: 8px;
   cursor: pointer;
+  flex-wrap: wrap;
 }
 .price {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
   flex-shrink: 0;
+}
+
+@media (width < 62em) {
+  .rate {
+    width: 100%;
+  }
+}
+.media .expand {
+  position: absolute;
+  right: var(--mantine-spacing-sm);
+  bottom: var(--mantine-spacing-sm);
+}
+.media:not(:has(img)) .expand {
+  display: none;
+}
+.preview {
+  height: max(10rem, calc(100dvh - 10rem));
+}
+.preview img {
+  object-fit: contain;
+}
+.specifications dt {
+  color: var(--mantine-color-dimmed);
+}
+.rental {
+  padding: var(--mantine-spacing-lg);
+  background: var(--mantine-color-body);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: var(--mantine-shadow-xs);
+}
+.rentalHeading {
+  scroll-margin-top: calc(var(--app-shell-header-height, 0px) + var(--mantine-spacing-md));
+}
+@media (width < 30em) {
+  .rental {
+    padding: var(--mantine-spacing-md) var(--mantine-spacing-xs);
+  }
 }

@@ -269,6 +269,7 @@ test('broken thumbnails fall back to the full photo and then the sailboat', asyn
   await second.locator('svg[aria-hidden="true"]').waitFor()
   await second.click()
   await p.getByText('Fotografija nije dostupna').waitFor()
+  assert.equal(await button(p, 'Prikaži cijelu fotografiju').count(), 0)
   assert.equal(await second.getAttribute('aria-pressed'), 'true')
 })
 
@@ -831,4 +832,134 @@ test('reopening cached vessel details scrolls to top on mobile', async (t) => {
   assert.equal(await p.evaluate(() => window.scrollY), 0)
   const secondBox = await heading.boundingBox()
   assert(secondBox.y >= 0 && secondBox.y < 300)
+})
+
+test('mobile shortcut focuses the calendar without replacing the search history', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 375, height: 660 })
+  await p.goto(detail + dates)
+  await total(p)
+  const shortcut = button(p, 'Termin i cijena')
+  await shortcut.focus()
+  await p.keyboard.press('Enter')
+  const heading = p.getByRole('heading', { name: 'Termin najma' })
+  assert(await heading.evaluate((el) => document.activeElement === el))
+  const { y } = await heading.boundingBox()
+  assert(y >= 60 && y < 160)
+  assert.equal(p.url(), origin + detail + dates)
+  assert(await button(p, 'Nastavi na zahtjev').isEnabled())
+  assert.equal(await button(p, 'Pošalji zahtjev').count(), 0)
+})
+
+test('full photo fits the screen and keyboard navigation preserves selection and focus', async (t) => {
+  const photos = [1, 2].map((id) => ({
+    id,
+    sort_order: id,
+    thumbnail: null,
+    image:
+      'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="900"/>#' + id,
+  }))
+  const p = await setup(t, { '/api/vessels/5/': (send) => send({ ...vessel(5), photos }) })
+  await p.setViewportSize({ width: 320, height: 560 })
+  await p.goto(detail)
+  const open = button(p, 'Prikaži cijelu fotografiju')
+  await open.focus()
+  await p.keyboard.press('Enter')
+  const dialog = p.getByRole('dialog')
+  await dialog.waitFor()
+  await p.waitForFunction(() => document.activeElement.closest('[role="dialog"]'))
+  await p.keyboard.press('ArrowRight')
+  await dialog.getByText('Fotografija 2 / 2').waitFor()
+  const image = dialog.getByRole('img', { name: 'Fotografija plovila Plovilo 5' })
+  assert.equal(await image.getAttribute('src'), photos[1].image)
+  assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), 'contain')
+  assert((await image.boundingBox()).width <= 320)
+  await p.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await p.waitForFunction(
+    () => document.activeElement.getAttribute('aria-label') === 'Prikaži cijelu fotografiju',
+  )
+  assert.equal(await button(p, 'Prikaži fotografiju 2').getAttribute('aria-pressed'), 'true')
+})
+
+test('public profile has working contact links and search by company on mobile', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto(detail)
+  await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
+  const link = (name) => p.getByRole('link', { name })
+  assert.equal(await link('5@example.com').getAttribute('href'), 'mailto:5@example.com')
+  assert.equal(await link('12345').getAttribute('href'), 'tel:12345')
+  await link('Plovilo 5').waitFor()
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  const requested = p.waitForRequest(
+    (req) =>
+      req.url().includes('/api/vessels/?') &&
+      new URL(req.url()).searchParams.get('company') === '5',
+  )
+  await link(/Prikaži plovila ove tvrtke/).click()
+  await requested
+  assert.equal(new URL(p.url()).searchParams.get('company'), '5')
+})
+
+test('lost connection and delayed busy periods never leave a stale price or confirmation', async (t) => {
+  let hold = false
+  const gate = Promise.withResolvers()
+  const p = await setup(t, {
+    '/api/vessels/5/busy-periods/': async (send) => {
+      if (!hold) return send([])
+      await gate.promise
+      return send([{ start_date: '2027-06-12', end_date: '2027-06-15' }])
+    },
+  })
+  await p.goto(detail + dates)
+  await total(p)
+  await p.getByRole('checkbox').check()
+  await p.getByText(/185,00/).waitFor()
+  const blocked = async () => {
+    assert(await action(p).isDisabled())
+    assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+    assert.equal(await p.getByText('Procjena ukupno').count(), 0)
+    assert(await p.getByRole('checkbox').isChecked())
+  }
+  hold = true
+  await p.context().setOffline(true)
+  await p.getByText(/Nema internetske veze/).waitFor()
+  await blocked()
+  await p.context().setOffline(false)
+  await p.getByText(/Provjeravamo termin i cijenu/).waitFor()
+  await blocked()
+  gate.resolve()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  await blocked()
+})
+
+test('a different quoted rate is highlighted and large values fit on mobile', async (t) => {
+  const long = 'Čamac'.repeat(20)
+  const p = await setup(t, {
+    '/api/vessels/5/': (send) =>
+      send({
+        ...vessel(5),
+        name: long,
+        equipment: '  ',
+        description: '  ',
+        company: { ...vessel(5).company, name: long },
+      }),
+    '/api/vessels/5/services/': (send) => send([{ ...service, name: long }]),
+    '/api/reservation-quotes/': (send) =>
+      send({
+        available: true,
+        days: 1,
+        daily_price: '12345678.90',
+        services_total: '0.00',
+        total: '12345678.90',
+      }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto(detail + dates)
+  await total(p)
+  await p.getByText(/Cijena se promijenila/).waitFor()
+  assert(await p.getByText('Oprema nije navedena.').isVisible())
+  assert(await p.getByText('Opis nije dostupan.').isVisible())
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
 })
