@@ -37,9 +37,9 @@ import {
   reservationKeys,
   type CompanyReservation,
 } from '../../api/reservations'
+import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
-import { LoadError } from '../public/LoadError'
 
 const REQUEST_FILTERS = { status: 'REQUESTED', ordering: 'start_date' } as const
 const CONFLICT_MESSAGE = 'Zahtjev više nije dostupan. Drugi djelatnik već ga je obradio.'

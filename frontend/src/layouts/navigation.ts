@@ -13,6 +13,7 @@ import {
   IconUserCog,
   type Icon,
 } from '@tabler/icons-react'
+import { matchPath } from 'react-router'
 import { COMPANY_ROLES, type Role } from '../auth/roles'
 
 export interface NavItem {
@@ -63,7 +64,8 @@ export function visibleFor(items: NavItem[], role: Role | undefined) {
   return items.filter((item) => !item.roles || (role !== undefined && item.roles.includes(role)))
 }
 
-export function isActive(pathname: string, to: string) {
-  if (to === '/') return pathname === '/'
-  return pathname === to || pathname.startsWith(`${to}/`)
+export function currentLink(pathname: string, to: string) {
+  if (matchPath(to, pathname)) return 'page'
+  if (to !== '/' && matchPath({ path: to, end: false }, pathname)) return 'location'
+  return undefined
 }

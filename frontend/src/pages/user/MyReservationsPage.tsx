@@ -26,7 +26,7 @@ import {
 } from '../../api/reservations'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
-import { LoadError } from '../public/LoadError'
+import { LoadError } from '../../components/LoadError'
 import { ReservationBadge } from './ReservationBadge'
 
 const statuses = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
@@ -201,9 +201,6 @@ export default function MyReservationsPage() {
                 value={page}
                 onChange={(page) => setParams(toQueryString({ status, page }))}
                 getItemProps={(page) => ({ 'aria-label': `Stranica ${page}` })}
-                getControlProps={(control) => ({
-                  'aria-label': control === 'previous' ? 'Prethodna stranica' : 'Sljedeća stranica',
-                })}
               />
             )}
           </>

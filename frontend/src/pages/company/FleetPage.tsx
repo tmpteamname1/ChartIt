@@ -6,7 +6,6 @@ import {
   EmptyState,
   Group,
   Loader,
-  Pagination,
   SimpleGrid,
   Stack,
   Table,
@@ -20,14 +19,8 @@ import { Link, Navigate, useSearchParams } from 'react-router'
 import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { companyKeys, getCompanyVessels, type CompanyVessel } from '../../api/company'
+import { VesselPagination } from '../../components/VesselPagination'
 import { formatPrice } from '../../utils/format'
-
-const PAGINATION_LABELS = {
-  first: 'Prva stranica',
-  previous: 'Prethodna stranica',
-  next: 'Sljedeća stranica',
-  last: 'Zadnja stranica',
-}
 
 // Names the table for screen readers after the visible list heading.
 const LIST_HEADING_ID = 'fleet-list-heading'
@@ -202,11 +195,10 @@ function VesselList({
         <VesselTable vessels={data.results} />
         <VesselCards vessels={data.results} />
       </Box>
-      <Pagination
+      <VesselPagination
         total={Math.ceil(data.count / PAGE_SIZE)}
         value={page}
         onChange={onPageChange}
-        getControlProps={(control) => ({ 'aria-label': PAGINATION_LABELS[control] })}
         hideWithOnePage
       />
     </Stack>

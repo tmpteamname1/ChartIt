@@ -29,7 +29,7 @@ import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
-import { LoadError } from '../public/LoadError'
+import { LoadError } from '../../components/LoadError'
 import { ReservationBadge } from './ReservationBadge'
 import styles from './MyReservationDetailsPage.module.css'
 

@@ -46,7 +46,7 @@ import {
   parseReservationDraft,
   readReservationDraft,
 } from '../../utils/reservationDraft'
-import { LoadError } from '../public/LoadError'
+import { LoadError } from '../../components/LoadError'
 import { Confirmation, PriceBreakdown } from './ReservationSummary'
 import styles from './ReservationRequestPage.module.css'
 

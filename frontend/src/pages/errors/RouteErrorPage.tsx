@@ -1,20 +1,27 @@
-import { Button, EmptyState } from '@mantine/core'
+import { Button, Container, EmptyState } from '@mantine/core'
 import { IconAlertTriangle } from '@tabler/icons-react'
+import PageTitle from '../../layouts/PageTitle'
 
 // Last resort when a page crashes while rendering; shown without the layout, which may be what failed.
 function RouteErrorPage() {
   return (
-    <EmptyState
-      mt="xl"
-      icon={<IconAlertTriangle />}
-      color="red"
-      title="Nešto je pošlo po zlu"
-      description="Došlo je do neočekivane greške. Pokušajte ponovno učitati stranicu."
-    >
-      <Button component="a" href="/">
-        Na početnu
-      </Button>
-    </EmptyState>
+    <>
+      <PageTitle title="Nešto je pošlo po zlu" />
+      <Container component="main" size="sm" px="md" py="xl">
+        <EmptyState icon={<IconAlertTriangle aria-hidden />} color="red">
+          <EmptyState.Title order={1}>Nešto je pošlo po zlu</EmptyState.Title>
+          <EmptyState.Description>
+            Došlo je do neočekivane greške. Pokušajte ponovno učitati stranicu.
+          </EmptyState.Description>
+          <EmptyState.Actions style={{ justifyContent: 'center' }}>
+            <Button onClick={() => window.location.reload()}>Učitaj ponovno</Button>
+            <Button variant="light" component="a" href="/">
+              Na početnu
+            </Button>
+          </EmptyState.Actions>
+        </EmptyState>
+      </Container>
+    </>
   )
 }
 
