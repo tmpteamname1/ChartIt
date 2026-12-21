@@ -581,7 +581,7 @@ test('a cancel conflict refreshes can_cancel, keeps its message, and does not ca
 test('an empty result still shows the background refresh error and retry action', async (t) => {
   const app = await setup(t, { bookings: [] })
   const { page } = app
-  await page.goto('/tvrtka/rezervacije')
+  await page.goto('/tvrtka/rezervacije?status=REQUESTED')
   await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
 
   app.failNextListRequest()
@@ -592,6 +592,9 @@ test('an empty result still shows the background refresh error and retry action'
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await error.waitFor({ state: 'hidden' })
   await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+  await page.getByRole('button', { name: 'Ukloni filtre' }).click()
+  await page.getByText('Tvrtka trenutačno nema rezervacija').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Ukloni filtre' }).count(), 0)
 })
 
 test('the add-reservation dialog can be cancelled during an offline customer lookup', async (t) => {
@@ -949,4 +952,197 @@ test('denied access discards a customer draft even if access is restored for the
   await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
   assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), '')
   assert.equal(await dialog.getByText('Odabrani korisnik: Ana Kovač').count(), 0)
+})
+
+test('offline customer lookup stays editable, does not auto-resend on reconnect, and can be retried', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  const email = dialog.getByLabel('Adresa e-pošte korisnika')
+  await email.fill('ana@example.com')
+
+  await page.context().setOffline(true)
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByRole('alert').getByText('Mrežna veza je prekinuta.').waitFor()
+  assert.equal(await email.isDisabled(), false)
+
+  await page.context().setOffline(false)
+  await page.waitForTimeout(150)
+  assert.equal(app.calls.filter((call) => call.path === '/api/company/customers/lookup/').length, 0)
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+  assert.equal(app.calls.filter((call) => call.path === '/api/company/customers/lookup/').length, 1)
+})
+
+test('dismissing the checking-list banner discards the preserved reservation draft', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  await page.route('**/api/company/reservations/', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    return route.fulfill({ status: 504, json: { detail: 'Timeout', code: 'server_error' } })
+  })
+  await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await dialog.getByRole('button', { name: 'Provjeri popis' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  const banner = page.getByRole('status').filter({ hasText: 'Provjerite je li rezervacija' })
+  await banner.waitFor()
+  await banner.getByRole('button', { name: 'Zatvori poruku' }).click()
+  await banner.waitFor({ state: 'hidden' })
+
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), '')
+  assert.equal(await dialog.getByText('Odabrani korisnik: Ana Kovač').count(), 0)
+})
+
+test('period conflict keeps saving disabled and total hidden until vessel or period changes', async (t) => {
+  const app = await setup(t, { conflictOnce: true })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  await save.click()
+
+  await dialog.getByText(/Novi termin se preklapa/).waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await dialog.getByText('—').waitFor()
+
+  await dialog.getByLabel('Broj putnika').fill('4')
+  await dialog.getByText(/Novi termin se preklapa/).waitFor()
+  assert.equal(await save.isDisabled(), true)
+  await dialog.getByText('—').waitFor()
+
+  const period = dialog.getByLabel('Razdoblje najma')
+  await period.click()
+  await page.getByRole('button', { name: '13 lipnja 2027' }).click()
+  await page.getByRole('button', { name: '17 lipnja 2027' }).click()
+  await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+  await dialog.getByRole('heading', { name: 'Dodaj rezervaciju' }).click()
+  await dialog.getByText('600,00').waitFor()
+  assert.equal(await save.isDisabled(), false)
+  assert.equal(await dialog.getByText(/Novi termin se preklapa/).count(), 0)
+})
+
+test('403 from create re-checks access and clears feedback after access is restored', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const row = page.getByRole('row', { name: /#241/ })
+  await row.waitFor()
+  await row.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Da, otkaži' }).click()
+  await page
+    .getByRole('status')
+    .getByText(/Rezervacija #241 je otkazana/)
+    .waitFor()
+
+  const dialog = await fillValidAddReservation(page)
+  const reservationsUrl = '**/api/company/reservations/**'
+  await page.route(reservationsUrl, (route) =>
+    route.fulfill({ status: 403, json: { detail: 'Zabranjeno.', code: 'permission_denied' } }),
+  )
+  await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.equal(await dialog.count(), 0)
+
+  await page.unroute(reservationsUrl)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+  assert.equal(await page.getByText(/Rezervacija #241 je otkazana/).count(), 0)
+})
+
+test('400 validation errors focus the invalid field in cancel and create dialogs', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const row = page.getByRole('row', { name: /#241/ })
+  await row.waitFor()
+  const listCallsBefore = app.calls.filter(
+    (call) => call.method === 'GET' && call.path === '/api/company/reservations/',
+  ).length
+
+  await row.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const cancelDialog = page.getByRole('dialog')
+  const cancelRoute = '**/api/company/reservations/241/cancel/'
+  await page.route(cancelRoute, (route) =>
+    route.fulfill({
+      status: 400,
+      json: {
+        detail: 'Neispravan unos.',
+        code: 'invalid',
+        errors: { reason: ['Razlog je predugačak.'] },
+      },
+    }),
+  )
+  await cancelDialog.getByLabel('Razlog otkazivanja').fill('Predugačak tekst')
+  await cancelDialog.getByRole('button', { name: 'Da, otkaži' }).click()
+  await cancelDialog.getByText('Razlog je predugačak.').waitFor()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true')
+  assert.equal(
+    app.calls.filter((call) => call.method === 'GET' && call.path === '/api/company/reservations/')
+      .length,
+    listCallsBefore,
+  )
+  await cancelDialog.getByLabel('Razlog otkazivanja').fill('U redu')
+  await cancelDialog.getByText('Razlog je predugačak.').waitFor({ state: 'hidden' })
+  await cancelDialog.getByRole('button', { name: 'Zadrži rezervaciju' }).click()
+  await cancelDialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('alert').count(), 0)
+
+  const addDialog = await fillValidAddReservation(page)
+  await page.route('**/api/company/reservations/', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    return route.fulfill({
+      status: 400,
+      json: {
+        detail: 'Neispravan unos.',
+        code: 'invalid',
+        errors: { number_of_people: ['Previše putnika za odabrano plovilo.'] },
+      },
+    })
+  })
+  await addDialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await addDialog.getByText('Previše putnika za odabrano plovilo.').waitFor()
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute('aria-label') === 'Broj putnika' ||
+      document.activeElement?.closest('[data-error]') !== null ||
+      document.activeElement?.getAttribute('aria-invalid') === 'true',
+  )
+})
+
+test('deactivated selected vessel disables saving and shows a warning', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  assert.equal(await save.isEnabled(), true)
+
+  await page.route('**/api/company/reservation-vessels/', (route) =>
+    route.fulfill({ json: [otherVessel] }),
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await dialog.getByText('Odabrano plovilo više nije dostupno. Odaberite drugo plovilo.').waitFor()
+  assert.equal(await save.isDisabled(), true)
+})
+
+test('failed refresh on page 2 keeps pagination available to return to page 1', async (t) => {
+  const app = await setup(t, { bookings: [reservation(242)], pageTwo: true })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije?page=2')
+  await page.getByRole('row', { name: /#242/ }).waitFor()
+  const nav = page.getByRole('navigation', { name: 'Stranice rezervacija tvrtke' })
+  await nav.waitFor()
+
+  app.failNextListRequest()
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('alert').getByText('Osvježavanje rezervacija nije uspjelo.').waitFor()
+  await nav.waitFor()
+  await nav.getByRole('button', { name: 'Stranica 1' }).click()
+  await page.waitForFunction(() => !new URL(location.href).searchParams.has('page'))
 })

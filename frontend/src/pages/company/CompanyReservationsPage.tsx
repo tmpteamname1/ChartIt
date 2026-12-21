@@ -132,7 +132,7 @@ function statusColor(status: ReservationStatus): string {
 }
 
 function customerName(customer: CustomerLookup): string {
-  return `${customer.first_name} ${customer.last_name}`
+  return `${customer.first_name} ${customer.last_name}`.trim() || customer.email
 }
 
 function feedbackFor(error: unknown, fields: string[]): string | undefined {
@@ -279,6 +279,7 @@ function ReservationCards({
             <Group grow>
               <Button
                 variant={selectedId === reservation.id ? 'filled' : 'light'}
+                aria-pressed={selectedId === reservation.id}
                 onClick={() => onSelect(reservation.id)}
                 mih={44}
               >
@@ -289,6 +290,7 @@ function ReservationCards({
                 to={`/tvrtka/rezervacije/${reservation.id}`}
                 variant="subtle"
                 mih={44}
+                aria-label={`Otvori rezervaciju #${reservation.id}`}
               >
                 Otvori →
               </Button>
@@ -322,6 +324,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const [cancelFeedback, setCancelFeedback] = useState<string | null>(null)
   const lookupSequence = useRef(0)
   const lookupAbort = useRef<AbortController | null>(null)
+  const addFormRef = useRef<HTMLDivElement>(null)
+  const cancelReasonRef = useRef<HTMLTextAreaElement>(null)
   const queryClient = useQueryClient()
 
   function handleAccessError(error: unknown) {
@@ -346,12 +350,14 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   const vesselId = vesselValue ? Number(vesselValue) : undefined
   const selectedVessel = vesselsQuery.data?.find((vessel) => vessel.id === vesselId)
+  const missingVessel = vesselsQuery.isSuccess && vesselId !== undefined && !selectedVessel
+  const hasVessels = (vesselsQuery.data?.length ?? 0) > 0
   const servicesQuery = useQuery({
     queryKey: vesselId
       ? reservationKeys.vesselServices(vesselId)
       : [...reservationKeys.all, 'vessel-services', null],
     queryFn: ({ signal }) => getVesselServices(vesselId!, signal),
-    enabled: addOpened && vesselId !== undefined,
+    enabled: addOpened && selectedVessel !== undefined,
     retry: false,
   })
   const selectedServices =
@@ -360,9 +366,20 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const [startDate, endDate] = rentalPeriod
   const validRentalPeriod =
     !!startDate && !!endDate && startDate >= todayInZagreb() && endDate > startDate
+  const periodValidationError =
+    !!startDate && !!endDate && !validRentalPeriod
+      ? startDate < todayInZagreb()
+        ? 'Početak najma ne može biti u prošlosti.'
+        : 'Povrat mora biti nakon preuzimanja.'
+      : undefined
   const quoteParams: QuoteParams | undefined =
-    vesselId !== undefined && validRentalPeriod && servicesQuery.isSuccess && !missingService
-      ? { vessel: vesselId, start_date: startDate!, end_date: endDate!, services: serviceIds }
+    selectedVessel !== undefined && validRentalPeriod && servicesQuery.isSuccess && !missingService
+      ? {
+          vessel: selectedVessel.id,
+          start_date: startDate!,
+          end_date: endDate!,
+          services: serviceIds,
+        }
       : undefined
   const quoteQuery = useQuery({
     queryKey: quoteParams
@@ -374,9 +391,17 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   })
 
   const lookup = useMutation({
-    mutationFn: ({ email, signal }: { email: string; signal: AbortSignal }) =>
-      lookupCustomer(email, signal),
+    mutationFn: async ({ email, signal }: { email: string; signal: AbortSignal }) => {
+      if (!navigator.onLine) throw new OfflineError()
+      return lookupCustomer(email, signal)
+    },
+    networkMode: 'always',
     retry: false,
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 403) {
+        void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
+      }
+    },
   })
   // Keep the lock across Back/Forward navigation while the original POST is still in flight.
   const mutationKey = [...reservationKeys.company(), 'booking', userId]
@@ -393,6 +418,10 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
+      if (error instanceof ApiError && error.status === 403) {
+        void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
+        return
+      }
       if (
         isUnknownOutcome(error) ||
         (error instanceof ApiError && error.code === 'period_unavailable')
@@ -413,14 +442,42 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
-      if (!(error instanceof OfflineError)) {
-        invalidateBooking(queryClient, variables.vesselId)
+      if (error instanceof OfflineError || (error instanceof ApiError && error.status === 400)) {
+        return
       }
+      invalidateBooking(queryClient, variables.vesselId)
     },
   })
 
   const selectedReservation = listQuery.data?.results.find((item) => item.id === selectedId)
   const accessDenied = listQuery.data === null || vesselsQuery.data === null
+  const resetLookup = lookup.reset
+  const resetCreate = create.reset
+  const resetCancel = cancel.reset
+  useEffect(() => {
+    if (!accessDenied) return
+    lookupSequence.current += 1
+    lookupAbort.current?.abort()
+    lookupAbort.current = null
+    resetLookup()
+    resetCreate()
+    resetCancel()
+    // oxlint-disable-next-line react/set-state-in-effect -- losing company access must discard all cached UI state and drafts
+    setAddOpened(false)
+    setCheckingList(false)
+    setSelectedId(null)
+    setCancelForId(null)
+    setCancelReason('')
+    setCustomerEmail('')
+    setCustomer(null)
+    setVesselValue(null)
+    setPeople(1)
+    setRentalPeriod([null, null])
+    setServiceIds([])
+    setFeedback(null)
+    setCancelFeedback(null)
+  }, [accessDenied, resetLookup, resetCreate, resetCancel])
+
   const cancellationTarget = accessDenied
     ? undefined
     : listQuery.data?.results.find((item) => item.id === cancelForId)
@@ -430,8 +487,26 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     // oxlint-disable-next-line react/set-state-in-effect -- server refresh must close this stale dialog
     setCancelForId(null)
     setCancelReason('')
-    cancel.reset()
-  }, [cancelForId, cancellationTarget?.can_cancel, cancel])
+    resetCancel()
+  }, [cancelForId, cancellationTarget?.can_cancel, resetCancel])
+
+  useEffect(() => {
+    if (!create.isError) return
+    const target = addFormRef.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]:not(:disabled)',
+    )
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  }, [create.isError, create.error])
+
+  const cancelError = cancel.error instanceof ApiError ? cancel.error : null
+  const cancelReasonError =
+    cancelError?.status === 400 ? feedbackFor(cancelError, ['reason']) : undefined
+  useEffect(() => {
+    if (!cancelReasonError) return
+    cancelReasonRef.current?.focus({ preventScroll: true })
+    cancelReasonRef.current?.scrollIntoView({ block: 'center' })
+  }, [cancelReasonError])
 
   useEffect(
     () => () => {
@@ -441,9 +516,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     [],
   )
 
-  const pageCount = Math.ceil((listQuery.data?.count ?? 0) / PAGE_SIZE)
+  // Keep the way back to page 1 if a refresh fails or returns a smaller count until 404 redirects.
+  const pageCount = Math.max(page, Math.ceil((listQuery.data?.count ?? 0) / PAGE_SIZE))
   const listReady =
     listQuery.isSuccess && !listQuery.isPlaceholderData && listQuery.fetchStatus === 'idle'
+  const createError = create.error instanceof ApiError ? create.error : null
+  const periodConflict = createError?.code === 'period_unavailable'
   const uncertainCreate = create.isError && isUnknownOutcome(create.error)
   const quote = quoteQuery.data
   const stalePrices =
@@ -452,7 +530,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     quoteQuery.data.available &&
     !servicePricesMatch(quoteQuery.data, selectedServices)
   const quoteReady =
-    quoteQuery.isSuccess && quoteQuery.fetchStatus === 'idle' && !!quoteParams && !stalePrices
+    quoteQuery.isSuccess &&
+    quoteQuery.fetchStatus === 'idle' &&
+    !!quoteParams &&
+    !stalePrices &&
+    !periodConflict
   const peopleNumber = typeof people === 'number' ? people : Number(people)
   const validPeople =
     selectedVessel !== undefined &&
@@ -513,9 +595,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     create.reset()
   }
 
-  function resetCreateError() {
+  function resetCreateError(resolvesPeriod = false) {
     // Editing a field cannot resolve a POST whose outcome is still unknown.
-    if (!uncertainCreate) create.reset()
+    if (uncertainCreate) return
+    // A 409 period conflict stays visible until the vessel or rental period changes.
+    if (periodConflict && !resolvesPeriod) return
+    create.reset()
   }
 
   function closeAddDialog() {
@@ -622,16 +707,18 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           setCancelReason('')
         },
         onError: (error) => {
-          if (!(error instanceof OfflineError))
+          if (
+            !(error instanceof OfflineError) &&
+            !(error instanceof ApiError && error.status === 400)
+          ) {
             setCancelFeedback(reservationActionError(error, 'cancel'))
+          }
         },
       },
     )
   }
 
   if (accessDenied) {
-    if (addOpened) setAddOpened(false)
-    if (checkingList) setCheckingList(false)
     return <ForbiddenPage />
   }
 
@@ -645,7 +732,14 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   }
 
   const data = listQuery.data
-  const lookupOffline = lookup.isPaused || (lookup.isError && !navigator.onLine)
+  const hasFilters = Boolean(
+    filters.status ||
+    filters.vessel !== undefined ||
+    filters.start_date_from ||
+    filters.start_date_to,
+  )
+  const lookupOffline =
+    lookup.error instanceof OfflineError || lookup.isPaused || (lookup.isError && !navigator.onLine)
   const customerLookupError =
     feedbackFor(lookup.error, ['email', 'customer_email']) ??
     (lookup.isError && !lookupOffline
@@ -655,13 +749,21 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         ? lookup.error.message
         : 'Pretraga korisnika nije uspjela. Pokušajte ponovno.'
       : undefined)
-  const createError = create.error instanceof ApiError ? create.error : null
-  const customerFieldError = feedbackFor(createError, ['customer_email']) ?? customerLookupError
+  const createCustomerError = feedbackFor(createError, ['customer_email'])
+  const customerFieldError = createCustomerError ?? customerLookupError
   const startFieldError = feedbackFor(createError, ['start_date'])
   const endFieldError = feedbackFor(createError, ['end_date'])
   const peopleFieldError = feedbackFor(createError, ['number_of_people'])
   const vesselFieldError = feedbackFor(createError, ['vessel'])
   const servicesFieldError = feedbackFor(createError, ['services'])
+  const hasCreateFieldError = Boolean(
+    createCustomerError ||
+    startFieldError ||
+    endFieldError ||
+    peopleFieldError ||
+    vesselFieldError ||
+    servicesFieldError,
+  )
   const otherCreateErrors = createError?.errors
     ? Object.entries(createError.errors)
         .filter(
@@ -678,8 +780,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         .flatMap(([, messages]) => messages)
         .join(' ')
     : ''
-  const quoteFieldError = feedbackFor(quoteQuery.error, ['start_date', 'end_date', 'services'])
-  const periodConflict = createError?.code === 'period_unavailable'
+  const quotePeriodError = feedbackFor(quoteQuery.error, ['start_date', 'end_date'])
+  const quoteServicesError = feedbackFor(quoteQuery.error, ['services'])
+  const quoteVesselError = feedbackFor(quoteQuery.error, ['vessel'])
+  const cancelNonFieldError =
+    cancelError?.status === 400 ? feedbackFor(cancelError, ['non_field_errors']) : undefined
   const listRecovery = listQuery.isPaused ? (
     <Alert color="orange" role="alert">
       Provjera rezervacija nastavit će se kad se veza vrati.
@@ -707,7 +812,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         </Group>
 
         {checkingList && (
-          <Alert color="blue" role="status">
+          <Alert
+            color="blue"
+            role="status"
+            withCloseButton
+            closeButtonLabel="Zatvori poruku"
+            onClose={() => {
+              setCheckingList(false)
+              clearAddForm()
+            }}
+          >
             Provjerite je li rezervacija već na popisu. Po potrebi uklonite filtre. Za povratak na
             ispunjeni obrazac odaberite „Dodaj rezervaciju”.
           </Alert>
@@ -766,10 +880,10 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             locale="hr"
             valueFormat="D. M. YYYY."
             leftSection={<IconCalendar size={18} aria-hidden />}
+            allowSingleDateInRange
             clearable
             value={[filters.start_date_from ?? null, filters.start_date_to ?? null]}
             onChange={updatePeriodFilter}
-            aria-label="Filtriraj prema razdoblju početka najma"
           />
         </SimpleGrid>
 
@@ -786,19 +900,27 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         ) : data?.count === 0 && !listQuery.isPlaceholderData ? (
           <Stack gap="md">
             <EmptyState icon={<IconListDetails aria-hidden="true" />}>
-              <EmptyState.Title>Nema rezervacija za odabrane filtre</EmptyState.Title>
+              <EmptyState.Title>
+                {hasFilters
+                  ? 'Nema rezervacija za odabrane filtre'
+                  : 'Tvrtka trenutačno nema rezervacija'}
+              </EmptyState.Title>
               <EmptyState.Description>
-                Promijenite filtre ili prikažite sve rezervacije tvrtke.
+                {hasFilters
+                  ? 'Promijenite filtre ili prikažite sve rezervacije tvrtke.'
+                  : 'Dodajte novu rezervaciju ili pričekajte korisničke zahtjeve.'}
               </EmptyState.Description>
-              <Button
-                mih={44}
-                onClick={() => {
-                  setSelectedId(null)
-                  setSearchParams({})
-                }}
-              >
-                Ukloni filtre
-              </Button>
+              {hasFilters && (
+                <Button
+                  mih={44}
+                  onClick={() => {
+                    setSelectedId(null)
+                    setSearchParams({})
+                  }}
+                >
+                  Ukloni filtre
+                </Button>
+              )}
             </EmptyState>
           </Stack>
         ) : data ? (
@@ -832,9 +954,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             )}
             {pageCount > 1 && (
               <Pagination
-                siblings={0}
                 role="navigation"
                 aria-label="Stranice rezervacija tvrtke"
+                layout="responsive"
+                size="xl"
+                formatLabel={({ page: current, totalPages }) => `${current} / ${totalPages}`}
                 total={pageCount}
                 value={page}
                 onChange={(nextPage) => {
@@ -844,6 +968,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                   )
                   window.scrollTo({ top: 0 })
                 }}
+                getItemProps={(itemPage) => ({ 'aria-label': `Stranica ${itemPage}` })}
                 hideWithOnePage
               />
             )}
@@ -875,16 +1000,21 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               </div>
               <Text>Termin će se osloboditi. Korisnik će primiti obavijest.</Text>
               <Textarea
+                ref={cancelReasonRef}
                 label="Razlog otkazivanja"
                 placeholder="Upišite razlog"
                 value={cancelReason}
-                onChange={(event) => setCancelReason(event.currentTarget.value)}
+                error={cancelReasonError}
+                onChange={(event) => {
+                  setCancelReason(event.currentTarget.value)
+                  if (cancelError?.status === 400) cancel.reset()
+                }}
                 disabled={cancel.isPending}
               />
               {listRecovery}
-              {cancel.isError && (
+              {cancel.isError && !cancelReasonError && (
                 <Alert color="red" role="alert">
-                  {reservationActionError(cancel.error, 'cancel')}
+                  {cancelNonFieldError ?? reservationActionError(cancel.error, 'cancel')}
                 </Alert>
               )}
               <Group justify="flex-end" gap="sm" wrap="wrap">
@@ -923,7 +1053,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           closeOnClickOutside={!create.isPending}
           withCloseButton={!create.isPending}
         >
-          <Stack gap="md">
+          <Stack ref={addFormRef} gap="md">
             <Text size="sm" c="dimmed">
               Za spremanje rezervacije mora biti odabran registrirani korisnik.
             </Text>
@@ -956,7 +1086,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             </Group>
             {customer && (
               <Alert color="teal" role="status">
-                Odabrani korisnik: {customerName(customer)} ({customer.email})
+                Odabrani korisnik: {customerName(customer)}
+                {customerName(customer) !== customer.email ? ` (${customer.email})` : ''}
               </Alert>
             )}
             {lookupOffline && (
@@ -973,15 +1104,30 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 label: `${vessel.name} · ${vessel.home_port.name}`,
               }))}
               value={vesselValue}
-              error={vesselFieldError}
-              disabled={vesselsQuery.isPending || vesselsQuery.isError || create.isPending}
+              error={vesselFieldError ?? quoteVesselError}
+              disabled={
+                vesselsQuery.isPending ||
+                vesselsQuery.isError ||
+                (vesselsQuery.isSuccess && !hasVessels) ||
+                create.isPending
+              }
               onChange={(value) => {
                 setVesselValue(value)
                 setPeople(1)
                 setServiceIds([])
-                resetCreateError()
+                resetCreateError(true)
               }}
             />
+            {vesselsQuery.isSuccess && !hasVessels && (
+              <Text size="sm" c="dimmed">
+                Tvrtka trenutačno nema aktivnih plovila.
+              </Text>
+            )}
+            {missingVessel && (
+              <Alert color="orange" role="alert">
+                Odabrano plovilo više nije dostupno. Odaberite drugo plovilo.
+              </Alert>
+            )}
             {vesselsQuery.isError && (
               <LoadError
                 message="Plovila nije moguće učitati."
@@ -1003,6 +1149,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               label="Broj putnika"
               min={1}
               max={selectedVessel?.max_people}
+              allowDecimal={false}
+              allowNegative={false}
               value={people}
               error={
                 peopleFieldError ??
@@ -1027,11 +1175,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               leftSection={<IconCalendar size={18} aria-hidden />}
               clearable
               value={rentalPeriod}
-              error={startFieldError || endFieldError || quoteFieldError}
+              error={startFieldError || endFieldError || quotePeriodError || periodValidationError}
               disabled={create.isPending}
               onChange={(value) => {
                 setRentalPeriod(value)
-                resetCreateError()
+                resetCreateError(true)
               }}
             />
             <Text size="sm" c="dimmed">
@@ -1066,7 +1214,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                       const checked = event.currentTarget.checked
                       setServiceIds((current) =>
                         checked
-                          ? [...current, service.id]
+                          ? [...current, service.id].sort((a, b) => a - b)
                           : current.filter((id) => id !== service.id),
                       )
                       resetCreateError()
@@ -1099,9 +1247,9 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                   pending={servicesQuery.isFetching || quoteQuery.isFetching}
                 />
               )}
-              {servicesFieldError && (
+              {(servicesFieldError || quoteServicesError) && (
                 <Text c="red.8" size="sm" role="alert">
-                  {servicesFieldError}
+                  {servicesFieldError ?? quoteServicesError}
                 </Text>
               )}
             </Stack>
@@ -1112,18 +1260,24 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 uneseni podaci su sačuvani.
               </Alert>
             )}
-            {quoteQuery.isError && !quoteFieldError && (
-              <LoadError retry={quoteQuery.refetch} pending={quoteQuery.isFetching} />
-            )}
+            {quoteQuery.isError &&
+              !quotePeriodError &&
+              !quoteServicesError &&
+              !quoteVesselError && (
+                <LoadError retry={quoteQuery.refetch} pending={quoteQuery.isFetching} />
+              )}
             {listRecovery}
             {create.isError && !periodConflict && createError?.status !== 400 && (
               <Alert color="red" role="alert">
                 {reservationActionError(create.error, 'save')}
               </Alert>
             )}
-            {(otherCreateErrors || (createError?.status === 400 && !createError.errors)) && (
+            {(otherCreateErrors || (createError?.status === 400 && !hasCreateFieldError)) && (
               <Alert color="red" role="alert">
-                {otherCreateErrors || createError?.message}
+                {otherCreateErrors ||
+                  (createError?.code !== 'error'
+                    ? createError?.message
+                    : 'Rezervaciju nije moguće spremiti. Pokušajte ponovno.')}
               </Alert>
             )}
 
@@ -1153,7 +1307,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                         —
                       </Text>
                     </Group>
-                    {quote && !quote.available ? (
+                    {(quote && !quote.available) || periodConflict ? (
                       <Text size="sm" c="red.9" role="status">
                         Termin nije slobodan. Poslužitelj računa iznos nakon odabira slobodnog
                         termina.
