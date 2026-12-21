@@ -46,7 +46,7 @@ import {
   type QuoteParams,
   type ReservationStatus,
 } from '../../api/reservations'
-import { LoadError } from '../public/LoadError'
+import { LoadError } from '../../components/LoadError'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 
