@@ -2,7 +2,6 @@
 
 import io
 from datetime import date, timedelta
-from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.core.management.base import CommandError
@@ -125,45 +124,7 @@ def reset_catalog():
     Category.objects.filter(name__in=CATEGORIES, vessels__isnull=True).delete()
 
 
-def extended_vessels():
-    """One vessel per demo company for every port and category combination."""
-    # Port, daily surcharge in euros, names in the same order as the categories below.
-    ports = [
-        ('Pula', '0', ('Aurora', 'Sidro', 'Perla', 'Val')),
-        ('Zadar', '15', ('Luna', 'Žal', 'Delfin', 'Škoj')),
-        ('Šibenik', '29.99', ('Orka', 'Bura', 'More', 'Galeb')),
-        ('Trogir', '0', ('Vala', 'Dunja', 'Nebo', 'Plima')),
-        ('Split', '0', ('Vila', 'Čigra', 'Školjka', 'Iskra')),
-        ('Dubrovnik', '45', ('Vjetar', 'Korčula', 'Zora', 'Maslina')),
-    ]
-    # Length, capacity, cabins and daily price for Mini, Plus and Max.
-    specs = {
-        'Jedrilica': [('9.30', 4, 2, 140), ('11.80', 7, 3, 250), ('14.60', 10, 4, 350)],
-        'Katamaran': [('11.10', 6, 3, 280), ('13.50', 10, 4, 460), ('16.40', 12, 5, 700)],
-        'Motorna jahta': [('10.50', 4, 2, 340), ('14.80', 8, 3, 650), ('20.20', 12, 5, 1100)],
-        'Gumenjak': [('4.80', 3, 0, 65), ('6.10', 6, 0, 110), ('8.20', 10, 0, 210)],
-    }
-    for i, (port, surcharge, names) in enumerate(ports):
-        for j, (category, variants) in enumerate(specs.items()):
-            for k, suffix in enumerate(('Mini', 'Plus', 'Max')):
-                length, people, cabins, price = variants[k]
-                company = (i + j + k) % len(COMPANIES)
-                year = 2017 + (i + j + k) % 9
-                yield (
-                    f'{names[j]} {suffix}',
-                    company,
-                    category,
-                    port,
-                    length,
-                    people,
-                    cabins,
-                    year,
-                    price + Decimal(surcharge),
-                    True,
-                )
-
-
-def seed_catalog(*, extended=False):
+def seed_catalog():
     """Create the demo catalog; safe to run repeatedly. Returns the number of new records."""
     counts = {
         'companies': 0,
@@ -196,8 +157,7 @@ def seed_catalog(*, extended=False):
         )
         counts['categories'] += created
 
-    vessels = [*VESSELS, *extended_vessels()] if extended else VESSELS
-    for i, row in enumerate(vessels):
+    for i, row in enumerate(VESSELS):
         name, company_index, category, port, length, people, cabins, year, price, active = row
         vessel, created = Vessel.objects.get_or_create(
             company=companies[company_index],

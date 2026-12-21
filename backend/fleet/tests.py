@@ -22,7 +22,7 @@ from companies.models import Company
 
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
-from .models import CatalogSeed, Category, Photo, Port, Service, Unavailability, Vessel
+from .models import Category, Photo, Port, Service, Unavailability, Vessel
 from .views import VesselViewSet
 
 
@@ -528,87 +528,6 @@ class SeedCatalogTests(TestCase):
         self.run_seed()
 
         self.assertEqual(self.counts(), first)
-
-    @patch('fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16)))
-    def test_extended_catalog_preserves_existing_vessels_and_can_be_repeated(self, _photo):
-        self.run_seed()
-        original = set(Vessel.objects.values_list('pk', flat=True))
-        self.run_seed('--extended')
-        self.assertEqual(Vessel.objects.filter(pk__in=original).count(), 15)
-        active = Vessel.objects.filter(is_active=True)
-        self.assertEqual(active.count(), 86)
-        self.assertEqual(active.values('home_port', 'category', 'company').distinct().count(), 72)
-        first = self.counts()
-        self.run_seed('--extended')
-        self.run_seed()
-        self.assertEqual(self.counts(), first)
-
-        self.run_seed('--reset')
-        self.assertEqual(active.count(), 14)
-
-    @patch('fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16)))
-    def test_extended_catalog_supports_combined_filters_and_pagination(self, _photo):
-        self.run_seed('--extended')
-        response = self.client.get(
-            '/api/vessels/',
-            {
-                'port': Port.objects.get(name='Split').pk,
-                'category': Category.objects.get(name='Katamaran').pk,
-                'people': 10,
-                'max_price': '500.00',
-                'ordering': 'daily_price',
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            [row['name'] for row in response.json()['results']], ['Jugo', 'Čigra Plus']
-        )
-        last = self.client.get('/api/vessels/', {'page': 5}).json()
-        self.assertEqual(last['count'], 86)
-        self.assertEqual(len(last['results']), 6)
-        self.assertIsNone(last['next'])
-
-    @override_settings(
-        DEBUG=False, STORAGES={'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'}}
-    )
-    @patch('fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16)))
-    def test_deploy_extends_once_and_respects_later_edits(self, _photo):
-        self.run_seed('--force')
-        bonaca = Vessel.objects.get(name='Bonaca')
-        Vessel.objects.filter(pk=bonaca.pk).update(daily_price='275.00')
-        self.run_seed('--extended', '--once', '--force')
-        self.assertEqual(Vessel.objects.filter(is_active=True).count(), 86)
-        bonaca.refresh_from_db()
-        self.assertEqual(bonaca.daily_price, Decimal('275.00'))
-        Vessel.objects.filter(name='Čigra Plus').update(name='Novo ime')
-        Vessel.objects.filter(name='Vila Max').delete()
-        before = self.counts()
-        self.run_seed('--extended', '--once', '--force')
-        self.assertEqual(self.counts(), before)
-        self.assertFalse(Vessel.objects.filter(name__in=['Čigra Plus', 'Vila Max']).exists())
-
-    @override_settings(
-        DEBUG=False, STORAGES={'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'}}
-    )
-    def test_failed_deploy_can_retry_on_an_empty_database(self):
-        with (
-            patch('fleet.seed.make_photo_file', side_effect=OSError('upload failed')),
-            self.assertRaises(OSError),
-        ):
-            self.run_seed('--extended', '--once', '--force')
-        self.assertFalse(CatalogSeed.objects.exists())
-        self.assertFalse(Vessel.objects.exists())
-        with patch(
-            'fleet.seed.make_photo_file', side_effect=lambda *_: make_image_file(size=(32, 16))
-        ):
-            self.run_seed('--extended', '--once', '--force')
-        self.assertEqual(Vessel.objects.filter(is_active=True).count(), 86)
-
-    def test_deploy_rejects_reset_missing_extended_and_local_storage(self):
-        for args in [('--extended', '--reset'), (), ('--extended',)]:
-            with self.subTest(args=args), self.assertRaises(CommandError):
-                self.run_seed('--once', '--force', *args)
-        self.assertFalse(CatalogSeed.objects.exists())
 
     def test_reset_recreates_catalog(self):
         self.run_seed()

@@ -1,6 +1,6 @@
 # Render Blueprint (https://render.com/docs/blueprint-spec), the production host
 # (docs chapter 6.3). Single-origin setup: Django + WhiteNoise serve the React
-# build. Run migrations and provision the demo catalog once per database.
+# build, migrations run on startup.
 
 services:
   - type: web
@@ -16,7 +16,6 @@ services:
       python manage.py collectstatic --noinput
     startCommand: >-
       cd backend && python manage.py migrate &&
-      python manage.py seed_catalog --extended --once --force &&
       gunicorn config.wsgi --bind 0.0.0.0:$PORT
     # Traffic switches to a new deploy only once this answers 200; returns 503 if the
     # database is unreachable. Exempt from the HTTPS redirect (SECURE_REDIRECT_EXEMPT).
