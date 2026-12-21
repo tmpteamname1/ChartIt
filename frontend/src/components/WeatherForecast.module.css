@@ -1,3 +1,6 @@
+.forecast {
+  container-type: inline-size;
+}
 .days {
   display: flex;
   gap: var(--mantine-spacing-xs);
@@ -10,7 +13,10 @@
 
 .day {
   position: relative;
-  flex: 1 0 7rem;
+  flex: 1 0 max(8rem, calc((100% - var(--mantine-spacing-xs)) / 2));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   overflow-wrap: break-word;
   text-align: center;
   scroll-snap-align: start;
@@ -18,4 +24,35 @@
 
 .measurement {
   white-space: nowrap;
+}
+
+.day time {
+  font-size: var(--mantine-font-size-sm);
+  color: var(--mantine-color-blue-9);
+  margin-bottom: var(--mantine-spacing-xs);
+}
+.wind {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  width: 100%;
+  margin-top: var(--mantine-spacing-xs);
+  border-top: 1px solid var(--mantine-color-gray-3);
+}
+.wind svg {
+  color: var(--mantine-color-blue-7);
+  flex-shrink: 0;
+}
+
+@container (min-width: 25rem) {
+  .day {
+    flex-basis: calc((100% - 2 * var(--mantine-spacing-xs)) / 3);
+  }
+}
+@container (min-width: 34rem) {
+  .day {
+    flex-basis: calc((100% - 3 * var(--mantine-spacing-xs)) / 4);
+  }
 }

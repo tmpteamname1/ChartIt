@@ -1,7 +1,7 @@
 import type { Quote, VesselService } from '../api/reservations'
 
 // Keep the server totals authoritative and do all arithmetic in integer cents.
-function cents(price: string) {
+export function cents(price: string) {
   const [whole, fraction = ''] = price.split('.')
   return BigInt(whole + fraction.padEnd(2, '0'))
 }

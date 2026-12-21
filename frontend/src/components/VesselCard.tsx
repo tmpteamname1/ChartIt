@@ -32,14 +32,7 @@ export function VesselCard({ vessel, companyPage, lazy }: VesselCardProps) {
   const to = { pathname: `/plovila/${vessel.id}`, search: filters.toString() }
 
   function openDetails(event: MouseEvent<HTMLAnchorElement>) {
-    if (
-      companyPage ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    )
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
       return
     // Keep the position on both history entries. The browser Back button and the
     // explicit results link have different destinations in the history stack.

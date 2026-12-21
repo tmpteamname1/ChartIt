@@ -31,32 +31,6 @@
   display: block;
   font-size: var(--mantine-font-size-sm);
 }
-.choice {
-  position: relative;
-  margin-inline: -8px;
-  padding-inline: 8px;
-}
-.choice:has(input:enabled) .service,
-.choice input:enabled {
-  cursor: pointer;
-}
-/* Extend the label across the padding while keeping the checkbox directly clickable. */
-.service::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-.control {
-  z-index: 1;
-}
-.service {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  gap: 8px;
-}
-.service span + span,
 .breakdown span,
 .breakdown dd,
 .total span {

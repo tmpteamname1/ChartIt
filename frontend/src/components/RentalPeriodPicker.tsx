@@ -197,7 +197,12 @@ export function RentalPeriodPicker({
           </span>
         )}
       </Group>
-      <Text size="sm" c="dimmed">
+      <Text
+        size="sm"
+        c="dimmed"
+        pt="xs"
+        style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}
+      >
         Dan povrata može biti dan preuzimanja sljedećeg najma.
       </Text>
       {!narrow && fields}
