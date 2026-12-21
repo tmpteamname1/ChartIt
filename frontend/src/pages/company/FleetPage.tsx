@@ -3,24 +3,26 @@ import {
   Box,
   Button,
   Card,
+  Divider,
   EmptyState,
   Group,
-  Loader,
   SimpleGrid,
   Stack,
   Table,
   Text,
   Title,
 } from '@mantine/core'
-import { IconAlertTriangle, IconSailboat } from '@tabler/icons-react'
+import { IconCircleCheck, IconCircleMinus, IconPlus, IconSailboat } from '@tabler/icons-react'
 import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { companyKeys, getCompanyVessels, type CompanyVessel } from '../../api/company'
+import { LoadError } from '../../components/LoadError'
+import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselPagination } from '../../components/VesselPagination'
 import { formatPrice } from '../../utils/format'
+import styles from './Fleet.module.css'
 
 // Names the table for screen readers after the visible list heading.
 const LIST_HEADING_ID = 'fleet-list-heading'
@@ -37,104 +39,113 @@ function pageFromSearch(searchParams: URLSearchParams): number {
 
 function NewVesselButton() {
   return (
-    <Button component={Link} to="/tvrtka/flota/novo">
+    <Button
+      component={Link}
+      to="/tvrtka/flota/novo"
+      leftSection={<IconPlus size={18} aria-hidden />}
+    >
       Novo plovilo
     </Button>
   )
 }
 
-// Sentence case and medium weight for both labels. miw: a long vessel name next to the
-// badge must never squeeze the label into an ellipsis.
-const STATUS_BADGE_PROPS = { tt: 'none', fw: 500, miw: 'max-content' } as const
-
-// Inactive gets a dark pill so it stands out clearly on white rows and cards.
 function VesselStatus({ active }: { active: boolean }) {
-  return active ? (
-    <Badge color="green" variant="light" {...STATUS_BADGE_PROPS}>
-      Aktivno
-    </Badge>
-  ) : (
-    <Badge color="gray.7" c="gray.3" {...STATUS_BADGE_PROPS}>
-      Neaktivno
+  const Icon = active ? IconCircleCheck : IconCircleMinus
+  return (
+    <Badge
+      variant="light"
+      color={active ? 'green' : 'gray'}
+      className={active ? styles.success : styles.inactive}
+      leftSection={<Icon size={15} aria-hidden />}
+      size="lg"
+      tt="none"
+      miw="max-content"
+    >
+      {active ? 'Aktivno' : 'Neaktivno'}
     </Badge>
   )
 }
 
-function Detail({ label, value, wrap }: { label: string; value: ReactNode; wrap?: boolean }) {
+function VesselName({ vessel }: { vessel: CompanyVessel }) {
   return (
-    <div>
-      <Text size="xs" c="dimmed">
-        {label}
+    <Box style={WRAP_ANYWHERE}>
+      <Text fw={600}>{vessel.name}</Text>
+      <Text size="sm" c="dimmed">
+        {vessel.category.name}
       </Text>
-      <Text size="sm" style={wrap ? WRAP_ANYWHERE : undefined}>
-        {value}
-      </Text>
-    </div>
-  )
-}
-
-// Wrapping anywhere lets the auto table layout shrink a column until ordinary words split,
-// so every name column keeps room for one ordinary word.
-function NameCell({ children }: { children: ReactNode }) {
-  return (
-    <Table.Td>
-      <Box miw="6rem" style={WRAP_ANYWHERE}>
-        {children}
-      </Box>
-    </Table.Td>
+    </Box>
   )
 }
 
 function VesselTable({ vessels }: { vessels: CompanyVessel[] }) {
   return (
-    <Table visibleFrom="md" tabularNums aria-labelledby={LIST_HEADING_ID}>
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Plovilo</Table.Th>
-          <Table.Th>Kategorija</Table.Th>
-          <Table.Th>Matična luka</Table.Th>
-          <Table.Th>Broj osoba</Table.Th>
-          <Table.Th>Cijena / dan</Table.Th>
-          <Table.Th>Status</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {vessels.map((vessel) => (
-          <Table.Tr key={vessel.id}>
-            <NameCell>{vessel.name}</NameCell>
-            <NameCell>{vessel.category.name}</NameCell>
-            <NameCell>{vessel.home_port.name}</NameCell>
-            <Table.Td>{vessel.max_people}</Table.Td>
-            <Table.Td>{formatPrice(vessel.daily_price)}</Table.Td>
-            <Table.Td>
-              <VesselStatus active={vessel.is_active} />
-            </Table.Td>
+    <Card visibleFrom="md" p={0}>
+      <Table tabularNums aria-labelledby={LIST_HEADING_ID}>
+        <Table.Thead bg="blue.0">
+          <Table.Tr>
+            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Matična luka</Table.Th>
+            <Table.Th ta="right">Broj osoba</Table.Th>
+            <Table.Th ta="right">Cijena po danu</Table.Th>
+            <Table.Th ta="center">Status</Table.Th>
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {vessels.map((vessel) => (
+            <Table.Tr key={vessel.id}>
+              <Table.Td miw="8rem">
+                <VesselName vessel={vessel} />
+              </Table.Td>
+              <Table.Td miw="6rem" style={WRAP_ANYWHERE}>
+                {vessel.home_port.name}
+              </Table.Td>
+              <Table.Td ta="right">{vessel.max_people}</Table.Td>
+              <Table.Td ta="right" fw={600} style={{ whiteSpace: 'nowrap' }}>
+                {formatPrice(vessel.daily_price)}
+              </Table.Td>
+              <Table.Td ta="center">
+                <VesselStatus active={vessel.is_active} />
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Card>
   )
 }
 
-// Rows become cards on smaller screens (docs 4.8, "Tablice"). Up to md the sidebar
-// leaves too little width for six columns, so the switch is at md rather than sm.
 function VesselCards({ vessels }: { vessels: CompanyVessel[] }) {
   return (
     <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
       {vessels.map((vessel) => (
-        <Card key={vessel.id} withBorder>
-          <Group justify="space-between" align="flex-start" wrap="nowrap">
-            <Text fw={600} style={WRAP_ANYWHERE}>
-              {vessel.name}
-            </Text>
+        <Card key={vessel.id} component="article" aria-label={vessel.name}>
+          <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+            <VesselName vessel={vessel} />
             <VesselStatus active={vessel.is_active} />
           </Group>
-          <SimpleGrid cols={2} mt="sm">
-            <Detail label="Kategorija" value={vessel.category.name} wrap />
-            <Detail label="Matična luka" value={vessel.home_port.name} wrap />
-            <Detail label="Broj osoba" value={vessel.max_people} />
-            <Detail label="Cijena / dan" value={formatPrice(vessel.daily_price)} />
+          <SimpleGrid cols={2} my="sm">
+            <div>
+              <Text size="xs" c="dimmed">
+                Matična luka
+              </Text>
+              <Text size="sm" style={WRAP_ANYWHERE}>
+                {vessel.home_port.name}
+              </Text>
+            </div>
+            <div>
+              <Text size="xs" c="dimmed">
+                Broj osoba
+              </Text>
+              <Text size="sm">{vessel.max_people}</Text>
+            </div>
           </SimpleGrid>
+          <Divider mt="auto" />
+          <Group justify="space-between" mt="sm" gap="xs">
+            <Text size="sm" c="dimmed">
+              Cijena po danu
+            </Text>
+            <Text fw={600}>{formatPrice(vessel.daily_price)}</Text>
+          </Group>
         </Card>
       ))}
     </SimpleGrid>
@@ -152,35 +163,25 @@ function VesselList({
 }) {
   const { data, error, isPending, isPlaceholderData, refetch } = query
 
-  // Loaded data stays on screen if a later background refetch fails.
-  if (!data) {
-    if (isPending) {
-      return (
-        <Group gap="sm">
-          <Loader size="sm" />
-          <Text c="dimmed">Učitavanje podataka...</Text>
-        </Group>
-      )
-    }
+  // The cached empty list can be stale immediately after the first successful creation.
+  if (isPending || (data?.count === 0 && !error && query.isFetching)) {
+    return <VesselListSkeleton count={3} />
+  }
+
+  if (!data || (error && data.count === 0)) {
     // An edited or outdated link can point past the last page.
     if (error instanceof ApiError && error.status === 404 && page > 1) {
       return <Navigate to="." replace />
     }
     return (
-      <EmptyState
-        icon={<IconAlertTriangle />}
-        title="Podatke nije moguće učitati"
-        description="Pokušajte ponovno kasnije."
-      >
-        <Button onClick={() => refetch()}>Pokušaj ponovno</Button>
-      </EmptyState>
+      <LoadError message="Flotu nije moguće učitati." retry={refetch} pending={query.isFetching} />
     )
   }
 
   if (data.count === 0) {
     return (
       <EmptyState
-        icon={<IconSailboat />}
+        icon={<IconSailboat aria-hidden />}
         title="Još nemate plovila"
         description="Dodajte prvo plovilo svoje tvrtke."
       >
@@ -191,11 +192,21 @@ function VesselList({
 
   return (
     <Stack>
-      <Box opacity={isPlaceholderData ? 0.6 : 1} aria-busy={isPlaceholderData}>
+      {error && (
+        <LoadError
+          message="Flotu nije moguće osvježiti. Prikazani su posljednji učitani podaci."
+          retry={refetch}
+          pending={query.isFetching}
+        />
+      )}
+      {isPlaceholderData && <Text role="status">Učitavanje stranice…</Text>}
+      <Box aria-busy={isPlaceholderData}>
         <VesselTable vessels={data.results} />
         <VesselCards vessels={data.results} />
       </Box>
       <VesselPagination
+        role="navigation"
+        aria-label="Stranice flote"
         total={Math.ceil(data.count / PAGE_SIZE)}
         value={page}
         onChange={onPageChange}
@@ -225,14 +236,15 @@ function FleetPage() {
 
   return (
     <Stack>
-      <Title order={1}>Flota</Title>
-      <Group justify="space-between">
-        <Title order={2} size="h4" id={LIST_HEADING_ID}>
-          Plovila vaše tvrtke
-        </Title>
-        {/* An empty fleet has this button in its empty state instead. */}
-        {query.data?.count !== 0 && <NewVesselButton />}
+      <Group justify="space-between" gap="xs">
+        <Title order={1}>Flota</Title>
+        {(query.data?.count !== 0 || query.isError || query.isFetching) && <NewVesselButton />}
       </Group>
+      {query.data && query.data.count > 0 && (
+        <Title order={2} size="h4" id={LIST_HEADING_ID}>
+          Plovila vaše tvrtke ({query.data.count})
+        </Title>
+      )}
       <VesselList page={page} query={query} onPageChange={changePage} />
     </Stack>
   )
