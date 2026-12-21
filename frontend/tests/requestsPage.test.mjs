@@ -91,7 +91,7 @@ async function setup(t, options = {}) {
     [21, options.firstRequests ?? [structuredClone(firstRequest)]],
     [22, options.secondRequests ?? [structuredClone(secondRequest)]],
   ])
-  let failNextListRequest = false
+  let listUnavailable = false
   let conflictNextAction = false
   let holdNextAction = false
   let actionStarted = Promise.resolve()
@@ -137,14 +137,22 @@ async function setup(t, options = {}) {
       })
     }
     if (path === '/api/company/reservations/' && route.request().method() === 'GET') {
-      if (failNextListRequest) {
-        failNextListRequest = false
+      if (listUnavailable) {
         return send({ detail: 'Privremena pogreška.', code: 'server_error', errors: null }, 500)
       }
       const list = (requestsByUser.get(sessionUserId) ?? []).filter(
         (item) => item.status === 'REQUESTED',
       )
-      return send({ count: list.length, next: null, previous: null, results: list })
+      const start = (Number(url.searchParams.get('page') ?? 1) - 1) * 20
+      if (start > 0 && start >= list.length) {
+        return send({ detail: 'Stranica ne postoji.', code: 'not_found', errors: null }, 404)
+      }
+      return send({
+        count: list.length,
+        next: null,
+        previous: null,
+        results: list.slice(start, start + 20),
+      })
     }
     const actionMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/(confirm|reject)\/$/)
     if (actionMatch && route.request().method() === 'POST') {
@@ -183,8 +191,8 @@ async function setup(t, options = {}) {
     setSessionUserId(id) {
       sessionUserId = id
     },
-    failNextListRequest() {
-      failNextListRequest = true
+    setListUnavailable(value) {
+      listUnavailable = value
     },
     conflictNextAction() {
       conflictNextAction = true
@@ -231,16 +239,26 @@ test('switching employee accounts closes the old company request dialog and clea
   assert.equal(await secondDialog.getByText('Jugo').count(), 0)
 })
 
+async function returnToRequests(app) {
+  const { page } = app
+  await page.getByRole('link', { name: 'Rezervacije', exact: true }).click()
+  await page.getByRole('heading', { name: 'Rezervacije tvrtke' }).waitFor()
+  app.setListUnavailable(true)
+  await page.getByRole('link', { name: 'Zahtjevi', exact: true }).click()
+  await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+}
+
 test('a successful confirmation is removed even when refreshing the stale list fails', async (t) => {
   const app = await setup(t)
   const { page } = app
   await page.goto('/tvrtka/zahtjevi')
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
-  app.failNextListRequest()
+  app.setListUnavailable(true)
   await row.getByRole('button', { name: 'Potvrdi' }).click()
   await page.getByRole('status').getByText('Zahtjev je potvrđen').waitFor()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  await returnToRequests(app)
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
 })
@@ -252,13 +270,14 @@ test('a status conflict hides the processed request even when refresh fails', as
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
   app.conflictNextAction()
-  app.failNextListRequest()
+  app.setListUnavailable(true)
   await row.getByRole('button', { name: 'Potvrdi' }).click()
   await page
     .getByRole('alert')
     .getByText(/Zahtjev više nije dostupan/)
     .waitFor()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  await returnToRequests(app)
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
 })
@@ -295,11 +314,12 @@ test('an empty request list still shows the background refresh error and retry b
   await page.goto('/tvrtka/zahtjevi')
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
 
-  app.failNextListRequest()
+  app.setListUnavailable(true)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   const error = page.getByText(/Osvježavanje nije uspjelo/)
   await error.waitFor()
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  app.setListUnavailable(false)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await error.waitFor({ state: 'hidden' })
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
@@ -315,11 +335,49 @@ test('a confirmation refreshes requests after navigating away while the action i
   await row.getByRole('button', { name: 'Potvrdi' }).click()
   await app.waitForAction()
 
-  await page.getByRole('link', { name: 'Rezervacije', exact: true }).click()
-  await page.getByRole('heading', { name: 'Rezervacije tvrtke' }).waitFor()
-  await page.getByRole('link', { name: 'Zahtjevi', exact: true }).click()
-  await page.getByRole('row', { name: /#451/ }).waitFor()
+  await returnToRequests(app)
+  assert.ok(await row.getByRole('button', { name: 'Potvrdi' }).isDisabled())
+  assert.ok(await row.getByRole('button', { name: 'Odbij' }).isDisabled())
+  app.setListUnavailable(false)
   app.releaseAction()
   await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
+})
+
+const twoPages = Array.from({ length: 21 }, (_, index) => ({ ...firstRequest, id: 451 + index }))
+
+test('the previous page stays reachable when refreshing the last processed row fails', async (t) => {
+  const app = await setup(t, { firstRequests: twoPages })
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi?page=2')
+  const row = page.getByRole('row', { name: /#471/ })
+  await row.waitFor()
+  app.setListUnavailable(true)
+  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  assert.equal(await row.count(), 0)
+  assert.equal(await page.getByText('Nema novih zahtjeva za rezervaciju').count(), 0)
+  const previous = page.getByRole('button', { name: 'Prethodna stranica' })
+  await previous.waitFor()
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.getByText('2 / 2', { exact: true }).waitFor()
+  await previous.waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  app.setListUnavailable(false)
+  await previous.press('Enter')
+  await page.getByText('Zahtjev #451', { exact: true }).waitFor()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  assert.equal(await page.getByRole('row', { name: /#/ }).count(), 20)
+  assert.equal(await previous.count(), 0)
+})
+
+test('a missing last page redirects to the first after the final request is rejected', async (t) => {
+  const { page } = await setup(t, { firstRequests: twoPages })
+  await page.goto('/tvrtka/zahtjevi?page=2')
+  await page.getByRole('row', { name: /#471/ }).getByRole('button', { name: 'Odbij' }).click()
+  await page.getByLabel('Razlog odbijanja').fill('Plovilo nije dostupno')
+  await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
+  await page.waitForURL('/tvrtka/zahtjevi')
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+  assert.equal(await page.getByRole('row', { name: /#471/ }).count(), 0)
 })

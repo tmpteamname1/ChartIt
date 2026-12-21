@@ -23,11 +23,17 @@ import {
   IconEye,
   IconX,
 } from '@tabler/icons-react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '../../auth/AuthContext'
-import { PAGE_SIZE } from '../../api/catalog'
+import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
   confirmReservation,
@@ -170,7 +176,7 @@ function RequestActions({
 type RequestListProps = {
   requests: CompanyReservation[]
   pendingId: number | undefined
-  isFetching: boolean
+  busy: boolean
   onView: (request: CompanyReservation) => void
   onConfirm: (request: CompanyReservation) => void
   onReject: (request: CompanyReservation) => void
@@ -179,7 +185,7 @@ type RequestListProps = {
 function RequestsTable({
   requests,
   pendingId,
-  isFetching,
+  busy,
   onView,
   onConfirm,
   onReject,
@@ -211,7 +217,7 @@ function RequestsTable({
             </Table.Td>
             <Table.Td>
               <RequestActions
-                busy={pendingId !== undefined || isFetching}
+                busy={busy}
                 pending={pendingId === request.id}
                 onView={() => onView(request)}
                 onConfirm={() => onConfirm(request)}
@@ -228,7 +234,7 @@ function RequestsTable({
 function RequestCards({
   requests,
   pendingId,
-  isFetching,
+  busy,
   onView,
   onConfirm,
   onReject,
@@ -257,7 +263,7 @@ function RequestCards({
               <Text>{formatDateRange(request.start_date, request.end_date)}</Text>
             </Group>
             <RequestActions
-              busy={pendingId !== undefined || isFetching}
+              busy={busy}
               pending={pendingId === request.id}
               onView={() => onView(request)}
               onConfirm={() => onConfirm(request)}
@@ -272,14 +278,13 @@ function RequestCards({
 
 export default function RequestsPage() {
   const { user } = useAuth()
-  return <RequestsPageContent key={user?.id ?? 'anonymous'} />
+  return user && <RequestsPageContent key={user.id} userId={user.id} />
 }
 
-function RequestsPageContent() {
+function RequestsPageContent({ userId }: { userId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const [viewing, setViewing] = useState<CompanyReservation | null>(null)
   const [rejecting, setRejecting] = useState<CompanyReservation | null>(null)
-  const [processedIds, setProcessedIds] = useState<Set<number>>(() => new Set())
   const [reason, setReason] = useState('')
   const [success, setSuccess] = useState<{
     kind: 'confirmed' | 'rejected'
@@ -296,7 +301,25 @@ function RequestsPageContent() {
     retry: false,
   })
 
+  function removeProcessedRequest(id: number) {
+    // A GET started before the decision must not put the request back on a cached page.
+    const lists = { queryKey: reservationKeys.companyLists({ status: 'REQUESTED' }) }
+    void queryClient.cancelQueries(lists)
+    queryClient.setQueriesData<Paginated<CompanyReservation>>(lists, (current) => {
+      if (!current?.results.some((request) => request.id === id)) return undefined
+      return {
+        ...current,
+        count: current.count - 1,
+        results: current.results.filter((request) => request.id !== id),
+      }
+    })
+  }
+
+  const mutationKey = reservationKeys.requestDecision(userId)
+  const decisionPending = useIsMutating({ mutationKey }) > 0
   const action = useMutation({
+    mutationKey,
+    gcTime: 0,
     mutationFn: async ({
       id,
       kind,
@@ -309,12 +332,12 @@ function RequestsPageContent() {
     networkMode: 'always',
     retry: false,
     onSuccess: (reservation, variables) => {
-      setProcessedIds((current) => new Set(current).add(variables.id))
+      removeProcessedRequest(variables.id)
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
       if (error instanceof ApiError && error.code === 'invalid_status_transition') {
-        setProcessedIds((current) => new Set(current).add(variables.id))
+        removeProcessedRequest(variables.id)
         setConflict(true)
         setRejecting(null)
         void queryClient.invalidateQueries({ queryKey: reservationKeys.company() })
@@ -362,10 +385,11 @@ function RequestsPageContent() {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const requests = (requestsQuery.data?.results ?? []).filter(
-    (request) => !processedIds.has(request.id),
-  )
-  const pageCount = Math.ceil((requestsQuery.data?.count ?? 0) / PAGE_SIZE)
+  const requests = requestsQuery.data?.results ?? []
+  const count = requestsQuery.data?.count ?? 0
+  // Keep the way back until the server confirms the last page is gone (404).
+  const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
+  const busy = decisionPending || requestsQuery.isFetching
   const pendingId = action.isPending ? action.variables?.id : undefined
 
   return (
@@ -429,7 +453,7 @@ function RequestsPageContent() {
         <Stack>
           {requestsQuery.isError && requestsQuery.data && (
             <Alert color="orange" role="status">
-              Osvježavanje nije uspjelo. Prikazani su posljednji učitani zahtjevi.
+              Osvježavanje nije uspjelo. Popis možda nije ažuran.
               <Button
                 variant="subtle"
                 size="compact-sm"
@@ -440,13 +464,14 @@ function RequestsPageContent() {
               </Button>
             </Alert>
           )}
-          {requests.length === 0 ? (
+          {count === 0 && (
             <EmptyState
               icon={<IconCalendarEvent />}
               title="Nema novih zahtjeva za rezervaciju"
               description="Novi zahtjevi vaših korisnika pojavit će se ovdje."
             />
-          ) : (
+          )}
+          {requests.length > 0 && (
             <>
               {requestsQuery.isFetching && requestsQuery.isPlaceholderData && (
                 <Group gap="xs" c="dimmed" role="status">
@@ -458,7 +483,7 @@ function RequestsPageContent() {
                 <RequestsTable
                   requests={requests}
                   pendingId={pendingId}
-                  isFetching={requestsQuery.isFetching}
+                  busy={busy}
                   onView={setViewing}
                   onConfirm={startConfirm}
                   onReject={startReject}
@@ -466,7 +491,7 @@ function RequestsPageContent() {
                 <RequestCards
                   requests={requests}
                   pendingId={pendingId}
-                  isFetching={requestsQuery.isFetching}
+                  busy={busy}
                   onView={setViewing}
                   onConfirm={startConfirm}
                   onReject={startReject}
@@ -474,11 +499,12 @@ function RequestsPageContent() {
               </div>
             </>
           )}
-          {requests.length > 0 && pageCount > 1 && (
+          {pageCount > 1 && (
             <Pagination
               role="navigation"
               aria-label="Stranice zahtjeva za rezervaciju"
               layout="responsive"
+              formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
               size="xl"
               total={pageCount}
               value={page}
@@ -487,9 +513,6 @@ function RequestsPageContent() {
                 window.scrollTo({ top: 0 })
               }}
               getItemProps={(pageNumber) => ({ 'aria-label': `Stranica ${pageNumber}` })}
-              getControlProps={(control) => ({
-                'aria-label': control === 'previous' ? 'Prethodna stranica' : 'Sljedeća stranica',
-              })}
             />
           )}
           {requests.length > 0 && (
