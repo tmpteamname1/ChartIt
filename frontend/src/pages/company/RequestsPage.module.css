@@ -1,0 +1,52 @@
+.actions,
+.previewActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mantine-spacing-xs);
+}
+
+.actions > button,
+.previewActions > button {
+  padding-inline: var(--mantine-spacing-xs);
+}
+
+.actions > :first-child,
+.previewActions > :first-child {
+  grid-column: 1 / -1;
+}
+
+.actionCell {
+  width: 15rem;
+}
+
+.dialogTitle {
+  font-size: var(--mantine-font-size-lg);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.rejectBody {
+  --mantine-color-error: var(--mantine-color-red-9);
+}
+
+.success {
+  color: var(--mantine-color-teal-9);
+}
+
+@media (min-width: 48em) {
+  .previewActions {
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+
+@media (min-width: 75em) {
+  .actionCell {
+    width: 20rem;
+  }
+
+  .actions {
+    display: flex;
+    justify-content: center;
+  }
+}
