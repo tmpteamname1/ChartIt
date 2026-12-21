@@ -277,7 +277,8 @@ EMAIL_BACKEND = env('EMAIL_BACKEND', default='django.core.mail.backends.console.
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='ChartIt <noreply@localhost>')
 ANYMAIL = {
     'BREVO_API_KEY': env('BREVO_API_KEY', default=''),
-    'REQUESTS_TIMEOUT': 10,  # seconds; the request waits for the provider (4.7)
+    # Requests timeout: 10 s to connect and 10 s between received bytes, not for the whole call.
+    'REQUESTS_TIMEOUT': 10,
 }
 # Public address of the app, used for links in e-mails (/moje-rezervacije/<id>).
 SITE_URL = env('SITE_URL', default='http://localhost:5173')

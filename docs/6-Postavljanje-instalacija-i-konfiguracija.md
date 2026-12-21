@@ -466,7 +466,7 @@ Odabran je Brevo jer je dnevna kvota višestruko veća od očekivanog prometa, a
 | Svojstvo | Vrijednost |
 | --- | --- |
 | Poruke | potvrda (pri potvrdi zahtjeva i pri stvaranju rezervacije u panelu), odbijanje, otkazivanje (s naznakom je li otkazao korisnik ili tvrtka); tekstni oblik, na hrvatskom, s poveznicom na `/moje-rezervacije/<id>` |
-| Vrijeme čekanja | `ANYMAIL['REQUESTS_TIMEOUT'] = 10` s; zahtjev korisnika čeka na pružatelja najviše toliko |
+| Vrijeme čekanja | `ANYMAIL['REQUESTS_TIMEOUT'] = 10`: biblioteka Requests čeka 10 s na uspostavu veze i 10 s između primitaka podataka, pa cijeli poziv može trajati i dulje ([Requests – Timeouts](https://requests.readthedocs.io/en/latest/user/advanced/#timeouts)); zahtjev korisnika za to vrijeme čeka |
 | Lokalno | konzolni backend: poruka se ispisuje u zapisima backenda (`docker compose logs backend`), račun kod pružatelja nije potreban |
 | Testovi | Django automatski koristi memorijski backend (`django.core.mail.outbox`) |
 | Ponovni pokušaji | nema; neuspjela poruka se ne šalje ponovno (4.7) |
