@@ -1,0 +1,11 @@
+{% autoescape off %}Poštovani,
+
+vaš zahtjev za rezervaciju plovila {{ vessel.name }} je odbijen.
+
+Termin: od {{ reservation.start_date|date:"j. n. Y." }} do {{ reservation.end_date|date:"j. n. Y." }} (dan povratka)
+Razlog: {{ reservation.status_note }}
+
+Detalji rezervacije: {{ link }}
+
+ChartIt
+{% endautoescape %}

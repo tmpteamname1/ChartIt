@@ -269,6 +269,20 @@ FRONTEND_URL = env('FRONTEND_URL', default='')
 # Open-Meteo needs no key; the URL is configurable only to swap the provider or in tests.
 WEATHER_API_URL = env('WEATHER_API_URL', default='https://api.open-meteo.com/v1/forecast')
 
+# E-mail notifications about reservations (F-07, #160, docs chapter 6, "Slanje e-pošte").
+# The console backend prints messages locally; tests use the memory backend automatically.
+# Render's free plan blocks SMTP ports, so production uses Brevo's HTTP API:
+# EMAIL_BACKEND=anymail.backends.brevo.EmailBackend with BREVO_API_KEY.
+EMAIL_BACKEND = env('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='ChartIt <noreply@localhost>')
+ANYMAIL = {
+    'BREVO_API_KEY': env('BREVO_API_KEY', default=''),
+    # Requests timeout: 10 s to connect and 10 s between received bytes, not for the whole call.
+    'REQUESTS_TIMEOUT': 10,
+}
+# Public address of the app, used for links in e-mails (/moje-rezervacije/<id>).
+SITE_URL = env('SITE_URL', default='http://localhost:5173')
+
 ACCOUNT_LOGIN_METHODS = {'email'}
 ACCOUNT_SIGNUP_FIELDS = ['email*']
 # Local signup is closed, accounts are created only through Google (F-18, ADR-06).
