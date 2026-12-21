@@ -50,6 +50,9 @@
   margin: 0;
   font-weight: 600;
 }
+.serviceInput:enabled {
+  cursor: pointer;
+}
 .service {
   display: flex;
   align-items: center;
@@ -72,8 +75,25 @@
 }
 .media .expand {
   position: absolute;
-  right: var(--mantine-spacing-sm);
-  bottom: var(--mantine-spacing-sm);
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: var(--mantine-spacing-sm);
+  cursor: zoom-in;
+}
+.expand svg {
+  background: var(--mantine-color-dark-7);
+  color: white;
+  padding: 10px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--mantine-radius-sm);
+}
+.media .expand:focus-visible {
+  outline: 3px solid white;
+  outline-offset: -6px;
+  box-shadow: inset 0 0 0 7px var(--mantine-color-blue-9);
 }
 .media:not(:has(img)) .expand {
   display: none;

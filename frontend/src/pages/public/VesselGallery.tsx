@@ -58,15 +58,13 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
       <div className={styles.media}>
         <VesselImage key={photo?.image} src={photo?.image ?? null} name={vessel.name} />
         {photo && (
-          <ActionIcon
+          <UnstyledButton
             className={styles.expand}
-            color="dark"
-            size={44}
             aria-label="Prikaži cijelu fotografiju"
             onClick={() => setOpened(true)}
           >
             <IconMaximize aria-hidden />
-          </ActionIcon>
+          </UnstyledButton>
         )}
       </div>
       {controls}

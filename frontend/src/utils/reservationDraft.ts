@@ -37,10 +37,17 @@ export function parseReservationDraft(value: unknown, today?: string): Reservati
   ) {
     return null
   }
-  const validServices = [
-    ...new Set(services.filter((id): id is number => Number.isSafeInteger(id) && id > 0)),
+  return { start_date, end_date, services: validServices(services) }
+}
+
+function validServices(services: unknown[]) {
+  return [
+    ...new Set(
+      services.filter(
+        (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0,
+      ),
+    ),
   ]
-  return { start_date, end_date, services: validServices }
 }
 
 export function readReservationDraft(vesselId: number, today?: string): ReservationDraft | null {
@@ -92,5 +99,15 @@ export function readHistoryReservationDraft(
   const entry = (state as { reservationDraft?: unknown }).reservationDraft
   if (!entry || typeof entry !== 'object') return null
   if ((entry as { vessel?: unknown }).vessel !== vesselId) return null
+  // On the details page the user may still be choosing dates.
+  const { start_date, end_date, services } = entry as Partial<ReservationDraft>
+  if (
+    end_date === '' &&
+    Array.isArray(services) &&
+    (start_date === '' ||
+      (typeof start_date === 'string' && formatDate(start_date) && (!today || start_date >= today)))
+  ) {
+    return { start_date, end_date, services: validServices(services) }
+  }
   return parseReservationDraft(entry, today)
 }

@@ -174,13 +174,31 @@ function CompanyPage() {
               E-pošta
             </Text>
             <Text component="dd" m={0}>
-              <Anchor href={`mailto:${company.email}`}>{company.email}</Anchor>
+              <Anchor
+                w="fit-content"
+                maw="100%"
+                display="flex"
+                mih={44}
+                style={{ alignItems: 'center' }}
+                href={`mailto:${company.email}`}
+              >
+                {company.email}
+              </Anchor>
             </Text>
             <Text component="dt" c="dimmed">
               Telefon
             </Text>
             <Text component="dd" m={0}>
-              <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
+              <Anchor
+                w="fit-content"
+                maw="100%"
+                display="flex"
+                mih={44}
+                style={{ alignItems: 'center' }}
+                href={`tel:${company.phone}`}
+              >
+                {company.phone}
+              </Anchor>
             </Text>
           </Paper>
         </Stack>

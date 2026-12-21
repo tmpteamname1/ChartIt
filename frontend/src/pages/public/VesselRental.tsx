@@ -86,7 +86,8 @@ export function VesselRental({
   const { online } = useNetwork()
   const { status, user } = useAuth()
   const navigate = useNavigate()
-  const { state } = useLocation()
+  const { state, key } = useLocation()
+  const servicesHeading = useRef<HTMLHeadingElement>(null)
   const [params] = useSearchParams()
   const today = todayInZagreb()
   const [initialDraft] = useState(() => {
@@ -101,6 +102,13 @@ export function VesselRental({
   })
   const [period, setPeriod] = useState(initialDraft.period)
   const [ids, setIds] = useState<number[]>(initialDraft.services)
+  // Keep edits on this history entry only, even before the request form is opened.
+  useEffect(() => {
+    if (period === initialDraft.period && ids === initialDraft.services) return
+    if ((window.history.state?.key ?? 'default') !== key) return
+    saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids })
+  }, [period, ids, initialDraft, vesselId, key])
+
   const [serviceWarning, setServiceWarning] = useState('')
   const [storageError, setStorageError] = useState(false)
   const lastServiceError = useRef('')
@@ -191,6 +199,16 @@ export function VesselRental({
           <Title ref={headingRef} order={2} tabIndex={-1} className={styles.rentalHeading}>
             Termin najma
           </Title>
+          <Button
+            hiddenFrom="md"
+            variant="light"
+            onClick={() => {
+              servicesHeading.current?.focus({ preventScroll: true })
+              servicesHeading.current?.scrollIntoView()
+            }}
+          >
+            Na usluge i cijenu
+          </Button>
           {offline && (
             <Alert role="status" color="yellow">
               Nema internetske veze. Nakon ponovnog spajanja provjerit ćemo termin i cijenu.
@@ -241,7 +259,9 @@ export function VesselRental({
         </Stack>
         <Divider />
         <Stack gap="xs">
-          <Title order={2}>Dodatne usluge</Title>
+          <Title ref={servicesHeading} tabIndex={-1} className={styles.rentalHeading} order={2}>
+            Dodatne usluge
+          </Title>
           {(serviceError || serviceWarning) && (
             <Text role="alert" c="red.8">
               {serviceError || serviceWarning}
@@ -277,7 +297,7 @@ export function VesselRental({
               {services.data.map((service) => (
                 <Checkbox
                   key={service.id}
-                  classNames={{ label: styles.service }}
+                  classNames={{ input: styles.serviceInput, label: styles.service }}
                   styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
                   checked={ids.includes(service.id)}
                   label={

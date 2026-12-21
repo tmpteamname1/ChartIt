@@ -53,10 +53,24 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
         <Paper withBorder p="md">
           <Stack gap={4}>
             <Text fw={600}>{company.name}</Text>
-            <Anchor w="fit-content" maw="100%" href={`mailto:${company.email}`}>
+            <Anchor
+              w="fit-content"
+              maw="100%"
+              display="flex"
+              mih={44}
+              style={{ alignItems: 'center' }}
+              href={`mailto:${company.email}`}
+            >
               {company.email}
             </Anchor>
-            <Anchor w="fit-content" maw="100%" href={`tel:${company.phone}`}>
+            <Anchor
+              w="fit-content"
+              maw="100%"
+              display="flex"
+              mih={44}
+              style={{ alignItems: 'center' }}
+              href={`tel:${company.phone}`}
+            >
               {company.phone}
             </Anchor>
             <Anchor w="fit-content" component={Link} to={`/tvrtke/${company.id}`} py="xs">

@@ -479,8 +479,14 @@ for (const width of [320, 375, 1280]) {
     await day(p, 13).click()
     await total(p)
     assert.equal(await returnOnly.count(), 0)
-    await p.getByText(service.name, { exact: true }).click()
+    const checkbox = p.getByRole('checkbox')
+    const label = p.getByText(service.name, { exact: true })
+    const cursor = (el) => getComputedStyle(el).cursor
+    assert.equal(await checkbox.evaluate(cursor), 'pointer')
+    assert.equal(await label.evaluate(cursor), 'pointer')
+    await label.click()
     await p.getByText(/185,00/).waitFor()
+    assert.equal(await checkbox.evaluate(cursor), 'pointer')
     const next = button(p, 'Sljedeći mjesec')
     const first = width === 320 ? pickup : next
     const second = width === 320 ? dropoff : day(p, 12)
@@ -962,4 +968,37 @@ test('a different quoted rate is highlighted and large values fit on mobile', as
   assert(await p.getByText('Oprema nije navedena.').isVisible())
   assert(await p.getByText('Opis nije dostupan.').isVisible())
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+})
+
+test('company visits restore edited dates and services only for the current details entry', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto(detail + dates)
+  await day(p, 17).click()
+  const profile = p.getByRole('link', { name: /Podaci o tvrtki/ })
+  await profile.click()
+  await p.getByRole('button', { name: /Natrag/ }).click()
+  assert.match(await button(p, /Datum preuzimanja/).innerText(), /17/)
+  await day(p, 18).click()
+  await button(p, 'Na usluge i cijenu').click()
+  assert(
+    await p
+      .getByRole('heading', { name: 'Dodatne usluge' })
+      .evaluate((el) => document.activeElement === el && el.getBoundingClientRect().top >= 60),
+  )
+  await p.getByRole('checkbox').check()
+  await p.getByText(/185,00/).waitFor()
+  await p.getByRole('link', { name: 'Tvrtka 5' }).click()
+  await p.getByRole('heading', { name: 'Osnovni podaci' }).waitFor()
+  for (const name of ['5@example.com', '12345']) {
+    assert((await p.getByRole('link', { name }).boundingBox()).height >= 44)
+  }
+  await p.goBack()
+  await p.getByText(/185,00/).waitFor()
+  assert(await p.getByRole('checkbox').isChecked())
+  assert.match(await button(p, /Datum povrata/).innerText(), /18/)
+  await p.goto('/' + dates)
+  await p.getByRole('link', { name: 'Plovilo 5' }).click()
+  await total(p)
+  assert(!(await p.getByRole('checkbox').isChecked()))
 })
