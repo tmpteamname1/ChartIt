@@ -124,6 +124,10 @@ function isMissing(error: unknown) {
   return error instanceof ApiError && error.status === 404
 }
 
+function isUnknownOutcome(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500
+}
+
 function useSubmitReservation(id: number, clearPeriod: () => void) {
   const client = useQueryClient()
   return useMutation({
@@ -133,10 +137,12 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
     networkMode: 'always',
     onSuccess: () => invalidateBooking(client, id),
     onError: (error) => {
-      if (!(error instanceof ApiError)) return
-      if (error.code === 'price_changed') {
+      if (isUnknownOutcome(error)) {
+        // The server may have saved the request before the response was lost.
+        invalidateBooking(client, id)
+      } else if (error instanceof ApiError && error.code === 'price_changed') {
         void client.invalidateQueries({ queryKey: reservationKeys.quotes(id) })
-      } else if (error.code === 'period_unavailable') {
+      } else if (error instanceof ApiError && error.code === 'period_unavailable') {
         clearPeriod()
         void client.invalidateQueries({ queryKey: reservationKeys.quotes(id), refetchType: 'none' })
         void client.invalidateQueries({ queryKey: reservationKeys.busyPeriods(id) })
@@ -308,8 +314,13 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
         ? quote.data.total
         : null
   const showBreakdown = available && !changed && total === quote.data.total
-  const canSubmit = available && !!total && validPeople && !submit.isPending
-  const uncertain = submit.isError && (!error || error.status >= 500)
+  const uncertain = submit.isError && isUnknownOutcome(submit.error)
+  const canSubmit = available && !!total && validPeople && !submit.isPending && !uncertain
+
+  function resetSubmissionError() {
+    // Editing the form cannot resolve a request whose outcome is still unknown.
+    if (!uncertain) submit.reset()
+  }
 
   function send() {
     if (!canSubmit || !total || sending.current) return
@@ -374,7 +385,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                     startError={fields?.start_date?.join(' ')}
                     endError={fields?.end_date?.join(' ')}
                     onChange={(next) => {
-                      submit.reset()
+                      resetSubmissionError()
                       setMinSummaryHeight(0)
                       setPeriod(next)
                     }}
@@ -439,7 +450,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                   aria-invalid={!!peopleError}
                   onChange={(event) => {
                     // Passenger count does not affect the quote or the pending price confirmation.
-                    if (!overlap && !changed) submit.reset()
+                    if (!overlap && !changed) resetSubmissionError()
                     setPeople(event.currentTarget.value)
                   }}
                 />
@@ -464,7 +475,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                           stalePrices || changed || (submit.isPending && !showBreakdown)
                         }
                         onChange={(next) => {
-                          if (!overlap) submit.reset()
+                          if (!overlap) resetSubmissionError()
                           // Keep the viewport anchored when removing rows at the bottom of the page.
                           const rect = summary.current?.getBoundingClientRect()
                           if (rect) {
@@ -490,7 +501,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                           className={styles.remove}
                           mih={44}
                           onClick={() => {
-                            if (!overlap) submit.reset()
+                            if (!overlap) resetSubmissionError()
                             setIds(
                               ids.filter((key) =>
                                 services.data.some((service) => service.id === key),
@@ -524,7 +535,7 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
             <Alert color="red" role="alert" tabIndex={-1} data-feedback>
               <Stack gap="xs" align="start">
                 Nije poznato je li zahtjev spremljen. Prije ponovnog slanja provjerite Moje
-                rezervacije.
+                rezervacije. Ako zahtjeva nema na popisu, otvorite novi obrazac na stranici plovila.
                 <Button component={Link} to="/moje-rezervacije" variant="subtle" mih={44}>
                   Moje rezervacije
                 </Button>

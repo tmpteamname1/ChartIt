@@ -113,8 +113,12 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   await dialog.getByText('Rezervacija #829').waitFor()
   await dialog.getByText('Adria 38').waitFor()
   for (const name of ['Zadrži rezervaciju', 'Da, otkaži']) {
-    const box = await button(p, name).boundingBox()
-    assert(box.width >= 44 && box.height >= 44)
+    // The opening animation scales the dialog, but does not change the button layout.
+    const [width, height] = await button(p, name).evaluate((el) => [
+      el.offsetWidth,
+      el.offsetHeight,
+    ])
+    assert(width >= 44 && height >= 44)
   }
   await dialog.getByText(/12\..*15\./).waitFor()
   await p.waitForFunction(() => document.activeElement.textContent === 'Zadrži rezervaciju')
@@ -179,14 +183,12 @@ test('a failed cancellation refreshes the status and requires a new confirmation
   await open(p).scrollIntoViewIfNeeded()
   await open(p).click()
   await button(p, 'Da, otkaži').click()
-  const feedback = p.getByRole('alert').filter({ hasText: /Otkazivanje nije potvrđeno/ })
+  await p.getByRole('dialog').waitFor({ state: 'hidden' })
+  const feedback = p
+    .locator(':focus')
+    .getByRole('alert')
+    .filter({ hasText: /Otkazivanje nije potvrđeno/ })
   await feedback.waitFor()
-  await p.waitForTimeout(50)
-  assert(
-    await feedback.evaluate(
-      (el) => document.activeElement !== null && document.activeElement.contains(el),
-    ),
-  )
   const box = await feedback.boundingBox()
   assert(box.y >= 0 && box.y + box.height <= 340)
   await open(p).click()

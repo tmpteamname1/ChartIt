@@ -506,10 +506,15 @@ test('missing vessel and invalid route never open a form', async (t) => {
 
 for (const failure of ['network', 'server']) {
   test(
-    'uncertain ' + failure + ' result points to reservations without automatic retries',
+    'uncertain ' + failure + ' result requires checking reservations even after editing the form',
     async (t) => {
       let calls = 0
+      let checksAfterSubmission = 0
       const p = await customer(t, {
+        [busy]: (send) => {
+          if (calls > 0) checksAfterSubmission++
+          return send([])
+        },
         [post]: (send, _, route) => {
           calls++
           return failure === 'network' ? route.abort() : send({}, 500)
@@ -518,8 +523,15 @@ for (const failure of ['network', 'server']) {
       await restore(p)
       await action(p).click()
       const alert = p.getByRole('alert').filter({ hasText: 'Prije ponovnog slanja' })
-      await alert.waitFor()
-      assert(await alert.evaluate((el) => el === document.activeElement))
+      await alert.and(p.locator(':focus')).waitFor()
+      assert(await action(p).isDisabled())
+      await people(p).fill('3')
+      await people(p).press('Enter')
+      await cleaning(p).uncheck()
+      await total(p, '150,00')
+      assert.equal(checksAfterSubmission, 1)
+      assert(await action(p).isDisabled())
+      assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
       await alert.getByRole('link', { name: 'Moje rezervacije' }).click()
       assert.equal(calls, 1)
     },
