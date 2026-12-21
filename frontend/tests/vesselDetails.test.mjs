@@ -18,7 +18,7 @@ const searchDetail = detail + '?from=search'
 const portTile = 'https://tile.openstreetmap.org/13/4470/2994.png'
 const mapStyles = /\/(?:PortMapView|leaflet)-[^/]+\.css$/
 const back = (page) => page.getByRole('link', { name: /Natrag na rezultate/ })
-const total = (page) => page.getByText('Procjena ukupno').waitFor()
+const total = (page) => page.getByText('Ukupno').waitFor()
 const refresh = (page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
 
 test('history traversal never mixes two vessels with no search dates', async (t) => {
@@ -135,7 +135,7 @@ test('failed map module import recovers on retry and does not poison other vesse
   await p2.goto(detail + dates)
   await message2.waitFor()
   await p2.unroute('**/PortMapView*.js', blockChunk)
-  await p2.getByRole('link', { name: '‹ Na pretragu' }).click()
+  await p2.getByRole('link', { name: 'Na pretragu' }).click()
   await p2.getByRole('link', { name: /Plovilo 6/ }).click()
   await p2.locator('.leaflet-tile-loaded').first().waitFor()
   assert.equal(await message2.count(), 0)
@@ -155,7 +155,7 @@ for (const recovery of ['retry', 'another vessel']) {
       if (recovery === 'retry') {
         await button(p, 'Pokušaj ponovno').click()
       } else {
-        await p.getByRole('link', { name: '‹ Na pretragu' }).click()
+        await p.getByRole('link', { name: 'Na pretragu' }).click()
         await p.getByRole('link', { name: /Plovilo 6/ }).click()
       }
 
@@ -776,7 +776,7 @@ test('failed service lookup protects saved services on Back until retried or cle
   await p.goBack()
   await p.waitForURL(origin + detail)
   await button(p, 'Pokušaj ponovno').waitFor()
-  assert.equal(await p.getByText('Procjena ukupno').count(), 0)
+  assert.equal(await p.getByText('Ukupno').count(), 0)
   assert(await action(p).isDisabled())
   assert.deepEqual(
     JSON.parse(await p.evaluate(() => sessionStorage.getItem('chartit:reservation:5'))),
@@ -957,7 +957,7 @@ test('lost connection and delayed busy periods never leave a stale price or conf
   const blocked = async () => {
     assert(await action(p).isDisabled())
     assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
-    assert.equal(await p.getByText('Procjena ukupno').count(), 0)
+    assert.equal(await p.getByText('Ukupno').count(), 0)
     assert(await p.getByRole('checkbox').isChecked())
   }
   hold = true

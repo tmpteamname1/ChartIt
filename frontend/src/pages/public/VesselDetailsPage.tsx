@@ -12,7 +12,12 @@ import {
   Title,
 } from '@mantine/core'
 import {
+  IconBed,
   IconBuilding,
+  IconChevronLeft,
+  IconRulerMeasure,
+  IconSailboat,
+  IconUsers,
   IconMail,
   IconPhone,
   IconChevronRight,
@@ -46,23 +51,42 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
           Karakteristike
         </Title>
         <dl className={styles.specifications}>
-          <dt>Kategorija</dt>
+          <dt>
+            <IconSailboat size={18} aria-hidden />
+            Kategorija
+          </dt>
           <dd>{vessel.category.name}</dd>
-          <dt>Godina proizvodnje</dt>
+          <dt>
+            <IconCalendarEvent size={18} aria-hidden />
+            Godina proizvodnje
+          </dt>
           <dd>{vessel.year_built}.</dd>
-          <dt>Duljina</dt>
+          <dt>
+            <IconRulerMeasure size={18} aria-hidden />
+            Duljina
+          </dt>
           <dd>{Number(vessel.length_m).toLocaleString('hr-HR', { maximumFractionDigits: 2 })} m</dd>
-          <dt>Kapacitet</dt>
+          <dt>
+            <IconUsers size={18} aria-hidden />
+            Kapacitet
+          </dt>
           <dd>{formatCapacity(vessel.max_people)}</dd>
-          <dt>Kabine</dt>
+          <dt>
+            <IconBed size={18} aria-hidden />
+            Kabine
+          </dt>
           <dd>{vessel.cabins}</dd>
         </dl>
       </Paper>
       <Stack gap="xs">
         <Title order={2}>Oprema</Title>
-        <Text style={{ whiteSpace: 'pre-line' }}>
-          {vessel.equipment.trim() || 'Oprema nije navedena.'}
-        </Text>
+        {vessel.equipment.trim() ? (
+          <Text style={{ whiteSpace: 'pre-line' }}>{vessel.equipment.trim()}</Text>
+        ) : (
+          <Text size="sm" c="dimmed">
+            Oprema nije navedena.
+          </Text>
+        )}
         <Title order={2} mt="sm">
           Opis
         </Title>
@@ -186,7 +210,10 @@ function VesselDetailsPage() {
             w="fit-content"
             mih={44}
           >
-            ‹ Natrag na tvrtku
+            <Group gap={4}>
+              <IconChevronLeft size={17} aria-hidden />
+              Natrag na tvrtku
+            </Group>
           </Anchor>
         ) : (
           <Anchor
@@ -199,7 +226,10 @@ function VesselDetailsPage() {
             w="fit-content"
             mih={44}
           >
-            {fromSearch ? '‹ Natrag na rezultate' : '‹ Na pretragu'}
+            <Group gap={4}>
+              <IconChevronLeft size={17} aria-hidden />
+              {fromSearch ? 'Natrag na rezultate' : 'Na pretragu'}
+            </Group>
           </Anchor>
         )}
         {missing ? (

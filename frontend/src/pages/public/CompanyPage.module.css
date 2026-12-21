@@ -1,7 +1,12 @@
+@media (max-width: 47.99em) {
+  .profile {
+    gap: var(--mantine-spacing-lg);
+  }
+}
 .details {
   display: grid;
   margin: 0;
-  gap: var(--mantine-spacing-md);
+  gap: var(--mantine-spacing-xs);
 }
 .details > div {
   min-width: 0;
@@ -31,10 +36,11 @@
 }
 .details > div + div {
   border-top: 1px solid var(--mantine-color-default-border);
-  padding-top: var(--mantine-spacing-md);
+  padding-top: var(--mantine-spacing-xs);
 }
 @media (min-width: 48em) {
   .details {
+    gap: var(--mantine-spacing-md);
     grid-template-columns: 1fr 1.25fr 0.9fr;
   }
   .details > div + div {

@@ -30,7 +30,7 @@ import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
 
-const profileLayout = { size: 'xl', maw: 1180, px: 0, py: 'md' } as const
+const profileLayout = { size: 'xl', maw: 1180, px: 0, py: { base: 0, sm: 'md' } } as const
 
 const pluralRules = new Intl.PluralRules('hr-HR')
 
@@ -189,7 +189,7 @@ function CompanyPage() {
 
   return (
     <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
-      <Stack gap="xl">
+      <Stack gap="xl" className={styles.profile}>
         <Stack gap="xs" align="start">
           <Anchor component="button" type="button" mih={44} onClick={goBack}>
             <Group gap={4}>

@@ -130,7 +130,7 @@ for (const failure of ['503', 'network']) {
       await page.goto(detail + dates)
       const block = weather(page)
       await block.getByRole('alert').getByText('Prognoza trenutačno nije dostupna.').waitFor()
-      await page.getByText('Procjena ukupno').waitFor()
+      await page.getByText('Ukupno').waitFor()
       assert(await action(page).isEnabled())
       assert(await day(page, 14).isEnabled())
       fail = false

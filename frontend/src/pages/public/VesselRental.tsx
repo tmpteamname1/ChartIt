@@ -46,7 +46,7 @@ function PriceEstimate({ quote, services }: { quote: Quote; services: VesselServ
       )}
       <Divider />
       <Group justify="space-between" fw={700} fz="lg" c="blue.9" aria-live="polite">
-        <span>Procjena ukupno</span>
+        <span>Ukupno</span>
         <span className={styles.price}>{formatPrice(quote.total)}</span>
       </Group>
       <Text c="dimmed" size="sm">

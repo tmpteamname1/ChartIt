@@ -88,7 +88,7 @@ test('only a complete period is applied, resets pagination and survives reload a
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
   assert.match(await end(p).innerText(), /17\. 6\. 2027\./)
   await card(p, 5).click()
-  await p.getByText('Procjena ukupno').waitFor()
+  await p.getByText('Ukupno').waitFor()
   assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), {
     ...expected,
     from: 'search',

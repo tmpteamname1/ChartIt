@@ -55,6 +55,17 @@
   gap: var(--mantine-spacing-xs);
   margin: 0;
 }
+.specifications dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+.specifications dt svg {
+  flex-shrink: 0;
+  color: var(--mantine-color-blue-7);
+}
 .specifications dd {
   margin: 0;
   font-weight: 600;
@@ -193,9 +204,6 @@
 }
 .preview img {
   object-fit: contain;
-}
-.specifications dt {
-  color: var(--mantine-color-dimmed);
 }
 .rental {
   padding: var(--mantine-spacing-lg);
