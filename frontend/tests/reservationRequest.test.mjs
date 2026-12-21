@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { action, button, dates, day, detail, service, setup, vessel } from './vesselBrowser.mjs'
 
+// Exercise the real login redirect with the test account picker in this build only.
+process.env.VITE_ENABLE_TEST_LOGIN = 'true'
+
 const path = detail + '/rezervacija'
 const post = '/api/reservation-requests/'
 const quote = '/api/reservation-quotes/'
@@ -123,7 +126,8 @@ for (const width of [375, 1280]) {
       await cleaning(p).uncheck()
       await p.getByText('Izračun iznosa…').waitFor()
       const during = await position()
-      assert(await p.getByText('Termin je dostupan.').isVisible())
+      assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+      await p.getByText('Provjera termina…').waitFor()
       assert(await action(p).isDisabled())
       refresh.resolve()
       await total(p, '150,00')
@@ -191,7 +195,8 @@ test('breakdown itemizes matching prices and uses the quote when the catalogue l
   await p.getByRole('checkbox', { name: /Ručnici/ }).uncheck()
   await refreshing
   await p.getByText('Izračun iznosa…').waitFor()
-  assert(await p.getByText('Termin je dostupan.').isVisible())
+  assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+  await p.getByText('Provjera termina…').waitFor()
   assert(await action(p).isDisabled())
   refresh.resolve()
   await total(p, '339,45')
@@ -339,6 +344,8 @@ test('each price change requires explicit approval, editing the selection discar
   await p.getByText(/Najam · 1 dan/).waitFor()
   await action(p).click()
   await total(p, '205,50')
+  const change = p.getByRole('alert').filter({ hasText: 'Cijena se promijenila' })
+  assert.match(await change.innerText(), /185,00.*205,50/s)
   assert.equal(await p.getByText(/Najam ·/).count(), 0)
   await people(p).press('Enter')
   assert.deepEqual(totals, ['185.00'])
@@ -348,6 +355,7 @@ test('each price change requires explicit approval, editing the selection discar
   assert.equal(await p.getByText(/Najam ·/).count(), 0)
   repeated.resolve()
   await total(p, '222,00')
+  assert.match(await change.innerText(), /205,50.*222,00/s)
   await cleaning(p).uncheck()
   await total(p, '150,00')
   await action(p).click()
@@ -427,6 +435,10 @@ test('server validation focuses the first invalid input and renders field and fo
   for (const message of ['Smanjite broj putnika.', 'Provjerite usluge.', 'Provjerite obrazac.'])
     await p.getByText(message).waitFor()
   assert(await people(p).evaluate((el) => el === document.activeElement))
+  assert.equal(
+    await cleaning(p).getAttribute('aria-describedby'),
+    await p.getByText('Provjerite usluge.').getAttribute('id'),
+  )
 })
 
 test('a failed service lookup keeps the draft until retry and unavailable services require review', async (t) => {
@@ -434,6 +446,7 @@ test('a failed service lookup keeps the draft until retry and unavailable servic
   const p = await customer(t, {
     '/api/vessels/5/services/': (send) => (failed ? send({}, 500) : send([service])),
   })
+  await p.setViewportSize({ width: 320, height: 640 })
   await restore(p, { ...draft, services: [1, 93] })
   assert(await action(p).isDisabled())
   failed = false
@@ -441,7 +454,12 @@ test('a failed service lookup keeps the draft until retry and unavailable servic
   await p.getByText(/Odabrana usluga više nije dostupna/).waitFor()
   assert(await action(p).isDisabled())
   assert(await cleaning(p).isChecked())
-  await button(p, 'Ukloni nedostupne usluge').click()
+  const remove = button(p, 'Ukloni nedostupne usluge')
+  const box = await remove.boundingBox()
+  assert(box.width >= 44 && box.height >= 44)
+  assert(await remove.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  await remove.click()
   await total(p, '185,00')
 })
 
@@ -500,3 +518,92 @@ for (const failure of ['network', 'server']) {
     },
   )
 }
+
+test('signing in from vessel details restores the dates and services and reaches the pending request', async (t) => {
+  let loggedIn = false
+  let body
+  const user = {
+    id: 862,
+    first_name: 'Eva',
+    last_name: 'Test',
+    email: 'eva@example.com',
+    role: 'KORISNIK',
+  }
+  const account = { username: 'eva', name: 'Eva Test', role: user.role }
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(user) : send({}, 401)),
+    '/api/auth/test-login/': (send, _, route) => {
+      if (route.request().method() === 'GET') return send([account])
+      loggedIn = true
+      return send(account)
+    },
+    [post]: (send, _, route) => {
+      body = route.request().postDataJSON()
+      return send({ ...saved, total_price: '185.00' }, 201)
+    },
+    '/api/my-reservations/': (send) =>
+      send({
+        results: [{ ...saved, total_price: '185.00' }],
+        count: 1,
+        next: null,
+        previous: null,
+      }),
+  })
+  await p.setViewportSize({ width: 375, height: 640 })
+  await p.goto(detail + dates)
+  await cleaning(p).check()
+  await p.getByText(/185,00/).waitFor()
+  await action(p).click()
+  await p.waitForURL('/prijava')
+  await p.getByPlaceholder('Testni korisnik').click()
+  await p.getByRole('option', { name: /Eva Test/ }).click()
+  await p.waitForURL(path)
+  await total(p, '185,00')
+  assert(await cleaning(p).isChecked())
+  await people(p).fill('3')
+  await action(p).click()
+  await p.getByRole('heading', { name: 'Zahtjev poslan' }).waitFor()
+  await p.getByText(/čeka odluku tvrtke/i).waitFor()
+  assert.deepEqual(body, { ...draft, vessel: 5, number_of_people: 3, expected_total: '185.00' })
+  await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).click()
+  await p.getByRole('article').getByText('Zahtjev', { exact: true }).waitFor()
+})
+
+test('offline and reconnecting hide the previous availability until the new quote arrives', async (t) => {
+  const refresh = Promise.withResolvers()
+  let reconnecting = false
+  const p = await customer(t, {
+    [quote]: async (send) => {
+      if (reconnecting) {
+        await refresh.promise
+        return send({ available: false })
+      }
+      return send({
+        days: 1,
+        available: true,
+        daily_price: '150.00',
+        services_total: '35.00',
+        total: '185.00',
+      })
+    },
+  })
+  await restore(p)
+  await total(p, '185,00')
+  await people(p).fill('3')
+  await p.context().setOffline(true)
+  await p.getByText(/Veza je prekinuta/).waitFor()
+  await p.getByText(/potrebna je internetska veza/).waitFor()
+  const available = p.getByText('Termin je dostupan.')
+  assert.equal(await available.count(), 0)
+  assert(await action(p).isDisabled())
+  reconnecting = true
+  await p.context().setOffline(false)
+  await p.getByText('Provjera termina…').waitFor()
+  assert.equal(await available.count(), 0)
+  assert(await action(p).isDisabled())
+  refresh.resolve()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert(await action(p).isDisabled())
+  assert(await cleaning(p).isChecked())
+  assert.equal(await people(p).inputValue(), '3')
+})

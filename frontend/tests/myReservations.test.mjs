@@ -89,6 +89,7 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   await card.getByRole('link').click()
   await open(p).waitFor()
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  await p.getByText('3 dana × 100,00 €').waitFor()
   const content = await p.getByRole('main').innerText()
   assert.doesNotMatch(content, /Cijena po danu|Datum izrade/)
   for (const value of [
@@ -109,7 +110,12 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   )
   await open(p).click()
   const dialog = p.getByRole('dialog')
+  await dialog.getByText('Rezervacija #829').waitFor()
   await dialog.getByText('Adria 38').waitFor()
+  for (const name of ['Zadrži rezervaciju', 'Da, otkaži']) {
+    const box = await button(p, name).boundingBox()
+    assert(box.width >= 44 && box.height >= 44)
+  }
   await dialog.getByText(/12\..*15\./).waitFor()
   await p.waitForFunction(() => document.activeElement.textContent === 'Zadrži rezervaciju')
   await p.keyboard.press('Enter')
@@ -122,7 +128,12 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   })
   await button(p, /Slanje zahtjeva/).waitFor()
   assert(await button(p, /Slanje zahtjeva/).isDisabled())
+  await p.setViewportSize({ width: 320, height: 340 })
   response.resolve()
+  const feedback = p.locator(':focus').getByText('Rezervacija je otkazana.')
+  await feedback.waitFor()
+  const box = await feedback.boundingBox()
+  assert(box.y >= 0 && box.y + box.height <= 340)
   await p.getByText('Otkazana', { exact: true }).waitFor()
   assert.equal(posts, 1)
   assert.equal(await open(p).count(), 0)
@@ -141,6 +152,7 @@ test('a concurrent rejection displays the server message and refetches the reser
     },
   })
   await p.goto(detail)
+  await p.getByText(/Zahtjev čeka odluku tvrtke/).waitFor()
   await open(p).click()
   await button(p, 'Da, otkaži').click()
   await p.getByText('Odbijena', { exact: true }).waitFor()
@@ -297,6 +309,38 @@ test('unavailable IDs, failed loads and empty data are distinct', async (t) => {
     await p.goto(path)
     await p.getByText('Traženi podaci nisu dostupni.').waitFor()
     assert.equal(await open(p).count(), 0)
+  }
+})
+
+test('all statuses and actions fit across breakpoints even with unbroken vessel names', async (t) => {
+  const labels = {
+    REQUESTED: 'Zahtjev',
+    CONFIRMED: 'Potvrđena',
+    REJECTED: 'Odbijena',
+    CANCELLED: 'Otkazana',
+    COMPLETED: 'Završeni najam',
+  }
+  const rows = Object.keys(labels).map((status, i) => ({
+    ...reservation,
+    status,
+    id: 1000000 + i,
+    vessel: { ...reservation.vessel, name: 'A'.repeat(80) },
+    total_price: '99999999.99',
+  }))
+  const p = await customer(t, { [api]: (send) => send(result(rows)) })
+  await p.goto(list)
+  for (const width of [320, 375, 767, 768, 820, 991, 992, 1280]) {
+    await p.setViewportSize({ width, height: 720 })
+    const entries = width < 768 ? p.getByRole('article') : p.locator('tbody tr')
+    for (const [i, label] of Object.values(labels).entries()) {
+      const row = entries.nth(i)
+      const badge = row.getByText(label, { exact: true })
+      await badge.waitFor()
+      assert(await badge.evaluate((el) => el.scrollWidth <= el.clientWidth), label)
+      const action = await row.getByRole('link').boundingBox()
+      assert(action.x + action.width <= width && action.height >= 44, String(width))
+    }
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width)
   }
 })
 

@@ -1,15 +1,11 @@
-import { Badge, Button, Divider, Group, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core'
+import { Button, Card, Divider, Group, Stack, Text, ThemeIcon, Title } from '@mantine/core'
 import { IconCalendarEvent, IconCheck, IconSailboat } from '@tabler/icons-react'
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
-import {
-  RESERVATION_STATUS_LABELS,
-  type MyReservation,
-  type Quote,
-  type VesselService,
-} from '../../api/reservations'
+import { type MyReservation, type Quote, type VesselService } from '../../api/reservations'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalAmount, rentalDays } from '../../utils/quote'
+import { ReservationBadge } from './ReservationBadge'
 import styles from './ReservationRequestPage.module.css'
 
 export function PriceBreakdown({
@@ -70,15 +66,17 @@ export function Confirmation({ reservation }: { reservation: MyReservation }) {
         <Title ref={title} tabIndex={-1}>
           Zahtjev poslan
         </Title>
-        <Badge size="lg" variant="light" tt="none">
-          Status: {RESERVATION_STATUS_LABELS[reservation.status]}
-        </Badge>
+        <ReservationBadge status={reservation.status} showLabel />
         <Text style={{ textWrap: 'balance' }}>
-          Tvrtka treba potvrditi rezervaciju. O odluci ćemo vas obavijestiti e-poštom.
+          Zahtjev čeka odluku tvrtke. Rezervacija vrijedi tek nakon potvrde. Odluku ćete primiti
+          e-poštom.
         </Text>
       </Stack>
-      <Paper withBorder p="md" w="100%">
+      <Card w="100%">
         <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            Zahtjev #{reservation.id}
+          </Text>
           <Group wrap="nowrap" gap="xs" fw={600}>
             <IconSailboat className={styles.icon} aria-hidden />
             {reservation.vessel.name}
@@ -92,7 +90,7 @@ export function Confirmation({ reservation }: { reservation: MyReservation }) {
             Ukupno <span>{formatPrice(reservation.total_price)}</span>
           </Text>
         </Stack>
-      </Paper>
+      </Card>
       <Button component={Link} to="/moje-rezervacije" size="md" mih={44} className={styles.submit}>
         Moje rezervacije
       </Button>

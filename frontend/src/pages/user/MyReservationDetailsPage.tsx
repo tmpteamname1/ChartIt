@@ -2,6 +2,7 @@ import {
   Alert,
   Anchor,
   Button,
+  Card,
   Container,
   Divider,
   Flex,
@@ -28,6 +29,7 @@ import {
 import { useAuth } from '../../auth/AuthContext'
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
+import { rentalDays } from '../../utils/quote'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import { LoadError } from '../../components/LoadError'
 import { ReservationBadge } from './ReservationBadge'
@@ -41,14 +43,15 @@ function cancellationReason({ status, picked_up_at }: MyReservation) {
 
 function ReservationSummary({ reservation }: { reservation: MyReservation }) {
   const { vessel, services } = reservation
+  const days = (Date.parse(reservation.end_date) - Date.parse(reservation.start_date)) / 86_400_000
   return (
-    <Paper withBorder p="md" w="100%">
+    <Card w="100%" miw={0}>
       <Stack gap="md">
         <Stack gap={4}>
           <Title order={2} size="h3">
             {vessel.name}
           </Title>
-          <Group gap="xs" wrap="nowrap" c="blue.9" fw={600}>
+          <Group gap="xs" wrap="nowrap" c="blue.9" fw={600} fz="sm">
             <IconCalendarEvent size={20} aria-hidden />
             {formatDateRange(reservation.start_date, reservation.end_date)}
           </Group>
@@ -66,8 +69,18 @@ function ReservationSummary({ reservation }: { reservation: MyReservation }) {
         <Divider />
         <Stack gap="xs">
           <Title order={2} size="h4">
-            Odabrane usluge
+            Troškovi najma
           </Title>
+          <Group justify="space-between" align="baseline" gap="xs">
+            <Text>Najam</Text>
+            <Text fw={600}>
+              {rentalDays(days)} ×{' '}
+              <span className={styles.price}>{formatPrice(reservation.daily_price)}</span>
+            </Text>
+          </Group>
+          <Text size="sm" c="dimmed">
+            Odabrane usluge
+          </Text>
           {services.length === 0 && <Text c="gray.7">Nema odabranih usluga.</Text>}
           {services.map((service) => (
             <Group key={service.id} justify="space-between" align="baseline" wrap="nowrap" gap="xs">
@@ -87,13 +100,13 @@ function ReservationSummary({ reservation }: { reservation: MyReservation }) {
           </Text>
         </Paper>
       </Stack>
-    </Paper>
+    </Card>
   )
 }
 
 function CompanyContact({ company }: { company: MyReservation['company'] }) {
   return (
-    <Paper withBorder p="md">
+    <Card>
       <Title order={2} size="h4" mb="xs">
         Kontakt tvrtke
       </Title>
@@ -106,7 +119,7 @@ function CompanyContact({ company }: { company: MyReservation['company'] }) {
         <IconPhone size={18} aria-hidden />
         {company.phone}
       </Anchor>
-    </Paper>
+    </Card>
   )
 }
 
@@ -178,7 +191,10 @@ function Reservation({ id }: { id: number }) {
   })
   const error = cancel.error
   useEffect(() => {
-    if (cancel.isSuccess || error) feedback.current?.focus()
+    if (cancel.isSuccess || error) {
+      feedback.current?.focus({ preventScroll: true })
+      feedback.current?.scrollIntoView({ block: 'start' })
+    }
   }, [cancel.isSuccess, error])
 
   const canCancel = !query.isError && query.data?.can_cancel && !cancel.isSuccess
@@ -232,7 +248,7 @@ function Reservation({ id }: { id: number }) {
       {reservation && (
         <>
           <Group gap="sm">
-            <Title size="h2">Rezervacija #{reservation.id}</Title>
+            <Title order={1}>Rezervacija #{reservation.id}</Title>
             <Group gap="xs">
               <ReservationBadge status={reservation.status} />
               {reservation.status === 'CONFIRMED' && reservation.picked_up_at && (
@@ -242,6 +258,9 @@ function Reservation({ id }: { id: number }) {
               )}
             </Group>
           </Group>
+          {reservation.status === 'REQUESTED' && (
+            <Text c="dimmed">Zahtjev čeka odluku tvrtke. Odluku ćete primiti e-poštom.</Text>
+          )}
           {reservation.status_note &&
             (reservation.status === 'REJECTED' || reservation.status === 'CANCELLED') && (
               <Alert
@@ -291,10 +310,13 @@ function Reservation({ id }: { id: number }) {
             closeOnClickOutside={!pending}
           >
             <Stack style={{ overflowWrap: 'anywhere' }}>
-              <div>
+              <Paper bg="blue.0" p="sm">
+                <Text size="sm" c="dimmed">
+                  Rezervacija #{reservation.id}
+                </Text>
                 <Text fw={600}>{reservation.vessel.name}</Text>
                 <Text>{formatDateRange(reservation.start_date, reservation.end_date)}</Text>
-              </div>
+              </Paper>
               <Text>Termin se oslobađa. Radnju nije moguće poništiti.</Text>
               <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
                 <Button

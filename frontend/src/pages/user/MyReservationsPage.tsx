@@ -1,17 +1,19 @@
 import {
   Button,
+  Card,
   Container,
+  Divider,
   Group,
   NativeSelect,
   Pagination,
-  Paper,
+  SimpleGrid,
   Stack,
   Table,
   Text,
   Title,
 } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
-import { IconChevronRight } from '@tabler/icons-react'
+import { IconCalendarEvent, IconChevronRight } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
@@ -48,10 +50,9 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
       <Button
         component={Link}
         to={`/moje-rezervacije/${id}${search}`}
-        variant={mobile ? 'light' : 'subtle'}
+        variant="light"
         c="blue.9"
         px="sm"
-        mih={44}
         aria-label={`Detalji rezervacije #${id} · ${vessel.name}`}
         rightSection={<IconChevronRight size={16} aria-hidden />}
       >
@@ -59,28 +60,39 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
       </Button>
     )
     return mobile ? (
-      <Paper key={id} component="article" withBorder p="md">
-        <Stack gap="xs">
+      <Card key={id} component="article" aria-label={`Rezervacija #${id}`}>
+        <Stack gap="sm" h="100%">
           <Group justify="space-between" gap="xs">
             {badge}
-            <Text fw={700} c="blue.9">
-              {price}
+            <Text size="sm" c="dimmed">
+              #{id}
             </Text>
           </Group>
-          <div>
-            <Title order={2} size="h4">
-              {vessel.name}
-            </Title>
-            <Text size="sm" c="gray.7">
-              {dates}
+          <Title order={2} size="h3">
+            {vessel.name}
+          </Title>
+          <Group gap="xs" wrap="nowrap" c="blue.9">
+            <IconCalendarEvent size={18} aria-hidden style={{ flexShrink: 0 }} />
+            <Text size="sm">{dates}</Text>
+          </Group>
+          <Divider mt="auto" />
+          <Group justify="space-between" gap="xs">
+            <Text size="sm" c="dimmed">
+              Ukupno
             </Text>
-          </div>
+            <Text fw={700}>{price}</Text>
+          </Group>
           {link}
         </Stack>
-      </Paper>
+      </Card>
     ) : (
       <Table.Tr key={id}>
-        <Table.Th scope="row">{vessel.name}</Table.Th>
+        <Table.Th scope="row">
+          <Text fw={600}>{vessel.name}</Text>
+          <Text size="sm" c="dimmed">
+            #{id}
+          </Text>
+        </Table.Th>
         <Table.Td style={{ whiteSpace: 'nowrap' }}>{dates}</Table.Td>
         <Table.Td>{badge}</Table.Td>
         <Table.Td
@@ -95,27 +107,27 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
     )
   })
 
-  if (mobile) return <Stack gap="sm">{items}</Stack>
+  if (mobile) return <SimpleGrid cols={{ base: 1, xs: 2 }}>{items}</SimpleGrid>
   return (
-    <Paper withBorder style={{ overflow: 'hidden' }}>
+    <Card p={0}>
       <Table
         horizontalSpacing="xs"
         verticalSpacing="xs"
         highlightOnHover
         aria-label="Moje rezervacije"
       >
-        <Table.Thead bg="gray.0">
+        <Table.Thead bg="blue.0">
           <Table.Tr>
             <Table.Th>Plovilo</Table.Th>
             <Table.Th>Termin</Table.Th>
             <Table.Th>Status</Table.Th>
             <Table.Th ta="right">Iznos</Table.Th>
-            <Table.Th aria-label="Radnje" />
+            <Table.Th ta="right">Radnje</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>{items}</Table.Tbody>
       </Table>
-    </Paper>
+    </Card>
   )
 }
 
@@ -146,13 +158,12 @@ export default function MyReservationsPage() {
   return (
     <Container size="lg" px={0} style={{ overflowWrap: 'anywhere' }}>
       <Stack gap="lg">
-        <Group justify="space-between">
-          <Title size="h2">Moje rezervacije</Title>
+        <Group justify="space-between" gap="sm">
+          <Title order={1}>Moje rezervacije</Title>
           <NativeSelect
             label="Filtriraj prema statusu"
             w={{ base: '100%', sm: 240 }}
             size="md"
-            styles={{ input: { minHeight: 44 } }}
             data={[{ value: '', label: 'Svi statusi' }, ...statuses]}
             value={status ?? ''}
             onChange={({ currentTarget }) =>
@@ -165,7 +176,7 @@ export default function MyReservationsPage() {
         ) : query.isError ? (
           <LoadError retry={query.refetch} pending={query.isFetching} />
         ) : query.data.count === 0 ? (
-          <Paper withBorder p="xl">
+          <Card p="xl">
             <Stack align="center" ta="center">
               {status ? (
                 <>
@@ -183,7 +194,7 @@ export default function MyReservationsPage() {
                 </>
               )}
             </Stack>
-          </Paper>
+          </Card>
         ) : (
           <>
             <ReservationList

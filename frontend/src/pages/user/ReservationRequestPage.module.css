@@ -3,11 +3,12 @@
   padding: 0;
   border: 0;
   min-width: 0;
+  --mantine-color-error: var(--mantine-color-red-9);
 }
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--mantine-spacing-xl);
+  gap: var(--mantine-spacing-md);
 }
 .icon {
   color: var(--mantine-color-blue-7);
@@ -33,8 +34,9 @@
 }
 .choice {
   position: relative;
-  margin-inline: -8px;
-  padding-inline: 8px;
+  padding-inline: var(--mantine-spacing-xs);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
 }
 .choice:has(input:enabled) .service,
 .choice input:enabled {
@@ -55,6 +57,7 @@
   justify-content: space-between;
   min-height: 44px;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .service span + span,
 .breakdown span,
@@ -104,4 +107,25 @@
   .submit {
     width: 100%;
   }
+}
+
+.choice:has(input:checked) {
+  background: var(--mantine-color-blue-0);
+  border-color: var(--mantine-color-blue-4);
+}
+.choice:has(input:focus-visible),
+.people input:focus-visible {
+  outline: 2px solid var(--mantine-color-blue-7);
+  outline-offset: 2px;
+}
+.available {
+  color: color-mix(in srgb, var(--mantine-color-teal-9) 85%, black);
+}
+.remove {
+  height: auto;
+  max-width: 100%;
+}
+.remove span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

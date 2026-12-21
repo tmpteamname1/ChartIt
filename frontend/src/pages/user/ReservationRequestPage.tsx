@@ -1,7 +1,9 @@
 import {
   Alert,
   Button,
+  Card,
   Checkbox,
+  Divider,
   Container,
   Group,
   Loader,
@@ -12,9 +14,10 @@ import {
   Title,
   UnstyledButton,
 } from '@mantine/core'
-import { useMediaQuery } from '@mantine/hooks'
+import { useMediaQuery, useNetwork } from '@mantine/hooks'
 import {
   IconCalendarEvent,
+  IconCircleCheck,
   IconChevronDown,
   IconChevronUp,
   IconMapPin,
@@ -55,7 +58,7 @@ function RequestCalendar({
   onChange,
   ...picker
 }: ComponentProps<typeof RentalPeriodPicker> & { collapsible: boolean }) {
-  const mobile = useMediaQuery('(max-width: 47.99em)')
+  const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const [expanded, setExpanded] = useState(false)
   const panelId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
@@ -145,13 +148,13 @@ function useSubmitReservation(id: number, clearPeriod: () => void) {
 function ServiceChoices({
   services,
   ids,
-  invalid,
+  errorId,
   hideSelectedPrices,
   onChange,
 }: {
   services: VesselService[]
   ids: number[]
-  invalid: boolean
+  errorId?: string
   hideSelectedPrices: boolean
   onChange: (ids: number[]) => void
 }) {
@@ -162,7 +165,8 @@ function ServiceChoices({
       className={styles.choice}
       classNames={{ inner: styles.control, label: styles.service }}
       styles={{ body: { alignItems: 'center' }, labelWrapper: { flex: 1 } }}
-      aria-invalid={invalid}
+      aria-invalid={!!errorId}
+      aria-describedby={errorId}
       label={
         <>
           <span>{service.name}</span>
@@ -197,7 +201,8 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
     end_date: draft?.end_date ?? '',
   })
   const [ids, setIds] = useState(draft?.services ?? [])
-  const [keepAvailability, setKeepAvailability] = useState(false)
+  const { online } = useNetwork()
+  const serviceErrorId = useId()
   const [people, setPeople] = useState('1')
   const form = useRef<HTMLFormElement>(null)
   const summary = useRef<HTMLDivElement>(null)
@@ -276,14 +281,16 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
   const peopleError = validPeople
     ? fields?.number_of_people?.join(' ')
     : `Unesite cijeli broj od 1 do ${max_people}.`
-  const quoteReady =
-    canQuote && quote.isSuccess && quote.fetchStatus === 'idle' && busy.fetchStatus === 'idle'
-  const ready = quoteReady && services.fetchStatus === 'idle'
+  // Changing a service can also change availability. Wait for all three checks.
+  const ready =
+    online &&
+    canQuote &&
+    quote.isSuccess &&
+    quote.fetchStatus === 'idle' &&
+    busy.fetchStatus === 'idle' &&
+    services.fetchStatus === 'idle'
   const available = ready && quote.data.available
-  const checking = canQuote && !ready && !quote.isError
-  // Only the label survives a service change. Prices and submission still require a fresh quote.
-  const showAvailable = quoteReady ? quote.data.available : checking && keepAvailability
-  if (keepAvailability && !checking) setKeepAvailability(false)
+  const checking = online && canQuote && !ready && !quote.isError
   const offeredTotal =
     changed && canQuote && quote.isSuccess && quote.data.available ? newTotal : null
   // A repeated submission clears the price_changed error before the response arrives.
@@ -322,9 +329,9 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
       }}
     >
       <fieldset className={styles.form} disabled={submit.isPending}>
-        <Stack gap="lg">
+        <Stack gap="md">
           <div>
-            <Title>Zahtjev za rezervaciju</Title>
+            <Title order={1}>Zahtjev za rezervaciju</Title>
             <Group gap="xs" mt="xs" wrap="nowrap">
               <IconSailboat className={styles.icon} aria-hidden />
               <Text size="lg">
@@ -333,139 +340,170 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
             </Group>
           </div>
           <div className={styles.columns}>
-            <Stack gap="xs">
-              <Title order={2}>Termin</Title>
-              {overlap && (
-                <Alert color="red" role="alert" data-feedback tabIndex={-1}>
-                  Termin je u međuvremenu zauzet. Odaberi novi termin. Broj putnika i odabir usluga
-                  su sačuvani.
-                </Alert>
-              )}
-              {busy.isPending ? (
-                <PageLoader />
-              ) : busy.isError ? (
-                <LoadError retry={busy.refetch} pending={busy.isFetching} />
-              ) : (
-                <RequestCalendar
-                  collapsible={
-                    validPeriod &&
-                    !fields?.start_date &&
-                    !fields?.end_date &&
-                    !(ready && !available)
-                  }
-                  today={today}
-                  busy={busy.data}
-                  value={period}
-                  startError={fields?.start_date?.join(' ')}
-                  endError={fields?.end_date?.join(' ')}
-                  onChange={(next) => {
-                    submit.reset()
-                    setMinSummaryHeight(0)
-                    setKeepAvailability(false)
-                    setPeriod(next)
-                  }}
-                />
-              )}
-              {(checking || available) && (
-                <Text role="status" c={showAvailable ? 'teal.8' : 'dimmed'} fw={600}>
-                  {showAvailable ? 'Termin je dostupan.' : 'Provjera termina…'}
-                </Text>
-              )}
-              {ready && !available && (
-                <Alert role="alert" color="red">
-                  Termin nije dostupan. Odaberite drugi termin.
-                </Alert>
-              )}
-            </Stack>
-            <Stack gap="lg">
-              <div>
-                <Title order={2}>Luka preuzimanja</Title>
-                <Group gap="xs" mt="xs" wrap="nowrap">
-                  <IconMapPin className={styles.icon} aria-hidden />
-                  <Text>
-                    <strong>{vessel.home_port.name}</strong> · matična luka plovila
-                  </Text>
-                </Group>
-              </div>
-              <TextInput
-                label="Broj putnika"
-                description={formatCapacity(max_people)}
-                leftSection={<IconUsers className={styles.icon} aria-hidden />}
-                size="md"
-                type="number"
-                inputMode="numeric"
-                name="number_of_people"
-                min={1}
-                max={max_people}
-                required
-                value={people}
-                error={peopleError}
-                aria-invalid={!!peopleError}
-                onChange={(event) => {
-                  // Passenger count does not affect the quote or the pending price confirmation.
-                  if (!overlap && !changed) submit.reset()
-                  setPeople(event.currentTarget.value)
-                }}
-              />
+            <Card padding="sm">
               <Stack gap="xs">
-                <Title order={2}>Dodatne usluge</Title>
-                {services.isPending ? (
-                  <PageLoader />
-                ) : services.isError ? (
-                  <LoadError retry={services.refetch} pending={services.isFetching} />
-                ) : services.data.length === 0 ? (
-                  <Text>Nema dodatnih usluga.</Text>
-                ) : (
-                  <>
-                    <ServiceChoices
-                      services={services.data}
-                      ids={ids}
-                      invalid={!!fields?.services}
-                      hideSelectedPrices={
-                        stalePrices || changed || (submit.isPending && !showBreakdown)
-                      }
-                      onChange={(next) => {
-                        if (!overlap) submit.reset()
-                        // Keep the viewport anchored when removing rows at the bottom of the page.
-                        const rect = summary.current?.getBoundingClientRect()
-                        if (rect) {
-                          setMinSummaryHeight(
-                            Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
-                          )
-                        }
-                        setKeepAvailability(showAvailable)
-                        setIds(next)
-                      }}
-                    />
-                    <Text c="dimmed" size="sm">
-                      Cijena usluge vrijedi za cijeli najam.
-                    </Text>
-                  </>
-                )}
-                {missingService && services.isSuccess && services.fetchStatus === 'idle' && (
-                  <Alert color="orange" role="alert">
-                    Odabrana usluga više nije dostupna.
-                    <Button
-                      variant="subtle"
-                      mih={44}
-                      onClick={() => {
-                        if (!overlap) submit.reset()
-                        setIds(
-                          ids.filter((key) => services.data.some((service) => service.id === key)),
-                        )
-                      }}
-                    >
-                      Ukloni nedostupne usluge
-                    </Button>
+                <Title order={2} size="h3">
+                  Termin
+                </Title>
+                {overlap && (
+                  <Alert color="red" role="alert" data-feedback tabIndex={-1}>
+                    Termin je u međuvremenu zauzet. Odaberite novi termin. Broj putnika i odabrane
+                    usluge ostaju sačuvani.
                   </Alert>
                 )}
-                {fields?.services && (
-                  <Text role="alert" c="red.8" tabIndex={-1} data-feedback>
-                    {fields.services.join(' ')}
-                  </Text>
+                {busy.isPending ? (
+                  <PageLoader />
+                ) : busy.isError ? (
+                  <LoadError retry={busy.refetch} pending={busy.isFetching} />
+                ) : (
+                  <RequestCalendar
+                    collapsible={
+                      validPeriod &&
+                      !fields?.start_date &&
+                      !fields?.end_date &&
+                      !(ready && !available)
+                    }
+                    today={today}
+                    busy={busy.data}
+                    value={period}
+                    startError={fields?.start_date?.join(' ')}
+                    endError={fields?.end_date?.join(' ')}
+                    onChange={(next) => {
+                      submit.reset()
+                      setMinSummaryHeight(0)
+                      setPeriod(next)
+                    }}
+                  />
+                )}
+                {!online ? (
+                  <Alert color="orange" role="alert">
+                    Veza je prekinuta. Kad se veza obnovi, ponovno ćemo provjeriti termin i cijenu.
+                  </Alert>
+                ) : checking ? (
+                  <Group gap="xs" role="status" c="dimmed">
+                    <Loader size="xs" />
+                    <Text size="sm">Provjera termina…</Text>
+                  </Group>
+                ) : (
+                  available &&
+                  !uncertain &&
+                  !fields?.start_date &&
+                  !fields?.end_date && (
+                    <Group gap="xs" role="status" className={styles.available}>
+                      <IconCircleCheck size={18} aria-hidden />
+                      <Text size="sm" fw={600}>
+                        Termin je dostupan.
+                      </Text>
+                    </Group>
+                  )
+                )}
+                {ready && !available && (
+                  <Alert role="alert" color="red">
+                    Termin nije dostupan. Odaberite drugi termin.
+                  </Alert>
                 )}
               </Stack>
-            </Stack>
+            </Card>
+            <Card>
+              <Stack gap="md">
+                <div>
+                  <Title order={2} size="h3">
+                    Luka preuzimanja
+                  </Title>
+                  <Group gap="xs" mt="xs" wrap="nowrap">
+                    <IconMapPin className={styles.icon} aria-hidden />
+                    <Text>
+                      <strong>{vessel.home_port.name}</strong>
+                    </Text>
+                  </Group>
+                </div>
+                <TextInput
+                  label="Broj putnika"
+                  description={formatCapacity(max_people)}
+                  className={styles.people}
+                  leftSection={<IconUsers className={styles.icon} aria-hidden />}
+                  size="md"
+                  type="number"
+                  inputMode="numeric"
+                  name="number_of_people"
+                  min={1}
+                  max={max_people}
+                  required
+                  value={people}
+                  error={peopleError}
+                  aria-invalid={!!peopleError}
+                  onChange={(event) => {
+                    // Passenger count does not affect the quote or the pending price confirmation.
+                    if (!overlap && !changed) submit.reset()
+                    setPeople(event.currentTarget.value)
+                  }}
+                />
+                <Stack gap="xs">
+                  <Divider />
+                  <Title order={2} size="h3">
+                    Dodatne usluge
+                  </Title>
+                  {services.isPending ? (
+                    <PageLoader />
+                  ) : services.isError ? (
+                    <LoadError retry={services.refetch} pending={services.isFetching} />
+                  ) : services.data.length === 0 ? (
+                    <Text>Nema dodatnih usluga.</Text>
+                  ) : (
+                    <>
+                      <ServiceChoices
+                        services={services.data}
+                        ids={ids}
+                        errorId={fields?.services ? serviceErrorId : undefined}
+                        hideSelectedPrices={
+                          stalePrices || changed || (submit.isPending && !showBreakdown)
+                        }
+                        onChange={(next) => {
+                          if (!overlap) submit.reset()
+                          // Keep the viewport anchored when removing rows at the bottom of the page.
+                          const rect = summary.current?.getBoundingClientRect()
+                          if (rect) {
+                            setMinSummaryHeight(
+                              Math.max(0, Math.min(rect.height, window.innerHeight - rect.top)),
+                            )
+                          }
+                          setIds(next)
+                        }}
+                      />
+                      <Text c="dimmed" size="sm">
+                        Cijena usluge vrijedi za cijeli najam.
+                      </Text>
+                    </>
+                  )}
+                  {missingService && services.isSuccess && services.fetchStatus === 'idle' && (
+                    <Alert color="orange" role="alert">
+                      Odabrana usluga više nije dostupna.
+                      <Button
+                        variant="subtle"
+                        px="xs"
+                        className={styles.remove}
+                        mih={44}
+                        onClick={() => {
+                          if (!overlap) submit.reset()
+                          setIds(
+                            ids.filter((key) =>
+                              services.data.some((service) => service.id === key),
+                            ),
+                          )
+                        }}
+                      >
+                        Ukloni nedostupne usluge
+                      </Button>
+                    </Alert>
+                  )}
+                  {fields?.services && (
+                    <Text id={serviceErrorId} role="alert" c="red.8" tabIndex={-1} data-feedback>
+                      {fields.services.join(' ')}
+                    </Text>
+                  )}
+                </Stack>
+              </Stack>
+            </Card>
           </div>
           {canQuote && quote.isError && !quoteError && (
             <LoadError retry={quote.refetch} pending={quote.isFetching} />
@@ -492,18 +530,21 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
               </Alert>
             )
           )}
-          {offeredTotal && (
+          {submit.isError && offeredTotal && (
             <Alert color="orange" role="alert" tabIndex={-1} data-feedback>
-              Cijena se promijenila. Potvrdite novi iznos od {formatPrice(offeredTotal)} za ponovno
-              slanje zahtjeva.
+              Cijena se promijenila s {formatPrice(submit.variables.expected_total)} na{' '}
+              <strong>{formatPrice(offeredTotal)}</strong>. Za slanje zahtjeva potvrdite novi iznos.
             </Alert>
           )}
           <div
             ref={summary}
             style={{ minHeight: checking || showBreakdown ? minSummaryHeight : 0 }}
           >
-            <Paper className={styles.summary} bg="blue.0" p="md">
+            <Paper className={styles.summary} bg="blue.0" p="md" radius="md" withBorder>
               <Stack gap="xs" aria-live="polite">
+                <Title order={2} size="h3">
+                  Procjena troškova
+                </Title>
                 {(showBreakdown || (checking && !total)) && (
                   <PriceBreakdown
                     quote={showBreakdown ? quote.data : null}
@@ -521,10 +562,17 @@ function ReservationForm({ vessel }: { vessel: VesselDetail }) {
                     <span>{total ? formatPrice(total) : '—'}</span>
                   )}
                 </Text>
-                {!total && !checking && (
-                  <Text c="gray.7" size="sm">
-                    Iznos se prikazuje za dostupan termin.
+                {!online && !submit.isPending ? (
+                  <Text c="gray.8" size="sm">
+                    Za slanje zahtjeva potrebna je internetska veza.
                   </Text>
+                ) : (
+                  !total &&
+                  !checking && (
+                    <Text c="gray.7" size="sm">
+                      Iznos se prikazuje za dostupan termin.
+                    </Text>
+                  )
                 )}
               </Stack>
               <Button
