@@ -1036,28 +1036,44 @@ test('company visits restore edited dates and services only for the current deta
   assert(!(await p.getByRole('checkbox').isChecked()))
 })
 
-test('a pending edge tile gets a timeout only after panning it to the center', async (t) => {
-  const p = await setup(t)
-  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
-  await p.goto(detail)
-  await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
-  await button(p, 'Proširi kartu').click()
-  const dialog = p.getByRole('dialog')
-  await dialog.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
-  // Use z=14 so the inline map cannot already have loaded the same image.
-  const west = 'https://tile.openstreetmap.org/14/8939/5988.png'
-  await p.route(west, () => {})
-  const requested = p.waitForRequest(west)
-  await button(dialog, 'Približi kartu').click()
-  await requested
-  await dialog.locator('img.leaflet-tile-loaded[src$="/14/8940/5988.png"]').waitFor()
-  await p.clock.fastForward(6500)
-  await dialog.locator('.leaflet-container').press('ArrowLeft')
-  await p.clock.runFor(400)
-  await p.clock.fastForward(6500)
-  await dialog.getByText('Karta trenutačno nije dostupna.').waitFor()
-  assert(await p.locator('main .leaflet-container').isVisible())
-})
+for (const state of ['pending', 'failed']) {
+  test(`a ${state} edge tile reports an error only after panning it to the center`, async (t) => {
+    const p = await setup(t)
+    await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+    await p.goto(detail)
+    await p.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+    await button(p, 'Proširi kartu').click()
+    const dialog = p.getByRole('dialog')
+    await dialog.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+    // Use z=14 so the inline map cannot already have loaded the same image.
+    const west = 'https://tile.openstreetmap.org/14/8939/5988.png'
+    await p.route(west, (route) => {
+      if (state === 'failed') return route.abort()
+    })
+    const requested = p.waitForRequest(west)
+    await button(dialog, 'Približi kartu').click()
+    await requested
+    await dialog.locator('img.leaflet-tile-loaded[src$="/14/8940/5988.png"]').waitFor()
+    if (state === 'failed') {
+      await p.waitForFunction((url) => {
+        const tile = document.querySelector(`img[src="${url}"]`)
+        return tile?.complete && !tile.naturalWidth
+      }, west)
+    }
+    await p.clock.fastForward(6500)
+    await dialog.locator('.leaflet-container').press('ArrowLeft')
+    await p.clock.runFor(400)
+    const error = dialog.getByText('Karta trenutačno nije dostupna.')
+    if (state === 'pending') {
+      assert.equal(await error.count(), 0)
+      await p.clock.fastForward(6500)
+    }
+    await error.waitFor({ timeout: 2000 })
+    await button(dialog, 'Pokušaj ponovno').click()
+    await dialog.locator(`img.leaflet-tile-loaded[src="${portTile}"]`).waitFor()
+    assert(await p.locator('main .leaflet-container').isVisible())
+  })
+}
 
 test('expanded map respects zoom limits and times out on the center across the date line', async (t) => {
   const p = await setup(t)

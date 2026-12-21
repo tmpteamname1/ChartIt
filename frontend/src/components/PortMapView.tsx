@@ -50,29 +50,35 @@ export default function PortMapView({
 }: Props) {
   const [map, setMap] = useState<LeafletMap | null>(null)
   const [level, setLevel] = useState(zoom)
-  const pending = useRef(new Set<string>())
+  const tileStates = useRef(new Map<string, 'pending' | 'failed'>())
   useEffect(() => {
     if (!map) return
     // A tile already requested at the edge can become the center after a pan.
     const updateCenter = () => {
       const z = map.getZoom()
       setLevel(z)
-      if (pending.current.has(centerKey(map.getCenter(), z))) onTileStart()
+      const state = tileStates.current.get(centerKey(map.getCenter(), z))
+      if (state === 'failed') onTileError()
+      else if (state === 'pending') onTileStart()
       else onTileLoad()
     }
     map.on('moveend', updateCenter)
     return () => {
       map.off('moveend', updateCenter)
     }
-  }, [map, onTileStart, onTileLoad])
+  }, [map, onTileStart, onTileLoad, onTileError])
 
   if (!stylesReady) return children
   const position = latLng(Number(port.latitude), Number(port.longitude))
   const trackTile = ({ coords: { x, y, z }, type }: TileEvent) => {
     const key = `${z}/${x}/${y}`
     const starting = type === 'tileloadstart'
-    if (starting) pending.current.add(key)
-    else if (!pending.current.delete(key)) return
+    const states = tileStates.current
+    if (starting) states.set(key, 'pending')
+    else if (type === 'tileerror') {
+      if (states.get(key) !== 'pending') return
+      states.set(key, 'failed')
+    } else if (!states.delete(key)) return
     if (key !== centerKey(map?.getCenter() ?? position, map?.getZoom() ?? zoom)) return
     if (starting) onTileStart()
     else if (type === 'tileerror') onTileError()
