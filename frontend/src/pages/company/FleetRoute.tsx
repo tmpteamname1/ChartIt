@@ -1,6 +1,7 @@
 import { Alert, Stack } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import styles from './Fleet.module.css'
 import FleetPage from './FleetPage'
 
 function FleetRoute() {
@@ -24,6 +25,7 @@ function FleetRoute() {
           ref={confirmationRef}
           tabIndex={-1}
           color="green"
+          classNames={{ label: styles.success, closeButton: styles.closeButton }}
           role="status"
           title="Plovilo je dodano u flotu."
           withCloseButton

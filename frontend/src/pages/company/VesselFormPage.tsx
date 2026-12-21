@@ -2,6 +2,8 @@ import {
   Alert,
   Box,
   Button,
+  Card,
+  Divider,
   Fieldset,
   Flex,
   Group,
@@ -9,6 +11,7 @@ import {
   NativeSelect,
   SimpleGrid,
   Stack,
+  Text,
   TextInput,
   Textarea,
   Title,
@@ -19,6 +22,8 @@ import { useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { catalogKeys, getCategories, getPorts } from '../../api/catalog'
 import { companyKeys, createVessel, type VesselCreate } from '../../api/company'
+import { LoadError } from '../../components/LoadError'
+import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
 const maxSmallInteger = 32_767
@@ -30,7 +35,7 @@ function readVesselForm(form: HTMLFormElement) {
 
   function required(field: keyof VesselCreate) {
     const value = read(field)
-    if (!value) errors[field] = 'Ovo je polje obavezno.'
+    if (!value) errors[field] = 'Ovo je polje obvezno.'
     return value
   }
 
@@ -68,7 +73,8 @@ function readVesselForm(form: HTMLFormElement) {
       digits.length > maxWholeDigits ||
       (isZero ? !allowZero : sign === '-')
     ) {
-      errors[field] = message
+      errors[field] =
+        field === 'daily_price' && sign === '-' ? 'Unesite cijenu od 0 € ili više.' : message
     }
     return `${digits}.${cents}`
   }
@@ -88,7 +94,7 @@ function readVesselForm(form: HTMLFormElement) {
     daily_price: decimal('daily_price', {
       maxWholeDigits: 8,
       allowZero: true,
-      message: 'Unesite cijenu od 0 do 99999999,99 € s najviše dvije decimale.',
+      message: 'Unesite cijenu od 0 do 99.999.999,99 € s najviše dvije decimale.',
     }),
     description: read('description'),
     equipment: read('equipment'),
@@ -128,7 +134,9 @@ function NewVesselForm() {
   useEffect(() => {
     if (isPending) return
     if (Object.keys(fieldErrors).length > 0) {
-      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+      const firstInvalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+      firstInvalid?.focus({ preventScroll: true })
+      firstInvalid?.scrollIntoView({ block: 'center' })
     } else if (formErrors.length > 0) {
       formErrorRef.current?.focus({ preventScroll: true })
       formErrorRef.current?.scrollIntoView({ block: 'center' })
@@ -174,8 +182,13 @@ function NewVesselForm() {
   }
 
   return (
-    <Stack maw={800}>
-      <Title order={1}>Novo plovilo</Title>
+    <Stack maw={840}>
+      <Stack gap="xs">
+        <Title order={1}>Novo plovilo</Title>
+        <Text size="sm" c="dimmed">
+          Polja označena zvjezdicom (*) obvezna su.
+        </Text>
+      </Stack>
       {loadingOptions && (
         <Group gap="xs" role="status">
           <Loader size="sm" />
@@ -183,103 +196,131 @@ function NewVesselForm() {
         </Group>
       )}
       {optionsError && (
-        <Alert color="red" title="Kategorije i luke nije moguće učitati.">
-          <Button
-            variant="light"
-            size="xs"
-            mih={44}
-            onClick={() => {
-              if (categories.isError) void categories.refetch()
-              if (ports.isError) void ports.refetch()
-            }}
-          >
-            Pokušaj ponovno
-          </Button>
-        </Alert>
+        <LoadError
+          message="Nije moguće učitati sve podatke za odabir kategorije i matične luke."
+          pending={categories.isFetching || ports.isFetching}
+          retry={() => {
+            if (categories.isError) void categories.refetch()
+            if (ports.isError) void ports.refetch()
+          }}
+        />
       )}
       {optionsEmpty && (
         <Alert color="yellow">Za dodavanje plovila potrebne su kategorije i matične luke.</Alert>
       )}
       {formErrors.length > 0 && (
-        <Alert ref={formErrorRef} tabIndex={-1} color="red">
+        <Alert ref={formErrorRef} tabIndex={-1} color="red" role="alert">
           {formErrors.join(' ')}
         </Alert>
       )}
-      <Box component="form" ref={formRef} onSubmit={submit} noValidate>
+      <Box component="form" className={styles.form} ref={formRef} onSubmit={submit} noValidate>
         <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
           <Stack>
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              <TextInput name="name" label="Naziv" required error={fieldErrors.name} />
-              <NativeSelect
-                name="category"
-                label="Kategorija"
-                required
-                disabled={!categories.data?.length}
-                data={[
-                  { value: '', label: 'Odaberite kategoriju' },
-                  ...(categories.data ?? []).map(({ id, name }) => ({
-                    value: String(id),
-                    label: name,
-                  })),
-                ]}
-                error={fieldErrors.category}
-              />
-              <NativeSelect
-                name="home_port"
-                label="Matična luka"
-                required
-                disabled={!ports.data?.length}
-                data={[
-                  { value: '', label: 'Odaberite luku' },
-                  ...(ports.data ?? []).map(({ id, name }) => ({ value: String(id), label: name })),
-                ]}
-                error={fieldErrors.home_port}
-              />
-              <TextInput
-                name="length_m"
-                label="Duljina (m)"
-                inputMode="decimal"
-                required
-                error={fieldErrors.length_m}
-              />
-              <TextInput
-                name="max_people"
-                label="Najveći broj osoba"
-                inputMode="numeric"
-                required
-                error={fieldErrors.max_people}
-              />
-              <TextInput
-                name="cabins"
-                label="Broj kabina"
-                inputMode="numeric"
-                required
-                error={fieldErrors.cabins}
-              />
-              <TextInput
-                name="year_built"
-                label="Godina izgradnje"
-                inputMode="numeric"
-                required
-                error={fieldErrors.year_built}
-              />
-              <TextInput
-                name="daily_price"
-                label="Dnevna cijena (€)"
-                inputMode="decimal"
-                required
-                error={fieldErrors.daily_price}
-              />
-              <Textarea name="description" label="Opis" rows={3} error={fieldErrors.description} />
-              <Textarea name="equipment" label="Oprema" rows={3} error={fieldErrors.equipment} />
-            </SimpleGrid>
+            <Card>
+              <Stack>
+                <Title order={2} size="h4" id="basic-info">
+                  Osnovni podaci
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="basic-info" cols={{ base: 1, sm: 2 }}>
+                  <TextInput name="name" label="Naziv" required error={fieldErrors.name} />
+                  <NativeSelect
+                    name="category"
+                    label="Kategorija"
+                    required
+                    disabled={!categories.data?.length}
+                    data={[
+                      { value: '', label: 'Odaberite kategoriju' },
+                      ...(categories.data ?? []).map(({ id, name }) => ({
+                        value: String(id),
+                        label: name,
+                      })),
+                    ]}
+                    error={fieldErrors.category}
+                  />
+                  <NativeSelect
+                    name="home_port"
+                    label="Matična luka"
+                    required
+                    disabled={!ports.data?.length}
+                    data={[
+                      { value: '', label: 'Odaberite luku' },
+                      ...(ports.data ?? []).map(({ id, name }) => ({
+                        value: String(id),
+                        label: name,
+                      })),
+                    ]}
+                    error={fieldErrors.home_port}
+                  />
+                  <TextInput
+                    name="daily_price"
+                    label="Dnevna cijena (€)"
+                    inputMode="decimal"
+                    placeholder="npr. 250,00"
+                    required
+                    error={fieldErrors.daily_price}
+                  />
+                </SimpleGrid>
+                <Divider />
+                <Title order={2} size="h4" id="specifications">
+                  Tehnički podaci
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="specifications" cols={{ base: 1, sm: 2 }}>
+                  <TextInput
+                    name="length_m"
+                    label="Duljina (m)"
+                    placeholder="npr. 12,50"
+                    inputMode="decimal"
+                    required
+                    error={fieldErrors.length_m}
+                  />
+                  <TextInput
+                    name="max_people"
+                    label="Najveći broj osoba"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.max_people}
+                  />
+                  <TextInput
+                    name="cabins"
+                    label="Broj kabina"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.cabins}
+                  />
+                  <TextInput
+                    name="year_built"
+                    label="Godina izgradnje"
+                    inputMode="numeric"
+                    required
+                    error={fieldErrors.year_built}
+                  />
+                </SimpleGrid>
+                <Divider />
+                <Title order={2} size="h4" id="extra-info">
+                  Opis i oprema
+                </Title>
+                <SimpleGrid role="group" aria-labelledby="extra-info" cols={{ base: 1, sm: 2 }}>
+                  <Textarea
+                    name="description"
+                    label="Opis"
+                    rows={3}
+                    error={fieldErrors.description}
+                  />
+                  <Textarea
+                    name="equipment"
+                    label="Oprema"
+                    rows={3}
+                    error={fieldErrors.equipment}
+                  />
+                </SimpleGrid>
+              </Stack>
+            </Card>
             <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end" gap="sm">
-              <Button variant="default" mih={44} onClick={() => void navigate(fleetPath)}>
+              <Button type="button" variant="default" onClick={() => void navigate(fleetPath)}>
                 Odustani
               </Button>
               <Button
                 type="submit"
-                mih={44}
                 leftSection={isPending && <Loader size="xs" color="currentColor" />}
                 aria-busy={isPending}
                 disabled={isPending || loadingOptions || optionsError || optionsEmpty}

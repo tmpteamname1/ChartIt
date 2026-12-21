@@ -1,0 +1,21 @@
+.success {
+  color: color-mix(in srgb, var(--mantine-color-green-9) 75%, black);
+}
+
+.inactive {
+  color: var(--mantine-color-gray-8);
+}
+
+.closeButton {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.form {
+  --mantine-color-error: var(--mantine-color-red-9);
+}
+
+.form :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--mantine-color-blue-7);
+  outline-offset: 2px;
+}
