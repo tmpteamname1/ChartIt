@@ -627,6 +627,17 @@ test('a failed rejection and failed refresh require a list check before retrying
   await page.getByText('Zahtjev je odbijen').waitFor()
 })
 
+async function assertReadable(locator, label) {
+  const { color, backgroundColor } = await locator.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return { color: style.color, backgroundColor: style.backgroundColor }
+  })
+  assert.notEqual(color, backgroundColor, `${label} text and background must differ`)
+  if (backgroundColor === 'rgba(0, 0, 0, 0)' || backgroundColor === 'transparent') {
+    assert.notEqual(color, 'rgb(255, 255, 255)', `${label} text must not be white on transparent`)
+  }
+}
+
 test('long values fit 320px cards, modals and 992px table with 44px controls', async (t) => {
   const longRequest = {
     ...request(
@@ -650,8 +661,10 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   await card.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   for (const label of ['Pregled', 'Potvrdi', 'Odbij']) {
-    const box = await card.getByRole('button', { name: label }).boundingBox()
+    const button = card.getByRole('button', { name: label })
+    const box = await button.boundingBox()
     assert.ok(box && box.height >= 44, `${label} button height should be >= 44px`)
+    await assertReadable(button, `Card ${label}`)
   }
 
   await card.getByRole('button', { name: 'Pregled' }).click()
@@ -659,21 +672,32 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   await preview.getByText('UslugaBezRazmakaZaProvjeruPrijelomaNaziva').waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   for (const label of ['Zatvori', 'Odbij', 'Potvrdi']) {
-    const box = await preview.getByRole('button', { name: label }).boundingBox()
+    const button = preview.getByRole('button', { name: label })
+    const box = await button.boundingBox()
     assert.ok(box && box.height >= 44, `Preview ${label} height should be >= 44px`)
+    await assertReadable(button, `Preview ${label}`)
   }
 
   await preview.getByRole('button', { name: 'Odbij' }).click()
   const rejectDialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
   await rejectDialog.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await rejectDialog.getByLabel('Razlog odbijanja').fill('Provjera čitljivosti gumba')
   for (const label of ['Odustani', 'Odbij zahtjev']) {
-    const box = await rejectDialog.getByRole('button', { name: label }).boundingBox()
+    const button = rejectDialog.getByRole('button', { name: label })
+    const box = await button.boundingBox()
     assert.ok(box && box.height >= 44, `Reject ${label} height should be >= 44px`)
+    await assertReadable(button, `Reject ${label}`)
   }
   await rejectDialog.getByRole('button', { name: 'Odustani' }).click()
 
   await page.setViewportSize({ width: 992, height: 800 })
-  await page.getByRole('row', { name: /#451/ }).waitFor()
+  const row = page.getByRole('row', { name: /#451/ })
+  await row.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await assertReadable(row.getByRole('button', { name: 'Odbij' }), 'Table Odbij')
+  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  const scheduleLink = page.getByRole('link', { name: 'Otvori raspored' })
+  await scheduleLink.waitFor()
+  await assertReadable(scheduleLink, 'Otvori raspored')
 })

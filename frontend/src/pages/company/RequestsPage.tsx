@@ -188,7 +188,7 @@ function RequestActions({
       </Button>
       <Button
         color="red.9"
-        variant="light"
+        variant="outline"
         leftSection={<IconX size={16} aria-hidden />}
         onClick={onReject}
         disabled={busy}
@@ -553,8 +553,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
                 <Button
                   component={Link}
                   to="/tvrtka/raspored"
-                  variant="light"
-                  color="teal.9"
+                  variant="default"
                   style={{ alignSelf: 'flex-start' }}
                 >
                   Otvori raspored
@@ -663,7 +662,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               </Button>
               <Button
                 color="red.9"
-                variant="light"
+                variant="outline"
                 onClick={() => startReject(viewing)}
                 disabled={busy}
               >
