@@ -77,7 +77,10 @@ function isNetworkFailure(error: unknown) {
 }
 
 function reservationActionError(error: unknown, action: 'save' | 'cancel', startedOnline = false) {
-  if (error instanceof TypeError && startedOnline) {
+  if (
+    (error instanceof TypeError && startedOnline) ||
+    (error instanceof ApiError && error.status >= 500)
+  ) {
     return action === 'save'
       ? 'Odgovor poslužitelja nije stigao pa ne možemo potvrditi je li rezervacija spremljena. Provjerite popis rezervacija tvrtke prije ponovnog slanja; uneseni podaci su sačuvani.'
       : 'Odgovor poslužitelja nije stigao pa ne možemo potvrditi je li rezervacija otkazana. Provjerite popis rezervacija tvrtke prije ponovnog slanja; razlog je sačuvan.'
@@ -362,7 +365,10 @@ function CompanyReservationsContent() {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
-      if (error instanceof TypeError && variables.startedOnline) {
+      if (
+        (error instanceof TypeError && variables.startedOnline) ||
+        (error instanceof ApiError && error.status >= 500)
+      ) {
         invalidateBooking(queryClient, variables.vessel)
       }
       if (
@@ -798,7 +804,7 @@ function CompanyReservationsContent() {
               />
               {cancel.isError && (
                 <Alert color="red" role="alert">
-                  {reservationActionError(cancel.error, 'cancel')}
+                  {reservationActionError(cancel.error, 'cancel', cancel.variables?.startedOnline)}
                 </Alert>
               )}
               <Group justify="flex-end" gap="sm" wrap="wrap">

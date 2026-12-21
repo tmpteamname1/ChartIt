@@ -131,6 +131,7 @@ async function setup(t, options = {}) {
   let releaseHeldPost
   let loseCreateResponse = false
   let loseCancelResponse = false
+  let timeoutCreateResponse = false
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -257,6 +258,11 @@ async function setup(t, options = {}) {
         available = false
         return route.abort('internetdisconnected')
       }
+      if (timeoutCreateResponse) {
+        timeoutCreateResponse = false
+        available = false
+        return send({ detail: 'Gateway timeout.', code: 'server_error', errors: null }, 504)
+      }
       return send(saved, 201)
     }
     const cancelMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/cancel\/$/)
@@ -295,6 +301,7 @@ async function setup(t, options = {}) {
       bookingsByUser.set(sessionUserId, updatedBookings)
       if (loseCancelResponse) {
         loseCancelResponse = false
+        await page.context().setOffline(true)
         return route.abort('internetdisconnected')
       }
       return send(updatedBookings.find((item) => item.id === Number(cancelMatch[1])))
@@ -339,6 +346,9 @@ async function setup(t, options = {}) {
     },
     loseNextCancelResponse() {
       loseCancelResponse = true
+    },
+    timeoutNextCreateResponse() {
+      timeoutCreateResponse = true
     },
   }
 }
@@ -699,14 +709,40 @@ test('a lost cancel response refreshes reservation status and does not resend th
   app.loseNextCancelResponse()
 
   await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
-  await page
+  await dialog
     .getByRole('alert')
     .getByText(/Odgovor poslužitelja nije stigao.*popis rezervacija tvrtke/)
     .waitFor()
+  assert.equal(await dialog.getByLabel('Razlog otkazivanja').inputValue(), 'Promjena plana')
+  assert.equal(await dialog.isVisible(), true)
+  await page.context().setOffline(false)
   await row.getByText('Otkazana').waitFor()
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(
     app.calls.filter((call) => call.method === 'POST' && /\/cancel\/$/.test(call.path)).length,
+    1,
+  )
+})
+
+test('a 504 after saving treats the result as unknown and refreshes without resending', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  app.timeoutNextCreateResponse()
+
+  await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await dialog
+    .getByRole('alert')
+    .getByText(/Odgovor poslužitelja nije stigao.*popis rezervacija tvrtke/)
+    .waitFor()
+  await page.getByRole('row', { name: /#300/ }).waitFor()
+  await dialog.getByText('Poslužitelj računa iznos nakon odabira slobodnog termina.').waitFor()
+  assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), 'ana@example.com')
+  assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
+  assert.equal(
+    app.calls.filter((call) => call.method === 'POST' && call.path === '/api/company/reservations/')
+      .length,
     1,
   )
 })
