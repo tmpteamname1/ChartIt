@@ -129,6 +129,8 @@ async function setup(t, options = {}) {
   let announcePostStarted
   let heldPost = Promise.resolve()
   let releaseHeldPost
+  let loseCreateResponse = false
+  let loseCancelResponse = false
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -250,6 +252,11 @@ async function setup(t, options = {}) {
         number_of_people: createdPayload.number_of_people,
       }
       bookingsByUser.set(sessionUserId, [saved, ...(bookingsByUser.get(sessionUserId) ?? [])])
+      if (loseCreateResponse) {
+        loseCreateResponse = false
+        available = false
+        return route.abort('internetdisconnected')
+      }
       return send(saved, 201)
     }
     const cancelMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/cancel\/$/)
@@ -286,6 +293,10 @@ async function setup(t, options = {}) {
           : item,
       )
       bookingsByUser.set(sessionUserId, updatedBookings)
+      if (loseCancelResponse) {
+        loseCancelResponse = false
+        return route.abort('internetdisconnected')
+      }
       return send(updatedBookings.find((item) => item.id === Number(cancelMatch[1])))
     }
     return send({ detail: `Unexpected endpoint ${path}`, code: 'not_found', errors: null }, 404)
@@ -322,6 +333,12 @@ async function setup(t, options = {}) {
     },
     releasePost() {
       releaseHeldPost?.()
+    },
+    loseNextCreateResponse() {
+      loseCreateResponse = true
+    },
+    loseNextCancelResponse() {
+      loseCancelResponse = true
     },
   }
 }
@@ -595,7 +612,7 @@ test('creating a reservation offline fails immediately and does not send after r
   await save.click()
   await dialog
     .getByRole('alert')
-    .getByText(/Mrežna veza je prekinuta\. Rezervacija nije spremljena/)
+    .getByText(/Mrežna veza je prekinuta\. Zahtjev nije poslan/)
     .waitFor()
   assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), 'ana@example.com')
   assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
@@ -627,7 +644,7 @@ test('cancelling offline fails immediately, preserves the reason and does not se
   await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
   await dialog
     .getByRole('alert')
-    .getByText(/Mrežna veza je prekinuta\. Rezervacija nije otkazana/)
+    .getByText(/Mrežna veza je prekinuta\. Zahtjev nije poslan/)
     .waitFor()
   assert.equal(await reason.inputValue(), 'Promjena plana')
   assert.equal(await dialog.getByRole('button', { name: 'Zadrži rezervaciju' }).isDisabled(), false)
@@ -639,6 +656,59 @@ test('cancelling offline fails immediately, preserves the reason and does not se
     0,
   )
   assert.equal(await dialog.isVisible(), true)
+})
+
+test('a lost create response refreshes reservations and availability without resending and keeps the form', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  app.loseNextCreateResponse()
+
+  await save.click()
+  await dialog
+    .getByRole('alert')
+    .getByText(/Odgovor poslužitelja nije stigao.*popis rezervacija tvrtke/)
+    .waitFor()
+  await page.getByRole('row', { name: /#300/ }).waitFor()
+  await dialog.getByText('Poslužitelj računa iznos nakon odabira slobodnog termina.').waitFor()
+  assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), 'ana@example.com')
+  assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
+  assert.equal(
+    app.calls.filter((call) => call.method === 'POST' && call.path === '/api/company/reservations/')
+      .length,
+    1,
+  )
+  assert.ok(
+    app.calls.filter((call) => call.method === 'GET' && call.path === '/api/reservation-quotes/')
+      .length >= 2,
+  )
+})
+
+test('a lost cancel response refreshes reservation status and does not resend the cancellation', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const row = page.getByRole('row', { name: /#241/ })
+  await row.waitFor()
+  await row.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Razlog otkazivanja').fill('Promjena plana')
+  app.loseNextCancelResponse()
+
+  await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
+  await page
+    .getByRole('alert')
+    .getByText(/Odgovor poslužitelja nije stigao.*popis rezervacija tvrtke/)
+    .waitFor()
+  await row.getByText('Otkazana').waitFor()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(
+    app.calls.filter((call) => call.method === 'POST' && /\/cancel\/$/.test(call.path)).length,
+    1,
+  )
 })
 
 test('create and cancel invalidate the reservation list when their page unmounts mid-request', async (t) => {

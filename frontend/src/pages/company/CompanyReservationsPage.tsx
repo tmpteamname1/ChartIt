@@ -41,6 +41,7 @@ import {
   reservationKeys,
   RESERVATION_STATUS_LABELS,
   type CompanyReservation,
+  type CompanyReservationCreate,
   type CompanyReservationFilters,
   type CustomerLookup,
   type QuoteParams,
@@ -75,11 +76,16 @@ function isNetworkFailure(error: unknown) {
   return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
 }
 
-function reservationActionError(error: unknown, action: 'save' | 'cancel') {
+function reservationActionError(error: unknown, action: 'save' | 'cancel', startedOnline = false) {
+  if (error instanceof TypeError && startedOnline) {
+    return action === 'save'
+      ? 'Odgovor poslužitelja nije stigao pa ne možemo potvrditi je li rezervacija spremljena. Provjerite popis rezervacija tvrtke prije ponovnog slanja; uneseni podaci su sačuvani.'
+      : 'Odgovor poslužitelja nije stigao pa ne možemo potvrditi je li rezervacija otkazana. Provjerite popis rezervacija tvrtke prije ponovnog slanja; razlog je sačuvan.'
+  }
   if (isNetworkFailure(error)) {
     return action === 'save'
-      ? 'Mrežna veza je prekinuta. Rezervacija nije spremljena. Podaci su sačuvani; vratite vezu i pokušajte ponovno.'
-      : 'Mrežna veza je prekinuta. Rezervacija nije otkazana. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
+      ? 'Mrežna veza je prekinuta. Zahtjev nije poslan. Podaci su sačuvani; vratite vezu i pokušajte ponovno.'
+      : 'Mrežna veza je prekinuta. Zahtjev nije poslan. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
   }
   if (error instanceof Error) return error.message
   return action === 'save'
@@ -345,13 +351,20 @@ function CompanyReservationsContent() {
     retry: false,
   })
   const create = useMutation({
-    mutationFn: createCompanyReservation,
+    mutationFn: ({
+      startedOnline: _startedOnline,
+      ...reservation
+    }: CompanyReservationCreate & { startedOnline: boolean }) =>
+      createCompanyReservation(reservation),
     networkMode: 'always',
     retry: false,
     onSuccess: (reservation) => {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      if (error instanceof TypeError && variables.startedOnline) {
+        invalidateBooking(queryClient, variables.vessel)
+      }
       if (
         error instanceof ApiError &&
         error.code === 'period_unavailable' &&
@@ -362,16 +375,25 @@ function CompanyReservationsContent() {
     },
   })
   const cancel = useMutation({
-    mutationFn: ({ id, reason }: { id: number; reason: string; vesselId: number }) =>
-      cancelCompanyReservation(id, reason),
+    mutationFn: ({
+      id,
+      reason,
+    }: {
+      id: number
+      reason: string
+      vesselId: number
+      startedOnline: boolean
+    }) => cancelCompanyReservation(id, reason),
     networkMode: 'always',
     retry: false,
     onSuccess: (reservation) => {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
-      setCancelFeedback(reservationActionError(error, 'cancel'))
-      if (error instanceof ApiError) invalidateBooking(queryClient, variables.vesselId)
+      setCancelFeedback(reservationActionError(error, 'cancel', variables.startedOnline))
+      if (error instanceof ApiError || (error instanceof TypeError && variables.startedOnline)) {
+        invalidateBooking(queryClient, variables.vesselId)
+      }
     },
   })
 
@@ -501,6 +523,7 @@ function CompanyReservationsContent() {
         start_date: startDate!,
         end_date: endDate!,
         services: serviceIds,
+        startedOnline: navigator.onLine,
       },
       {
         onSuccess: (reservation) => {
@@ -528,6 +551,7 @@ function CompanyReservationsContent() {
         id: cancellationTarget.id,
         reason: cancelReason.trim(),
         vesselId: cancellationTarget.vessel.id,
+        startedOnline: navigator.onLine,
       },
       {
         onSuccess: (reservation) => {
@@ -973,7 +997,7 @@ function CompanyReservationsContent() {
             )}
             {create.isError && !periodConflict && createError?.status !== 400 && (
               <Alert color="red" role="alert">
-                {reservationActionError(create.error, 'save')}
+                {reservationActionError(create.error, 'save', create.variables?.startedOnline)}
               </Alert>
             )}
             {(otherCreateErrors || (createError?.status === 400 && !createError.errors)) && (
