@@ -21,6 +21,7 @@ import { WeatherForecast } from '../../components/WeatherForecast'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { conflict, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import {
+  type PriceSnapshot,
   readHistoryReservationDraft,
   saveHistoryReservationDraft,
   saveReservationDraft,
@@ -30,15 +31,22 @@ import styles from './VesselDetailsPage.module.css'
 
 // Keep the last displayed quote through reconnects and background refreshes.
 // A catalogue refresh can remove a mismatch before the user reads the notice.
-function usePriceChange(selection: string, quote: Quote | undefined, mismatch: boolean) {
+function usePriceChange(
+  selection: string,
+  quote: Quote | undefined,
+  mismatch: boolean,
+  initial?: PriceSnapshot,
+) {
   const price = quote && [quote.daily_price, quote.services_total, quote.total].map(cents).join('/')
-  const [last, setLast] = useState({ selection, price, changed: mismatch })
-  if (selection !== last.selection) {
-    setLast({ selection, price, changed: mismatch })
-  } else if (price && !last.changed && (mismatch || price !== last.price)) {
-    setLast({ selection, price, changed: mismatch || last.price !== undefined })
+  const [last, setLast] = useState({ selection, snapshot: initial })
+  const previous = selection === last.selection ? last.snapshot : undefined
+  if (price && (!previous || price !== previous.price || (mismatch && !previous.changed))) {
+    const changed = mismatch || previous !== undefined
+    setLast({ selection, snapshot: { price, changed } })
+  } else if (selection !== last.selection) {
+    setLast({ selection, snapshot: undefined })
   }
-  return last.changed
+  return last.snapshot
 }
 
 function PriceEstimate({ quote, services }: { quote: Quote; services: VesselService[] }) {
@@ -94,19 +102,13 @@ export function VesselRental({
       return {
         period: { start_date: draft.start_date, end_date: draft.end_date },
         services: draft.services,
+        snapshot: draft.snapshot,
       }
     }
     return { period: searchPeriod(params, today), services: [] as number[] }
   })
   const [period, setPeriod] = useState(initialDraft.period)
   const [ids, setIds] = useState<number[]>(initialDraft.services)
-  // Keep edits on this history entry only, even before the request form is opened.
-  useEffect(() => {
-    if (period === initialDraft.period && ids === initialDraft.services) return
-    if ((window.history.state?.key ?? 'default') !== key) return
-    saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids })
-  }, [period, ids, initialDraft, vesselId, key])
-
   const [serviceWarning, setServiceWarning] = useState('')
   const [storageError, setStorageError] = useState(false)
   const lastServiceError = useRef('')
@@ -150,11 +152,24 @@ export function VesselRental({
   const periodError =
     otherErrors || (invalid && !serviceError ? 'Provjerite odabrane datume i usluge.' : '')
   const stalePrices = available && !servicePricesMatch(quote.data, selected)
-  const priceChanged = usePriceChange(
+  const snapshot = usePriceChange(
     JSON.stringify(reservationKeys.quote(request)),
     available ? quote.data : undefined,
     stalePrices || (available && cents(dailyPrice) !== cents(quote.data.daily_price)),
+    initialDraft.snapshot,
   )
+  // Save even an unedited period from search once its first price is displayed.
+  useEffect(() => {
+    if (
+      snapshot === initialDraft.snapshot &&
+      period === initialDraft.period &&
+      ids === initialDraft.services
+    )
+      return
+    if ((window.history.state?.key ?? 'default') !== key) return
+    saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids }, snapshot)
+  }, [period, ids, initialDraft, vesselId, key, snapshot])
+
   const refreshServices = services.refetch
 
   // Refresh once per conflicting response. The quote remains authoritative even if the
@@ -312,7 +327,7 @@ export function VesselRental({
             Za procjenu cijene odaberite datum preuzimanja i povrata.
           </Text>
         )}
-        {priceChanged && (
+        {snapshot?.changed && (
           <Alert role="status" color="yellow">
             Cijena se promijenila. Provjerite novu procjenu prije nastavka.
           </Alert>

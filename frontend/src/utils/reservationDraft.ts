@@ -68,12 +68,16 @@ export function clearReservationDraft(vesselId: number) {
   }
 }
 
-export function saveHistoryReservationDraft({
-  vessel,
-  start_date,
-  end_date,
-  services = [],
-}: QuoteParams) {
+// Only used for comparison on the original history entry, never for booking.
+export interface PriceSnapshot {
+  price: string
+  changed: boolean
+}
+
+export function saveHistoryReservationDraft(
+  { vessel, start_date, end_date, services = [] }: QuoteParams,
+  snapshot?: PriceSnapshot,
+) {
   try {
     const current =
       window.history.state && typeof window.history.state === 'object'
@@ -82,7 +86,10 @@ export function saveHistoryReservationDraft({
     const usr =
       current.usr && typeof current.usr === 'object' ? (current.usr as Record<string, unknown>) : {}
     window.history.replaceState(
-      { ...current, usr: { ...usr, reservationDraft: { vessel, start_date, end_date, services } } },
+      {
+        ...current,
+        usr: { ...usr, reservationDraft: { vessel, start_date, end_date, services, snapshot } },
+      },
       '',
     )
   } catch {
@@ -94,7 +101,7 @@ export function readHistoryReservationDraft(
   state: unknown,
   vesselId: number,
   today?: string,
-): ReservationDraft | null {
+): (ReservationDraft & { snapshot?: PriceSnapshot }) | null {
   if (!state || typeof state !== 'object') return null
   const entry = (state as { reservationDraft?: unknown }).reservationDraft
   if (!entry || typeof entry !== 'object') return null
@@ -109,5 +116,16 @@ export function readHistoryReservationDraft(
   ) {
     return { start_date, end_date, services: validServices(services) }
   }
-  return parseReservationDraft(entry, today)
+  const draft = parseReservationDraft(entry, today)
+  const { snapshot } = entry as { snapshot?: Partial<PriceSnapshot> }
+  if (
+    !draft ||
+    !Array.isArray(services) ||
+    services.length !== draft.services.length ||
+    typeof snapshot?.price !== 'string' ||
+    !/^\d+\/\d+\/\d+$/.test(snapshot.price) ||
+    typeof snapshot.changed !== 'boolean'
+  )
+    return draft
+  return { ...draft, snapshot: { price: snapshot.price, changed: snapshot.changed } }
 }

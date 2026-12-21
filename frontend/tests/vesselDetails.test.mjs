@@ -379,19 +379,46 @@ test('quote is authoritative when the service price changes', async (t) => {
   assert.equal(await warning.count(), 0)
 })
 
-test('reconnecting with a matching new catalogue and quote warns until dates change', async (t) => {
-  let price = '150.00'
-  const p = await setup(t, {
-    '/api/vessels/5/': (send) => send({ ...vessel(5), daily_price: price }),
+function setupDailyPrice(t, getPrice) {
+  return setup(t, {
+    '/api/vessels/5/': (send) => send({ ...vessel(5), daily_price: getPrice() }),
     '/api/reservation-quotes/': (send) =>
       send({
         available: true,
         days: 1,
-        daily_price: price,
+        daily_price: getPrice(),
         services_total: '0.00',
-        total: price,
+        total: getPrice(),
       }),
   })
+}
+
+test('returning from the company compares the new quote only on the original history entry', async (t) => {
+  let price = '150.00'
+  const p = await setupDailyPrice(t, () => price)
+  await p.goto(detail + dates)
+  await total(p)
+  const warning = p.getByText(/Cijena se promijenila/)
+  assert.equal(await warning.count(), 0)
+  await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
+  await button(p, 'Natrag').waitFor()
+  price = '210.00'
+  await button(p, 'Natrag').click()
+  await p
+    .getByText(/210,00/)
+    .nth(2)
+    .waitFor()
+  assert(await warning.isVisible())
+
+  await p.goto('/' + dates)
+  await p.getByRole('link', { name: 'Plovilo 5' }).click()
+  await total(p)
+  assert.equal(await warning.count(), 0)
+})
+
+test('reconnecting with a matching new catalogue and quote warns until dates change', async (t) => {
+  let price = '150.00'
+  const p = await setupDailyPrice(t, () => price)
   await p.goto(detail + dates)
   await total(p)
   const warning = p.getByText(/Cijena se promijenila/)
@@ -442,6 +469,12 @@ test('a price warning does not carry over after continuing to the request form',
   await refresh(p)
   await p.getByText(/175,00/).waitFor()
   await warning.waitFor()
+  await p.getByRole('link', { name: 'Tvrtka 5' }).click()
+  await button(p, 'Natrag').waitFor()
+  await p.goBack()
+  await p.getByText(/175,00/).waitFor()
+  assert(await warning.isVisible())
+  assert(await p.getByRole('checkbox').isChecked())
   await action(p).click()
   await p.waitForURL(origin + detail + '/rezervacija')
   await p.getByText(/Ukupno 175,00/).waitFor()
