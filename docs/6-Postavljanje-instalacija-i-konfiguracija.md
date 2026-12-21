@@ -293,7 +293,7 @@ Cijela konfiguracija Rendera nalazi se u `render.yaml` (Render Blueprint) u kori
 | Postavljeni podsustav | Infrastruktura i izvor koda | Izgradnja i pokretanje | Konfiguracija i varijable okruženja |
 | --- | --- | --- | --- |
 | Klijentski dio | Dio web servisa `chartit` (Render, besplatni plan, regija Frankfurt); mapa `frontend/`, grana `main` | `npm ci && npm run build`; Vite sprema build u `backend/frontend_dist`, odakle ga poslužuje WhiteNoise | Nema varijabli; API se poziva relativnim putanjama |
-| Poslužiteljski dio | Web servis `chartit`; mapa `backend/`, grana `main`, `PYTHON_VERSION` i `NODE_VERSION` iz `render.yaml` | Build: `pip install -r requirements.txt` i `collectstatic`. Start: `python manage.py migrate`, zatim `gunicorn config.wsgi` | `DJANGO_*`, `DATABASE_*`, `GOOGLE_*`, `MEDIA_S3_*`, `WEATHER_*` (odjeljak [Varijable okruženja na Renderu](#varijable-okruženja-na-renderu)) |
+| Poslužiteljski dio | Web servis `chartit`; mapa `backend/`, grana `main`, `PYTHON_VERSION` i `NODE_VERSION` iz `render.yaml` | Build: `pip install -r requirements.txt` i `collectstatic`. Pri pokretanju se izvršavaju migracije, jednokratno punjenje kataloga i `gunicorn config.wsgi` | `DJANGO_*`, `DATABASE_*`, `GOOGLE_*`, `MEDIA_S3_*`, `WEATHER_*` (odjeljak [Varijable okruženja na Renderu](#varijable-okruženja-na-renderu)) |
 | Baza podataka | `chartit-db`, PostgreSQL 17 (ista glavna verzija kao u `docker-compose.yml` i CI-ju), besplatni plan, regija Frankfurt | Migracije se izvršavaju u start naredbi pri svakom postavljanju (besplatni plan nema zasebnu pre-deploy naredbu) | `DATABASE_URL` (interni URL, povezuje Render), `DATABASE_SSLMODE=require` |
 | Pohrana fotografija | Spremnik `chartit-media`, Cloudflare R2, jurisdikcija EU | Nema izgradnje; Django koristi spremnik kada je postavljen `MEDIA_S3_BUCKET` | `MEDIA_S3_*` (odjeljak [Medijske datoteke](#medijske-datoteke-fotografije-plovila)) |
 
@@ -302,11 +302,11 @@ Health check je `/api/health/`: promet prelazi na novu verziju tek kada ona odgo
 ### Postupak postavljanja
 
 1. Na Renderu odabrati New > Blueprint, povezati GitHub repozitorij i potvrditi resurse koje Render pročita iz `render.yaml` (web servis i bazu).
-2. Render stvara bazu, generira `DJANGO_SECRET_KEY` i povezuje `DATABASE_URL`, zatim izvršava build i start naredbu. Shema baze nastaje migracijama u start naredbi, pa nije potreban ručni korak nad bazom.
+2. Prije prvog uspješnog pokretanja treba postaviti svih pet varijabli `MEDIA_S3_*` za spremnik R2. Render stvara bazu, generira `DJANGO_SECRET_KEY` i povezuje `DATABASE_URL`, zatim izvršava build i start naredbu. Shema baze nastaje migracijama u start naredbi, pa nije potreban ručni korak nad bazom.
 3. Ako je naziv `chartit` zauzet, Render servisu dodjeljuje drugi naziv poslužitelja (ovdje `chartit-okv1.onrender.com`). Taj naziv treba upisati u `DJANGO_ALLOWED_HOSTS` i `DJANGO_CSRF_TRUSTED_ORIGINS` u `render.yaml`.
 4. Postaviti spremnik fotografija (odjeljak [Postavljanje spremnika](#postavljanje-spremnika-cloudflare-r2)) i produkcijski OAuth klijent (odjeljak [Google OAuth prijava](#google-oauth-prijava)), a njihove tajne upisati ručno u Render > `chartit` > Environment.
 5. Provjeriti https://chartit-okv1.onrender.com/api/health/, koji mora vratiti `{"status": "ok", "database": "ok"}`, prijavu Googleom i prikaz plovila s fotografijama na početnoj stranici.
-6. Stvoriti administratora za Django admin, napuniti demo katalog i postaviti administratora platforme (odjeljak [Pristup i administracija](#pristup-i-administracija)).
+6. Provjeriti demo katalog, stvoriti administratora za Django admin i postaviti administratora platforme (odjeljak [Pristup i administracija](#pristup-i-administracija)).
 
 ### Varijable okruženja na Renderu
 
@@ -462,7 +462,7 @@ Zapisi (logovi) servisa vide se u Render > `chartit` > Logs, a tijek i zapis sva
 
 #### Naredbe nad produkcijskom bazom
 
-Besplatni plan nema pristup ljusci (shell) na poslužitelju, pa se upravljačke naredbe (`createsuperuser`, `promote_admin`, `seed_catalog`) pokreću s vlastitog računala, spojene na produkcijsku bazu preko vanjskog URL-a (Render > `chartit-db` > External Database URL). Vanjske veze s Renderovom bazom uvijek su šifrirane.
+Besplatni plan nema pristup ljusci (shell) na poslužitelju, pa se upravljačke naredbe (`createsuperuser`, `promote_admin`) pokreću s vlastitog računala, spojene na produkcijsku bazu preko vanjskog URL-a (Render > `chartit-db` > External Database URL). Vanjske veze s Renderovom bazom uvijek su šifrirane.
 
 Izravan pristup produkcijskoj bazi trenutačno ima samo voditelj projekta (Sven Matić): jedino on ima vanjski URL baze i pokreće ove naredbe. URL sadrži lozinku baze, pa se ne dijeli s drugim članovima, ne šalje u WhatsApp grupu i ne sprema u `.env`, commit ni poruku. Ostali članovi podatke u produkciji pregledavaju i ispravljaju kroz Django admin (odjeljak [Django admin](#django-admin)). Ako izravan pristup zatreba još nekome, voditelj mu ga daje privremeno, a nakon toga se lozinka baze mijenja na Renderu.
 
@@ -543,20 +543,17 @@ Postupak:
 
 #### Početni podaci u produkciji
 
-Demo katalog na javnoj instanci puni se istom naredbom kao lokalno (odjeljak [Početni podaci](#početni-podaci)), uz `--force`. Uz `DATABASE_URL` u istoj se naredbi postavljaju i varijable `MEDIA_S3_*` s vrijednostima s Rendera, kako bi fotografije završile u spremniku. Ni one se ne upisuju u `.env`.
+Nakon spajanja u `main` Render uz uključenu automatsku sinkronizaciju Blueprinta i automatsko postavljanje preuzima naredbu iz `render.yaml`. Ako je sinkronizacija isključena, odaberite Manual Sync na Blueprintu. Nakon uspješnih migracija, prije pokretanja Gunicorna, Render izvršava
 
 ```bash
-DJANGO_DEBUG=False \
-DATABASE_URL='<vanjski URL>' \
-MEDIA_S3_BUCKET='chartit-media' \
-MEDIA_S3_ENDPOINT_URL='<S3 API adresa>' \
-MEDIA_S3_PUBLIC_URL='<javna adresa spremnika>' \
-MEDIA_S3_ACCESS_KEY_ID='<ključ>' \
-MEDIA_S3_SECRET_ACCESS_KEY='<tajni ključ>' \
-python manage.py seed_catalog --force
+python manage.py seed_catalog --extended --once --force
 ```
 
-`DJANGO_DEBUG=False` je obavezan. Naredba odbija rad kada je pohrana lokalni disk, jer bi u produkcijskoj bazi nastali zapisi fotografija čije su datoteke samo na računalu koje je pokrenulo naredbu. Ta se provjera izvodi samo kada je `DEBUG` isključen, a lokalni `.env` postavlja `DJANGO_DEBUG=True`. Bez `DJANGO_DEBUG=False` u naredbi, izostavljena varijabla `MEDIA_S3_*` ne bi bila otkrivena.
+Prvo pokretanje u svakoj bazi dopunjava demo katalog bez brisanja postojećih podataka. Na praznoj bazi nastaje 86 aktivnih plovila i jedna neaktivna Zadranka. Naredba ne stvara korisnike i ne omogućuje testnu prijavu. Za fotografije i minijature koristi se Cloudflare R2. Bez konfiguriranog spremnika naredba zaustavlja pokretanje kako u bazi ne bi ostale poveznice na privremene lokalne datoteke.
+
+Oznaka `extended-v1` u tablici `fleet_catalogseed` sprema se u istoj transakciji kao i podaci. Pri svakom sljedećem pokretanju u dnevniku se ispisuje „Prošireni demo katalog već je učitan.” Tako se naknadno preimenovana ili uklonjena plovila ne dodaju ponovno. Opcija `--once` ne dopušta `--reset`.
+
+Ako punjenje ne uspije, u dnevniku provjerite uzrok, ispravite konfiguraciju i pokrenite Manual Deploy. Promjene baze poništavaju se zajedno s oznakom pa se uvoz ponavlja. Datoteke već poslane u R2 mogu ostati u spremniku jer pohrana nije dio transakcije baze.
 
 U provjeri punjenja baze otvorite javni `/api/vessels/` i provjerite katalog te da adrese minijatura počinju s `MEDIA_S3_PUBLIC_URL`. Na prvoj predaji taj je korak zabilježen kao ST-04. Početna stranica koristi isti API od PR-a #152. [Ispitivanje ST-04](5-Ispitivanje.md#53-provedena-ispitivanja-i-rezultati), [PR #152](https://github.com/tmpteamname1/ChartIt/pull/152)
 
@@ -564,7 +561,7 @@ U provjeri punjenja baze otvorite javni `/api/vessels/` i provjerite katalog te 
 
 Promjene ulaze u `main` kroz pull request. Pravilo grane traži odobrenje drugog člana i uspješan CI prije spajanja. Voditelj ga može zaobići, a u Iteraciji 1 dio pull requestova spojen je bez odobrenja. [Pregled aktivnosti grupe](A-Pregled-aktivnosti-grupe.md#a4-pregled-promjena-u-repozitoriju)
 
-Push u `main` automatski pokreće postavljanje na Renderu. Izvode se build i migracije, a nova verzija prima promet nakon uspješnog health checka. Projekti GitHub Actions i Render izvode vlastite provjere, pri čemu Render pokreće postavljanje čim se promijeni glavna grana. Ručno ponovno postavljanje pokreće se u Render > `chartit` > Manual Deploy.
+Push u `main` automatski pokreće postavljanje na Renderu. Nakon builda i migracija provjerava se jednokratno punjenje kataloga, a nova verzija prima promet nakon uspješnog health checka. Projekti GitHub Actions i Render izvode vlastite provjere, pri čemu Render pokreće postavljanje čim se promijeni glavna grana. Ručno ponovno postavljanje pokreće se u Render > `chartit` > Manual Deploy.
 
 #### Sigurnosne kopije
 
@@ -580,41 +577,28 @@ Na Renderu:
 
 1. Obrisati staru bazu: `chartit-db` > Settings > Delete Database. Radni prostor smije imati samo jednu besplatnu bazu, pa se stara briše prije stvaranja nove.
 2. Stvoriti novu bazu: na stranici Blueprinta pokrenuti Manual Sync, koji prema `render.yaml` ponovno stvara `chartit-db` i povezuje `DATABASE_URL` web servisa s njom. Ako to ne ponudi, bazu stvoriti ručno (New > Postgres: ime `chartit-db`, baza `chartit`, korisnik `chartit`, Frankfurt, Postgres 17, Free) i u `chartit` > Environment postaviti `DATABASE_URL` na unutarnji (Internal) URL nove baze.
-3. Pokrenuti ponovno postavljanje (`chartit` > Manual Deploy). Pri pokretanju se izvode migracije nad praznom bazom.
-4. Po želji isprazniti mapu `vessels/` u spremniku R2, jer zapisi starih fotografija više ne postoje.
+3. Provjeriti da su varijable `MEDIA_S3_*` postavljene. Ako postavljanje nije već pokrenuto, odabrati `chartit` > Manual Deploy. Pri pokretanju se izvode migracije i automatski puni prošireni katalog. Ne prazniti mapu `vessels/` jer u njoj mogu već biti fotografije iz nove baze.
+4. Provjeriti dnevnik, `/api/health/` i javni katalog s fotografijama (odjeljak [Početni podaci u produkciji](#početni-podaci-u-produkciji)).
 
 Na vlastitom računalu (priprema kao u odjeljku [Naredbe nad produkcijskom bazom](#naredbe-nad-produkcijskom-bazom), uz ažuran `main`), u terminalu, a ne kroz alat umjetne inteligencije:
 
-5. Učitati tajne u ljusku bez prikaza i bez zapisa u povijest naredbi. Vanjski URL je u `chartit-db` > Connect > External, a vrijednosti `MEDIA_S3_*` u `chartit` > Environment:
+5. Učitati vanjski URL nove baze iz Render > `chartit-db` > Connect > External bez prikaza i bez zapisa u povijest naredbi.
 
    ```bash
    echo "External Database URL:"; read -rs DB_URL; echo
-   echo "MEDIA_S3_ENDPOINT_URL:"; read -rs S3_ENDPOINT; echo
-   echo "MEDIA_S3_PUBLIC_URL:"; read -rs S3_PUBLIC; echo
-   echo "MEDIA_S3_ACCESS_KEY_ID:"; read -rs S3_KEY; echo
-   echo "MEDIA_S3_SECRET_ACCESS_KEY:"; read -rs S3_SECRET; echo
    ```
 
-6. Provjeriti da su migracije izvedene (svi retci označeni s `[X]`). Ako nisu, postavljanje još nije završilo ili `DATABASE_URL` web servisa ne pokazuje na novu bazu:
+6. Provjeriti da su sve migracije označene s `[X]`. Ako nisu, provjeriti je li postavljanje završilo i pokazuje li `DATABASE_URL` web servisa na novu bazu.
 
    ```bash
    DATABASE_URL="$DB_URL" python manage.py showmigrations
    ```
 
-7. Napuniti demo katalog (odjeljak [Početni podaci u produkciji](#početni-podaci-u-produkciji)) i stvoriti račun superkorisnika:
+7. Stvoriti račun superkorisnika.
 
    ```bash
-   DJANGO_DEBUG=False \
-   DATABASE_URL="$DB_URL" \
-   MEDIA_S3_BUCKET='chartit-media' \
-   MEDIA_S3_ENDPOINT_URL="$S3_ENDPOINT" \
-   MEDIA_S3_PUBLIC_URL="$S3_PUBLIC" \
-   MEDIA_S3_ACCESS_KEY_ID="$S3_KEY" \
-   MEDIA_S3_SECRET_ACCESS_KEY="$S3_SECRET" \
-   python manage.py seed_catalog --force
-
    DATABASE_URL="$DB_URL" python manage.py createsuperuser
-   unset DB_URL S3_ENDPOINT S3_PUBLIC S3_KEY S3_SECRET
+   unset DB_URL
    ```
 
 8. Kada se članovi tima i asistenti ponovno prijave Googleom, superkorisnik im u Django adminu ponovno daje pristup (odjeljak [Django admin](#django-admin)) i ulogu `ADMINISTRATOR` kome je potrebna (odjeljak [Administrator platforme](#administrator-platforme)).

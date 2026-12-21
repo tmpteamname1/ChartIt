@@ -12,6 +12,13 @@ from config.validators import IMAGE_VALIDATORS
 from .images import make_thumbnail
 
 
+class CatalogSeed(models.Model):
+    """Successful one-time imports, independent of later edits to demo vessels."""
+
+    name = models.CharField(max_length=64, primary_key=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class Category(models.Model):
     name = models.CharField('naziv', max_length=100)
 
