@@ -71,6 +71,22 @@ function isDate(value: string | null): value is string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
+function isNetworkFailure(error: unknown) {
+  return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
+}
+
+function reservationActionError(error: unknown, action: 'save' | 'cancel') {
+  if (isNetworkFailure(error)) {
+    return action === 'save'
+      ? 'Mrežna veza je prekinuta. Rezervacija nije spremljena. Podaci su sačuvani; vratite vezu i pokušajte ponovno.'
+      : 'Mrežna veza je prekinuta. Rezervacija nije otkazana. Razlog je sačuvan; vratite vezu i pokušajte ponovno.'
+  }
+  if (error instanceof Error) return error.message
+  return action === 'save'
+    ? 'Rezervaciju nije moguće spremiti. Pokušajte ponovno.'
+    : 'Otkazivanje nije uspjelo. Pokušajte ponovno.'
+}
+
 function readFilters(params: URLSearchParams): CompanyReservationFilters {
   const statusValue = params.get('status')
   const fromValue = params.get('start_date_from')
@@ -330,7 +346,11 @@ function CompanyReservationsContent() {
   })
   const create = useMutation({
     mutationFn: createCompanyReservation,
+    networkMode: 'always',
     retry: false,
+    onSuccess: (reservation) => {
+      invalidateBooking(queryClient, reservation.vessel.id)
+    },
     onError: (error) => {
       if (
         error instanceof ApiError &&
@@ -344,12 +364,14 @@ function CompanyReservationsContent() {
   const cancel = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason: string; vesselId: number }) =>
       cancelCompanyReservation(id, reason),
+    networkMode: 'always',
     retry: false,
+    onSuccess: (reservation) => {
+      invalidateBooking(queryClient, reservation.vessel.id)
+    },
     onError: (error, variables) => {
-      setCancelFeedback(
-        error instanceof Error ? error.message : 'Otkazivanje nije uspjelo. Osvježavam podatke.',
-      )
-      invalidateBooking(queryClient, variables.vesselId)
+      setCancelFeedback(reservationActionError(error, 'cancel'))
+      if (error instanceof ApiError) invalidateBooking(queryClient, variables.vesselId)
     },
   })
 
@@ -482,7 +504,6 @@ function CompanyReservationsContent() {
       },
       {
         onSuccess: (reservation) => {
-          invalidateBooking(queryClient, reservation.vessel.id)
           setFeedback(
             `Rezervacija #${reservation.id} je spremljena. Korisnik će primiti obavijest e-poštom.`,
           )
@@ -510,7 +531,6 @@ function CompanyReservationsContent() {
       },
       {
         onSuccess: (reservation) => {
-          invalidateBooking(queryClient, reservation.vessel.id)
           setFeedback(
             `Rezervacija #${reservation.id} je otkazana. Korisnik će primiti obavijest e-poštom.`,
           )
@@ -754,9 +774,7 @@ function CompanyReservationsContent() {
               />
               {cancel.isError && (
                 <Alert color="red" role="alert">
-                  {cancel.error instanceof Error
-                    ? cancel.error.message
-                    : 'Otkazivanje nije uspjelo. Pokušajte ponovno.'}
+                  {reservationActionError(cancel.error, 'cancel')}
                 </Alert>
               )}
               <Group justify="flex-end" gap="sm" wrap="wrap">
@@ -955,7 +973,7 @@ function CompanyReservationsContent() {
             )}
             {create.isError && !periodConflict && createError?.status !== 400 && (
               <Alert color="red" role="alert">
-                {createError?.message ?? 'Rezervaciju nije moguće spremiti. Pokušajte ponovno.'}
+                {reservationActionError(create.error, 'save')}
               </Alert>
             )}
             {(otherCreateErrors || (createError?.status === 400 && !createError.errors)) && (

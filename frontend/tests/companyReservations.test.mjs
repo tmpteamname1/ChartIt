@@ -124,6 +124,11 @@ async function setup(t, options = {}) {
   let failNextListRequest = false
   let cancellationReason
   let createdPayload
+  let holdNextPost = false
+  let nextPostStarted = Promise.resolve()
+  let announcePostStarted
+  let heldPost = Promise.resolve()
+  let releaseHeldPost
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -145,6 +150,10 @@ async function setup(t, options = {}) {
           ? 'text/css'
           : 'text/html'
       return route.fulfill({ contentType, body: assets.get(path) ?? assets.get('/index.html') })
+    }
+
+    if (!(await page.evaluate(() => navigator.onLine))) {
+      return route.abort('internetdisconnected')
     }
 
     const send = (json, status = 200) => route.fulfill({ status, json })
@@ -222,6 +231,11 @@ async function setup(t, options = {}) {
     }
     if (path === '/api/company/reservations/' && route.request().method() === 'POST') {
       createdPayload = route.request().postDataJSON()
+      if (holdNextPost) {
+        holdNextPost = false
+        announcePostStarted?.()
+        await heldPost
+      }
       if (conflictOnce) {
         conflictOnce = false
         return send(
@@ -241,6 +255,11 @@ async function setup(t, options = {}) {
     const cancelMatch = path.match(/^\/api\/company\/reservations\/(\d+)\/cancel\/$/)
     if (cancelMatch && route.request().method() === 'POST') {
       cancellationReason = route.request().postDataJSON()?.reason
+      if (holdNextPost) {
+        holdNextPost = false
+        announcePostStarted?.()
+        await heldPost
+      }
       const currentBookings = bookingsByUser.get(sessionUserId) ?? []
       if (cancelTransitionConflict) {
         cancelTransitionConflict = false
@@ -289,7 +308,41 @@ async function setup(t, options = {}) {
     failNextListRequest() {
       failNextListRequest = true
     },
+    pauseNextPost() {
+      holdNextPost = true
+      nextPostStarted = new Promise((resolve) => {
+        announcePostStarted = resolve
+      })
+      heldPost = new Promise((resolve) => {
+        releaseHeldPost = resolve
+      })
+    },
+    waitForPost() {
+      return nextPostStarted
+    },
+    releasePost() {
+      releaseHeldPost?.()
+    },
   }
+}
+
+async function fillValidAddReservation(page) {
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  await dialog.getByLabel('Adresa e-pošte korisnika').fill('ana@example.com')
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Ana Kovač').waitFor()
+  await dialog.getByRole('combobox', { name: 'Plovilo' }).click()
+  await page.getByRole('option', { name: 'Adria 38 · Split' }).click()
+  await dialog.getByLabel('Broj putnika').fill('3')
+  const period = dialog.getByLabel('Razdoblje najma')
+  await period.click()
+  await page.getByRole('button', { name: '12 lipnja 2027' }).click()
+  await page.getByRole('button', { name: '16 lipnja 2027' }).click()
+  await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+  await dialog.getByRole('heading', { name: 'Dodaj rezervaciju' }).click()
+  await dialog.getByText('600,00').waitFor()
+  return dialog
 }
 
 test('URL filters, mobile cards and allowed cancellation work together', async (t) => {
@@ -527,4 +580,97 @@ test('the add-reservation dialog can be cancelled during an offline customer loo
   const reopened = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
   assert.equal(await reopened.getByText(/Odabrani korisnik:/).count(), 0)
   assert.equal(await reopened.getByRole('alert').count(), 0)
+})
+
+test('creating a reservation offline fails immediately and does not send after reconnecting', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  await save.waitFor()
+  assert.equal(await save.isDisabled(), false)
+
+  await page.context().setOffline(true)
+  await save.click()
+  await dialog
+    .getByRole('alert')
+    .getByText(/Mrežna veza je prekinuta\. Rezervacija nije spremljena/)
+    .waitFor()
+  assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), 'ana@example.com')
+  assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
+  assert.equal(await dialog.getByRole('button', { name: 'Odustani' }).isDisabled(), false)
+
+  await page.context().setOffline(false)
+  await page.waitForTimeout(150)
+  assert.equal(
+    app.calls.filter((call) => call.method === 'POST' && call.path === '/api/company/reservations/')
+      .length,
+    0,
+  )
+  assert.equal(await dialog.isVisible(), true)
+})
+
+test('cancelling offline fails immediately, preserves the reason and does not send after reconnecting', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  const row = page.getByRole('row', { name: /#241/ })
+  await row.waitFor()
+  await row.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  const reason = dialog.getByLabel('Razlog otkazivanja')
+  await reason.fill('Promjena plana')
+
+  await page.context().setOffline(true)
+  await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
+  await dialog
+    .getByRole('alert')
+    .getByText(/Mrežna veza je prekinuta\. Rezervacija nije otkazana/)
+    .waitFor()
+  assert.equal(await reason.inputValue(), 'Promjena plana')
+  assert.equal(await dialog.getByRole('button', { name: 'Zadrži rezervaciju' }).isDisabled(), false)
+
+  await page.context().setOffline(false)
+  await page.waitForTimeout(150)
+  assert.equal(
+    app.calls.filter((call) => call.method === 'POST' && /\/cancel\/$/.test(call.path)).length,
+    0,
+  )
+  assert.equal(await dialog.isVisible(), true)
+})
+
+test('create and cancel invalidate the reservation list when their page unmounts mid-request', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('link', { name: 'Rezervacije', exact: true }).click()
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+
+  const addDialog = await fillValidAddReservation(page)
+  app.pauseNextPost()
+  await addDialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await app.waitForPost()
+  await page.goBack()
+  await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
+  await page.goForward()
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+  app.releasePost()
+  await page.getByRole('row', { name: /#300/ }).waitFor()
+
+  const createdRow = page.getByRole('row', { name: /#300/ })
+  await createdRow.getByRole('checkbox').check()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  const cancelDialog = page.getByRole('dialog')
+  await cancelDialog.getByLabel('Razlog otkazivanja').fill('Test invalidacije')
+  app.pauseNextPost()
+  await cancelDialog.getByRole('button', { name: 'Da, otkaži' }).click()
+  await app.waitForPost()
+  await page.goBack()
+  await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
+  await page.goForward()
+  await page.getByRole('row', { name: /#300/ }).waitFor()
+  app.releasePost()
+  await page.getByRole('row', { name: /#300/ }).getByText('Otkazana').waitFor()
 })
