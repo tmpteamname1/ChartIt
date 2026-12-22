@@ -1,0 +1,63 @@
+.page {
+  width: 100%;
+  min-width: 0;
+}
+
+.title,
+.value {
+  overflow-wrap: anywhere;
+}
+
+.weekControls {
+  min-width: 0;
+}
+
+.weekRange {
+  min-width: 10rem;
+  flex: 1 1 12rem;
+}
+
+.day {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+
+.desktopTable {
+  min-width: 0;
+}
+
+.mobileCards {
+  display: none;
+  min-width: 0;
+}
+
+.eventCard {
+  min-width: 0;
+}
+
+.empty {
+  border-inline-start: 3px solid var(--mantine-color-dimmed);
+}
+
+@media (max-width: 47.99em) {
+  .weekControls {
+    align-items: stretch;
+  }
+
+  .weekRange {
+    flex-basis: 100%;
+  }
+
+  .weekControls > button {
+    flex: 1 1 9rem;
+  }
+
+  .desktopTable {
+    display: none;
+  }
+
+  .mobileCards {
+    display: grid;
+  }
+}

@@ -1,7 +1,322 @@
-import { UnavailablePage } from '../../components/UnavailablePage'
+import {
+  Button,
+  Card,
+  Container,
+  Group,
+  Loader,
+  Paper,
+  Popover,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from '@mantine/core'
+import { DatePicker } from '@mantine/dates'
+import { IconCalendarEvent, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
+import { LoadError } from '../../components/LoadError'
+import PageLoader from '../../components/PageLoader'
+import { formatDate } from '../../utils/format'
+import { todayInZagreb } from '../../utils/rentalPeriod'
+import styles from './SchedulePage.module.css'
 
-function SchedulePage() {
-  return <UnavailablePage title="Raspored preuzimanja i povrata" back="requests" />
+const DAY = 24 * 60 * 60 * 1000
+
+function isDate(value: string | null): value is string {
+  return value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDate(value) !== ''
 }
 
-export default SchedulePage
+function addDays(date: string, count: number) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + count * DAY).toISOString().slice(0, 10)
+}
+
+function weekStartFor(date: string) {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return addDays(date, -((weekday + 6) % 7))
+}
+
+function localDateValue(value: Date | string) {
+  if (typeof value === 'string') return value.slice(0, 10)
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const dayHeadingFormat = new Intl.DateTimeFormat('hr-HR', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  timeZone: 'UTC',
+})
+
+const timeFormat = new Intl.DateTimeFormat('hr-HR', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'Europe/Zagreb',
+})
+
+function dayHeading(date: string) {
+  const formatted = dayHeadingFormat.format(new Date(`${date}T00:00:00Z`))
+  return formatted.charAt(0).toLocaleUpperCase('hr-HR') + formatted.slice(1)
+}
+
+function eventName(type: ScheduleEvent['type']) {
+  return type === 'pickup' ? 'Preuzimanje' : 'Povrat'
+}
+
+function eventStatus(event: ScheduleEvent) {
+  const timestamp =
+    event.type === 'pickup' ? event.reservation.picked_up_at : event.reservation.returned_at
+  if (timestamp)
+    return `${event.type === 'pickup' ? 'Preuzeto' : 'Vraćeno'} u ${timeFormat.format(new Date(timestamp))}`
+  return event.type === 'pickup' ? 'Preuzimanje nije evidentirano' : 'Povrat nije evidentiran'
+}
+
+function customerName(event: ScheduleEvent) {
+  const { first_name, last_name, email } = event.reservation.customer
+  return [first_name, last_name].filter(Boolean).join(' ') || email
+}
+
+function ReservationLink({ id }: { id: number }) {
+  return (
+    <Button
+      component={Link}
+      to={`/tvrtka/rezervacije/${id}`}
+      state={{ from: 'schedule' }}
+      variant="subtle"
+      size="compact-sm"
+      aria-label={`Otvori rezervaciju #${id}`}
+    >
+      #{id} <span aria-hidden="true">→</span>
+    </Button>
+  )
+}
+
+function ScheduleEventCard({ event }: { event: ScheduleEvent }) {
+  return (
+    <Card withBorder className={styles.eventCard}>
+      <Stack gap="xs">
+        <Group justify="space-between" align="start" gap="xs" wrap="wrap">
+          <Text fw={700}>{eventName(event.type)}</Text>
+          <Text size="sm" c="dimmed" className={styles.value}>
+            {eventStatus(event)}
+          </Text>
+        </Group>
+        <div>
+          <Text size="xs" c="dimmed">
+            Plovilo
+          </Text>
+          <Text fw={600} className={styles.value}>
+            {event.reservation.vessel.name}
+          </Text>
+        </div>
+        <div>
+          <Text size="xs" c="dimmed">
+            Korisnik
+          </Text>
+          <Text className={styles.value}>{customerName(event)}</Text>
+        </div>
+        <div>
+          <Text size="xs" c="dimmed">
+            Luka
+          </Text>
+          <Text className={styles.value}>{event.reservation.vessel.home_port.name}</Text>
+        </div>
+        <ReservationLink id={event.reservation.id} />
+      </Stack>
+    </Card>
+  )
+}
+
+function ScheduleEventTable({ events }: { events: ScheduleEvent[] }) {
+  return (
+    <div className={styles.desktopTable}>
+      <Table striped highlightOnHover withTableBorder withColumnBorders>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Događaj</Table.Th>
+            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Korisnik</Table.Th>
+            <Table.Th>Luka</Table.Th>
+            <Table.Th>Rezervacija</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {events.map((event) => (
+            <Table.Tr key={`${event.reservation.id}-${event.type}`}>
+              <Table.Td>
+                <Text fw={600}>{eventName(event.type)}</Text>
+                <Text size="sm" c="dimmed">
+                  {eventStatus(event)}
+                </Text>
+              </Table.Td>
+              <Table.Td className={styles.value}>{event.reservation.vessel.name}</Table.Td>
+              <Table.Td className={styles.value}>{customerName(event)}</Table.Td>
+              <Table.Td className={styles.value}>
+                {event.reservation.vessel.home_port.name}
+              </Table.Td>
+              <Table.Td>
+                <ReservationLink id={event.reservation.id} />
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </div>
+  )
+}
+
+export default function SchedulePage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [pickerOpened, setPickerOpened] = useState(false)
+  const currentWeek = weekStartFor(todayInZagreb())
+  const requestedFrom = searchParams.get('from')
+  const from = weekStartFor(isDate(requestedFrom) ? requestedFrom : currentWeek)
+  const to = addDays(from, 6)
+  const query = useQuery({
+    queryKey: reservationKeys.scheduleRange(from, to),
+    queryFn: ({ signal }) => getSchedule(from, to, signal),
+    retry: false,
+  })
+
+  useEffect(() => {
+    if (requestedFrom !== from) {
+      const nextParams = new URLSearchParams(searchParams)
+      nextParams.set('from', from)
+      setSearchParams(nextParams, { replace: true })
+    }
+  }, [from, requestedFrom, searchParams, setSearchParams])
+
+  const days = useMemo(() => {
+    const grouped = new Map<string, ScheduleEvent[]>()
+    const events = [...(query.data ?? [])].sort(
+      (a, b) => a.date.localeCompare(b.date) || (a.type === 'pickup' ? -1 : 1),
+    )
+    for (const event of events) {
+      const dayEvents = grouped.get(event.date) ?? []
+      dayEvents.push(event)
+      grouped.set(event.date, dayEvents)
+    }
+    return [...grouped.entries()]
+  }, [query.data])
+
+  function changeWeek(nextFrom: string, replace = false) {
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('from', weekStartFor(nextFrom))
+    setSearchParams(nextParams, { replace })
+  }
+
+  return (
+    <Container size="xl" px={0} className={styles.page}>
+      <Stack gap="md">
+        <Title order={1} className={styles.title}>
+          Raspored preuzimanja i povrata
+        </Title>
+
+        <Paper withBorder p="md">
+          <Group className={styles.weekControls} justify="space-between" align="center" gap="sm">
+            <div className={styles.weekRange}>
+              <Text fw={600}>Razdoblje</Text>
+              <Text>
+                {formatDate(from)} – {formatDate(to)}
+              </Text>
+            </div>
+            <Button
+              mih={44}
+              variant="light"
+              leftSection={<IconChevronLeft size={18} aria-hidden />}
+              onClick={() => changeWeek(addDays(from, -7))}
+            >
+              Prethodni tjedan
+            </Button>
+            <Button
+              mih={44}
+              variant="light"
+              rightSection={<IconChevronRight size={18} aria-hidden />}
+              onClick={() => changeWeek(addDays(from, 7))}
+            >
+              Sljedeći tjedan
+            </Button>
+          </Group>
+        </Paper>
+
+        {query.isPending && <PageLoader />}
+        {query.isError && !query.data && (
+          <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
+        )}
+        {query.isError && query.data && (
+          <LoadError
+            retry={() => void query.refetch()}
+            pending={query.isFetching}
+            message="Osvježavanje rasporeda nije uspjelo. Prikazani su posljednji poznati podaci."
+          />
+        )}
+        {query.isFetching && query.data && <Text role="status">Osvježavamo raspored…</Text>}
+
+        {query.data?.length === 0 && (
+          <Paper withBorder p="md" className={styles.empty}>
+            <Stack gap="xs" align="start">
+              <Title order={2} size="h3">
+                Nema preuzimanja ni povrata
+              </Title>
+              <Text>Za odabrano razdoblje nema rezervacija.</Text>
+              <Popover opened={pickerOpened} onChange={setPickerOpened} position="bottom-start">
+                <Popover.Target>
+                  <Button
+                    mih={44}
+                    variant="light"
+                    leftSection={<IconCalendarEvent size={18} aria-hidden />}
+                    onClick={() => setPickerOpened((opened) => !opened)}
+                  >
+                    Promijeni razdoblje
+                  </Button>
+                </Popover.Target>
+                <Popover.Dropdown>
+                  <DatePicker
+                    aria-label="Odaberi datum u tjednu"
+                    locale="hr"
+                    value={from}
+                    onChange={(value) => {
+                      if (value) {
+                        changeWeek(weekStartFor(localDateValue(value)))
+                        setPickerOpened(false)
+                      }
+                    }}
+                  />
+                </Popover.Dropdown>
+              </Popover>
+            </Stack>
+          </Paper>
+        )}
+
+        {query.data &&
+          days.map(([date, events]) => (
+            <section key={date} aria-labelledby={`schedule-day-${date}`} className={styles.day}>
+              <Title id={`schedule-day-${date}`} order={2} size="h3">
+                {dayHeading(date)}
+              </Title>
+              <ScheduleEventTable events={events} />
+              <SimpleGrid className={styles.mobileCards} cols={1} spacing="sm">
+                {events.map((event) => (
+                  <ScheduleEventCard key={`${event.reservation.id}-${event.type}`} event={event} />
+                ))}
+              </SimpleGrid>
+            </section>
+          ))}
+
+        {query.data && query.isFetching && query.data.length === 0 && (
+          <Group role="status" gap="xs">
+            <Loader size="sm" />
+            <Text>Provjeravamo odabrani tjedan…</Text>
+          </Group>
+        )}
+      </Stack>
+    </Container>
+  )
+}
