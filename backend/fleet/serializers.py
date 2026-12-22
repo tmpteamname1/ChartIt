@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 
@@ -9,8 +10,9 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from companies.models import Company
+from companies.serializers import COMPANY_MISMATCH_ERROR, matches_company_id
 
-from .models import Category, Photo, Port, Unavailability, Vessel
+from .models import Category, Photo, Port, Service, Unavailability, Vessel
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -269,3 +271,60 @@ class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
 
     class Meta(CompanyVesselCreateSerializer.Meta):
         fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active']
+
+
+class PublicServiceSerializer(serializers.ModelSerializer):
+    """Active additional service offered publicly for a vessel's company."""
+
+    class Meta:
+        model = Service
+        fields = ['id', 'name', 'description', 'price']
+
+
+class CompanyServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ['id', 'name', 'description', 'price', 'is_active']
+        extra_kwargs = {
+            'price': {'min_value': Decimal('0.00')},
+            'is_active': {'default': True},
+        }
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get('request')
+        if request is not None:
+            expected_id = request.user.company_id
+        elif self.instance is not None:
+            expected_id = self.instance.company_id
+        else:
+            expected_id = None
+
+        if expected_id is not None:
+            mismatch_errors = {}
+            if isinstance(self.initial_data, Mapping):
+                for field in ('company', 'company_id'):
+                    if field in self.initial_data and not matches_company_id(
+                        self.initial_data[field], expected_id
+                    ):
+                        mismatch_errors[field] = [COMPANY_MISMATCH_ERROR]
+            if request is not None:
+                for field in ('company', 'company_id'):
+                    if field in request.query_params and not matches_company_id(
+                        request.query_params[field], expected_id
+                    ):
+                        mismatch_errors.setdefault(field, [COMPANY_MISMATCH_ERROR])
+            if mismatch_errors:
+                raise serializers.ValidationError(mismatch_errors)
+
+        return attrs
+
+    def update(self, instance, validated_data):
+        if not validated_data:
+            return instance
+        # A concurrent price edit must not undo a deactivation, or vice versa.
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=list(validated_data.keys()))
+        instance.refresh_from_db()
+        return instance

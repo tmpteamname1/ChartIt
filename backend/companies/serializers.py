@@ -15,7 +15,7 @@ COMPANY_IDENTIFIER_FIELDS = ('id', 'company', 'company_id')
 COMPANY_MISMATCH_ERROR = 'Možete mijenjati samo podatke vlastite tvrtke.'
 
 
-def _matches_company_id(value, expected_id):
+def matches_company_id(value, expected_id):
     if isinstance(value, bool):
         return False
     if isinstance(value, int):
@@ -60,7 +60,7 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
 
         if isinstance(self.initial_data, Mapping):
             for field in COMPANY_IDENTIFIER_FIELDS:
-                if field in self.initial_data and not _matches_company_id(
+                if field in self.initial_data and not matches_company_id(
                     self.initial_data[field], expected_id
                 ):
                     mismatch_errors[field] = [COMPANY_MISMATCH_ERROR]
@@ -68,7 +68,7 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if request is not None:
             for field in COMPANY_IDENTIFIER_FIELDS:
-                if field in request.query_params and not _matches_company_id(
+                if field in request.query_params and not matches_company_id(
                     request.query_params[field], expected_id
                 ):
                     mismatch_errors.setdefault(field, [COMPANY_MISMATCH_ERROR])

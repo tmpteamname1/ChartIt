@@ -14,15 +14,17 @@ from config.api import DomainError
 
 from . import services
 from .filters import StableOrderingFilter, VesselFilter
-from .models import Category, Port, Vessel
+from .models import Category, Port, Service, Vessel
 from .serializers import (
     CategorySerializer,
+    CompanyServiceSerializer,
     CompanyVesselCreateSerializer,
     CompanyVesselSerializer,
     CompanyVesselUpdateSerializer,
     PlatformCategorySerializer,
     PlatformPortSerializer,
     PortSerializer,
+    PublicServiceSerializer,
     UnavailabilitySerializer,
     VesselDetailSerializer,
     VesselListSerializer,
@@ -153,9 +155,16 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     ordering = ['name', 'id']  # id kao drugi ključ da straničenje bude stabilno
     filter_backends = [DjangoFilterBackend, SearchFilter, StableOrderingFilter]
 
+    def get_queryset(self):
+        if self.action == 'services':
+            return Vessel.objects.filter(is_active=True, company__is_active=True)
+        return super().get_queryset()
+
     def get_serializer_class(self):
         if self.action == 'retrieve':
             return VesselDetailSerializer
+        if self.action == 'services':
+            return PublicServiceSerializer
         return VesselListSerializer
 
     def filter_queryset(self, queryset):
@@ -164,6 +173,28 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         if self.action != 'list':
             return queryset
         return super().filter_queryset(queryset)
+
+    @extend_schema(
+        summary='Aktivne dodatne usluge plovila',
+        description=(
+            'Javni popis aktivnih dodatnih usluga tvrtke kojoj plovilo pripada, bez straničenja. '
+            'Neaktivno plovilo ili plovilo neaktivne tvrtke vraća 404.'
+        ),
+        responses={200: PublicServiceSerializer(many=True)},
+    )
+    @action(
+        detail=True,
+        methods=['get'],
+        url_path='services',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def services(self, request, pk=None):
+        vessel = self.get_object()
+        active_services = Service.objects.filter(
+            company_id=vessel.company_id, is_active=True
+        ).order_by('name', 'id')
+        return Response(self.get_serializer(active_services, many=True).data)
 
 
 @extend_schema_view(
@@ -274,3 +305,41 @@ class CompanyVesselViewSet(
             company_id=vessel.company_id, vessel_id=vessel.pk, **serializer.validated_data
         )
         return Response(self.get_serializer(unavailability).data, status=status.HTTP_201_CREATED)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary='Cjenik dodatnih usluga tvrtke',
+        description=(
+            'Vlasnik vidi aktivne i neaktivne usluge svoje tvrtke poredane po nazivu. '
+            'Cijena u eurima naplaćuje se jednom po najmu.'
+        ),
+    ),
+    create=extend_schema(
+        summary='Dodavanje usluge u cjenik',
+        description=(
+            'Usluga vrijedi za sva plovila tvrtke prijavljenog vlasnika. '
+            'Obvezni su naziv i nenegativna cijena. Nova je usluga zadano aktivna.'
+        ),
+    ),
+    partial_update=extend_schema(
+        summary='Izmjena cijene, podataka ili aktivnosti usluge',
+        description=(
+            'Vlasnik šalje samo polja koja mijenja. Za deaktivaciju šalje `is_active: false`. '
+            'Promjena cijene ne utječe na postojeće rezervacije. '
+            'Za uslugu druge tvrtke odgovor je 404.'
+        ),
+    ),
+)
+class CompanyServiceViewSet(
+    CompanyScopedMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = Service.objects.order_by('name', 'id')
+    serializer_class = CompanyServiceSerializer
+    permission_classes = [IsCompanyOwner]
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+    filter_backends = []
