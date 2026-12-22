@@ -716,6 +716,7 @@ class PlatformCatalogApiTests(VesselApiTestCase):
                     self.client.patch(detail, {'name': name}, format='json'),
                 ):
                     self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'invalid')
                     self.assertEqual(response.json()['errors'], {'name': [message]})
 
     def test_name_taken_between_validation_and_save_is_still_a_field_error(self):
@@ -757,6 +758,7 @@ class PlatformCatalogApiTests(VesselApiTestCase):
             ),
         ):
             self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()['code'], 'invalid')
             self.assertEqual(
                 response.json()['errors'],
                 {
@@ -778,6 +780,8 @@ class PlatformCatalogApiTests(VesselApiTestCase):
                 with self.subTest(detail=detail, count=count):
                     response = self.client.delete(detail)
                     self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'in_use')
+                    self.assertIsNone(response.json()['errors'])
                     self.assertEqual(
                         response.json()['detail'],
                         f'{label} koristi {count} {noun} pa se ne može obrisati.',

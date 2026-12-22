@@ -71,7 +71,10 @@ class PlatformCatalogViewSet(viewsets.ModelViewSet):
         responses={
             204: None,
             400: OpenApiResponse(
-                description='Zapis koristi barem jedno plovilo. Razlog je u `detail`.'
+                description=(
+                    '`in_use` — zapis koristi barem jedno plovilo. '
+                    'Klijent prikazuje poruku iz `detail`. Polje `errors` je `null`.'
+                )
             ),
         },
     )
@@ -83,7 +86,7 @@ class PlatformCatalogViewSet(viewsets.ModelViewSet):
             noun = 'plovilo' if count % 10 == 1 and count % 100 != 11 else 'plovila'
             raise DomainError(
                 f'{self.object_label} koristi {count} {noun} pa se ne može obrisati.',
-                'invalid',
+                'in_use',
                 status_code=status.HTTP_400_BAD_REQUEST,
             ) from exc
 
