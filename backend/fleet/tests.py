@@ -19,6 +19,7 @@ from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from accounts.models import User
 from companies.models import Company
+from reservations.models import Reservation
 
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
@@ -529,6 +530,23 @@ class SeedCatalogTests(TestCase):
 
         self.assertEqual(self.counts(), first)
 
+    def test_fills_new_fields_of_existing_vessels_without_overwriting_changes(self):
+        self.run_seed()
+        Vessel.objects.update(manufacturer='', model_name='', berths=None)
+        Vessel.objects.filter(name='Jugo').update(manufacturer='Ručno')
+        Vessel.objects.filter(name='Burin').update(model_name='Ručni model')
+
+        self.run_seed()
+
+        bonaca = Vessel.objects.get(name='Bonaca')
+        self.assertEqual(
+            (bonaca.manufacturer, bonaca.model_name, bonaca.berths), ('Bavaria', 'Cruiser 41', 8)
+        )
+        self.assertEqual(Vessel.objects.get(name='Jugo').manufacturer, 'Ručno')
+        burin = Vessel.objects.get(name='Burin')
+        self.assertEqual((burin.manufacturer, burin.model_name), ('', 'Ručni model'))
+        self.assertFalse(Vessel.objects.exclude(name='Burin').filter(manufacturer='').exists())
+
     def test_reset_recreates_catalog(self):
         self.run_seed()
         first = self.counts()
@@ -833,7 +851,13 @@ class VesselDetailApiTests(VesselApiTestCase):
 
     def test_detail_is_public_and_has_all_fields(self):
         vessel = self.make_vessel(
-            name='Bonaca', description='Opis', equipment='GPS, bimini', year_built=2018
+            name='Bonaca',
+            manufacturer='Bavaria',
+            model_name='Cruiser 41',
+            berths=8,
+            description='Opis',
+            equipment='GPS, bimini',
+            year_built=2018,
         )
 
         response = self.client.get(self.url(vessel))
@@ -863,6 +887,9 @@ class VesselDetailApiTests(VesselApiTestCase):
                 'length_m': '12.50',
                 'daily_price': '150.00',
                 'thumbnail': None,
+                'manufacturer': 'Bavaria',
+                'model_name': 'Cruiser 41',
+                'berths': 8,
                 'description': 'Opis',
                 'equipment': 'GPS, bimini',
                 'year_built': 2018,
@@ -975,6 +1002,8 @@ class CompanyVesselApiTests(VesselApiTestCase):
             {
                 'id': vessel.id,
                 'name': 'Bonaca',
+                'manufacturer': '',
+                'model_name': '',
                 'description': 'Opis',
                 'equipment': 'GPS',
                 'category': {'id': self.category.id, 'name': 'Jedrilica'},
@@ -982,6 +1011,7 @@ class CompanyVesselApiTests(VesselApiTestCase):
                 'length_m': '12.50',
                 'max_people': 8,
                 'cabins': 3,
+                'berths': None,
                 'year_built': 2015,
                 'daily_price': '150.00',
                 'is_active': True,
@@ -1146,3 +1176,230 @@ class CompanyVesselApiTests(VesselApiTestCase):
         response = client.post(self.URL, self.payload(), format='json')
 
         self.assertEqual(response.status_code, 403)
+
+    def test_create_accepts_manufacturer_model_and_berths(self):
+        self.client.force_login(self.owner_a)
+
+        response = self.post(manufacturer='Bavaria', model_name='Cruiser 41', berths=8)
+
+        self.assertEqual(response.status_code, 201)
+        vessel = Vessel.objects.get(pk=response.json()['id'])
+        self.assertEqual(
+            (vessel.manufacturer, vessel.model_name, vessel.berths), ('Bavaria', 'Cruiser 41', 8)
+        )
+
+    def test_create_without_new_fields_leaves_them_empty(self):
+        self.client.force_login(self.owner_a)
+
+        data = self.post().json()
+
+        self.assertEqual((data['manufacturer'], data['model_name'], data['berths']), ('', '', None))
+
+    # Izmjena i deaktivacija plovila
+
+    def detail_url(self, vessel):
+        return f'{self.URL}{vessel.id}/'
+
+    def patch(self, vessel, data, client=None):
+        return (client or self.client).patch(self.detail_url(vessel), data, format='json')
+
+    def test_partial_update_changes_only_sent_fields(self):
+        vessel = self.make_vessel(name='Bonaca', description='Opis')
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(
+            vessel, {'daily_price': '199.90', 'manufacturer': 'Bavaria', 'berths': 6}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['daily_price'], '199.90')
+        self.assertEqual(data['manufacturer'], 'Bavaria')
+        self.assertEqual(data['berths'], 6)
+        self.assertEqual(data['category'], {'id': self.category.id, 'name': 'Jedrilica'})
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.daily_price, Decimal('199.90'))
+        self.assertEqual(vessel.name, 'Bonaca')
+        self.assertEqual(vessel.description, 'Opis')
+        self.assertEqual(vessel.max_people, 8)
+
+    def test_partial_update_response_has_fleet_shape(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+
+        data = self.patch(vessel, {'name': 'Novo ime'}).json()
+
+        listed = self.client.get(self.detail_url(vessel)).json()
+        self.assertEqual(data, listed)
+
+    def test_partial_update_changes_category_and_port(self):
+        category = Category.objects.create(name='Katamaran')
+        port = Port.objects.create(
+            name='Zadar', latitude=Decimal('44.1'), longitude=Decimal('15.2')
+        )
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(vessel, {'category': category.id, 'home_port': port.id})
+
+        self.assertEqual(response.status_code, 200)
+        vessel.refresh_from_db()
+        self.assertEqual((vessel.category, vessel.home_port), (category, port))
+
+    def test_berths_can_be_cleared(self):
+        vessel = self.make_vessel(berths=6)
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(vessel, {'berths': None})
+
+        self.assertEqual(response.status_code, 200)
+        vessel.refresh_from_db()
+        self.assertIsNone(vessel.berths)
+
+    def test_partial_update_invalid_input_returns_400_with_field_error(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+        cases = {
+            'daily_price': '-1',
+            'max_people': 0,
+            'length_m': '0',
+            'category': 999999,
+            'home_port': 999999,
+            'cabins': -1,
+            'berths': -1,
+            'year_built': 3000,
+            'name': '',
+            'manufacturer': 'x' * 101,
+            'model_name': 'x' * 101,
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                response = self.patch(vessel, {field: value})
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.daily_price, Decimal('150.00'))
+
+    def test_partial_update_ignores_company_in_body(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(vessel, {'company': self.company_b.id, 'name': 'Novo'})
+
+        self.assertEqual(response.status_code, 200)
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.company, self.company)
+        self.assertEqual(vessel.name, 'Novo')
+
+    def test_partial_update_of_other_company_vessel_returns_404(self):
+        foreign = self.make_vessel(company=self.company_b, name='Tuđe')
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(foreign, {'name': 'Oteto', 'is_active': False})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()['code'], 'not_found')
+        foreign.refresh_from_db()
+        self.assertEqual(foreign.name, 'Tuđe')
+        self.assertTrue(foreign.is_active)
+
+    def test_partial_update_anonymous_gets_401(self):
+        vessel = self.make_vessel()
+
+        self.assertEqual(self.patch(vessel, {'name': 'X'}).status_code, 401)
+
+    def test_partial_update_customer_gets_403(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.make_user('korisnik', User.Role.KORISNIK))
+
+        self.assertEqual(self.patch(vessel, {'name': 'X'}).status_code, 403)
+
+    def test_partial_update_employee_gets_403(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.make_user('djelatnik', User.Role.DJELATNIK, self.company))
+
+        response = self.patch(vessel, {'daily_price': '1.00'})
+
+        self.assertEqual(response.status_code, 403)
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.daily_price, Decimal('150.00'))
+
+    def test_patch_without_csrf_token_is_rejected(self):
+        vessel = self.make_vessel()
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.owner_a)
+
+        self.assertEqual(self.patch(vessel, {'name': 'X'}, client=client).status_code, 403)
+
+    def test_put_and_delete_return_405(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+
+        put = self.client.put(self.detail_url(vessel), self.payload(), format='json')
+        delete = self.client.delete(self.detail_url(vessel))
+
+        self.assertEqual(put.status_code, 405)
+        self.assertEqual(delete.status_code, 405)
+        self.assertTrue(Vessel.objects.filter(pk=vessel.pk).exists())
+
+    def test_deactivated_vessel_leaves_public_offer_and_activation_returns_it(self):
+        vessel = self.make_vessel(name='Bonaca')
+        self.client.force_login(self.owner_a)
+
+        response = self.patch(vessel, {'is_active': False})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['is_active'])
+        public = self.client.get('/api/vessels/').json()['results']
+        self.assertNotIn('Bonaca', [v['name'] for v in public])
+        self.assertEqual(self.client.get(f'/api/vessels/{vessel.id}/').status_code, 404)
+        self.assertIn('Bonaca', self.names())  # still in the company's fleet
+
+        self.patch(vessel, {'is_active': True})
+
+        public = self.client.get('/api/vessels/').json()['results']
+        self.assertIn('Bonaca', [v['name'] for v in public])
+        self.assertEqual(self.client.get(f'/api/vessels/{vessel.id}/').status_code, 200)
+
+    def make_reservation(self, vessel, status):
+        customer, _ = User.objects.get_or_create(
+            username='korisnik',
+            defaults={'email': 'korisnik@example.com', 'role': User.Role.KORISNIK},
+        )
+        start = date.today() + timedelta(days=10 + 10 * Reservation.objects.count())
+        return Reservation.objects.create(
+            customer=customer,
+            vessel=vessel,
+            pickup_port=self.port,
+            start_date=start,
+            end_date=start + timedelta(days=7),
+            number_of_people=4,
+            status=status,
+            daily_price='150.00',
+            total_price='1050.00',
+        )
+
+    def test_deactivation_keeps_existing_reservations(self):
+        vessel = self.make_vessel()
+        requested = self.make_reservation(vessel, Reservation.Status.REQUESTED)
+        confirmed = self.make_reservation(vessel, Reservation.Status.CONFIRMED)
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.patch(vessel, {'is_active': False}).status_code, 200)
+
+        requested.refresh_from_db()
+        confirmed.refresh_from_db()
+        self.assertEqual(requested.status, Reservation.Status.REQUESTED)
+        self.assertEqual(confirmed.status, Reservation.Status.CONFIRMED)
+
+    def test_daily_price_change_does_not_change_existing_reservation(self):
+        vessel = self.make_vessel()
+        reservation = self.make_reservation(vessel, Reservation.Status.CONFIRMED)
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.patch(vessel, {'daily_price': '300.00'}).status_code, 200)
+
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.daily_price, Decimal('150.00'))
+        self.assertEqual(reservation.total_price, Decimal('1050.00'))
