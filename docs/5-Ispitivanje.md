@@ -63,6 +63,7 @@ Komponentni slučajevi (CT) upućuju na automatizirane testove. Sustavski sluča
 | ST-02, ST-08, ST-10 | 22. 12. 2026., lokalna grana #200 s izmjenama na osnovi `c8beba6` | Chromium, Playwright, lokalni Django i izdvojeni PostgreSQL 18 | Pretraga i dodavanje plovila prošli su na sve četiri širine. | Rezultati po širini u nastavku. |
 | ST-02, ST-03, ST-07 – ST-10 i testovi klijenta | 22. 12. 2026., `e90528a` | Windows, Node.js 26, Playwright, Chromium, lokalni Django i izdvojeni PostgreSQL 17 | Prošlo svih 239 testova klijenta i navedene provjere sučelja. | [Testovi klijenta](../frontend/tests) i dodatna provjera u nastavku. |
 | Završna provjera klijenta #200 | 22. 12. 2026., `b99cfea` | Windows, Node.js 24, Playwright, Chromium, Firefox i WebKit | Prošlo svih 248 testova klijenta. | [Testovi klijenta](../frontend/tests) i završna provjera u nastavku. |
+| Provjera nakon ispravaka iz recenzije #243 | 22. 12. 2026., `4afc88f` | GitHub Actions, `npm test` | Prošlo svih 249 testova klijenta, uključujući novi test uklanjanja filtra bez mreže kad je prethodni popis rezervacija prazan. | [Rezultati provjere klijenta](https://github.com/tmpteamname1/ChartIt/actions/runs/51109107437/job/157824365484) |
 
 **Provjera sučelja za #200**
 
