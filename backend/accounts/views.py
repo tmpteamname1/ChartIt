@@ -1,13 +1,22 @@
 from django.contrib.auth import login, logout
+from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
-from drf_spectacular.utils import extend_schema, inline_serializer
-from rest_framework import serializers, status
+from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from companies.mixins import CompanyScopedMixin
+
 from .models import User
+from .permissions import IsCompanyOwner
 from .seed import TEST_USERS
+from .serializers import (
+    CompanyEmployeeCreateSerializer,
+    CompanyEmployeeSerializer,
+    CompanyEmployeeUpdateSerializer,
+)
 
 
 class TestUserSerializer(serializers.ModelSerializer):
@@ -70,3 +79,66 @@ def me(request):
 def logout_view(request):
     logout(request)  # flushes the session
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary='Popis djelatnika tvrtke',
+        description=(
+            'Svi djelatnici tvrtke prijavljenog vlasnika (uloga DJELATNIK), aktivni i '
+            'neaktivni, poredani po prezimenu sa straničenjem. Vlasnik se ne prikazuje. '
+            'Zahtijeva ulogu vlasnika i aktivnu tvrtku.'
+        ),
+    ),
+    create=extend_schema(
+        summary='Dodavanje djelatnika tvrtke',
+        description=(
+            'Pronalazi aktivan račun s navedenom adresom e-pošte bez razlike u velikim i '
+            'malim slovima. Ako je račun u ulozi KORISNIK, dodjeljuje mu ulogu DJELATNIK '
+            'i tvrtku prijavljenog vlasnika (UC-08).'
+        ),
+        responses={201: CompanyEmployeeSerializer},
+    ),
+    partial_update=extend_schema(
+        summary='Izmjena ili deaktivacija djelatnika tvrtke',
+        description=(
+            'Djelomična izmjena imena, prezimena i statusa aktivnosti djelatnika vlastite '
+            'tvrtke. Adresa e-pošte i uloga nisu za pisanje. Deaktiviran djelatnik ostaje '
+            'povezan s tvrtkom i gubi pristup panelu. Djelatnik druge tvrtke i sam vlasnik '
+            'vraćaju 404.'
+        ),
+        responses={200: CompanyEmployeeSerializer},
+    ),
+)
+class CompanyEmployeeViewSet(
+    CompanyScopedMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = User.objects.filter(role=User.Role.DJELATNIK).order_by(
+        'last_name', 'first_name', 'id'
+    )
+    serializer_class = CompanyEmployeeSerializer
+    permission_classes = [IsCompanyOwner]
+    # Only partial updates: PUT and DELETE return 405 (employees are deactivated, not deleted).
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+    filter_backends = []
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == 'partial_update' and not getattr(self, 'swagger_fake_view', False):
+            return queryset.select_for_update()
+        return queryset
+
+    def partial_update(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().partial_update(request, *args, **kwargs)
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return CompanyEmployeeCreateSerializer
+        if self.action == 'partial_update':
+            return CompanyEmployeeUpdateSerializer
+        return CompanyEmployeeSerializer

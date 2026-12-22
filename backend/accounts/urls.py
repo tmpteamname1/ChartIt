@@ -1,6 +1,12 @@
 from django.urls import path
+from rest_framework.routers import SimpleRouter
 
 from . import views
+
+router = SimpleRouter()
+router.register('company/employees', views.CompanyEmployeeViewSet, basename='company-employee')
+
+urlpatterns = router.urls
 
 # Included under /api/auth/ only when ENABLE_TEST_LOGIN is on (config/urls.py).
 test_login_urlpatterns = [

@@ -98,7 +98,8 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |
 | OpenAI Codex | GPT-6 | Bartulović | Izrada i provjera ekrana rezervacija tvrtke (#167) i regresijskih testova u pregledniku |
 | OpenAI Codex | GPT-6 | Rušev | Provjera nalaza pregleda PR-a #202 za rezervacije tvrtke (#167), ispravci i proširenje regresijskih testova u Chromiumu. Nakon Nikolićeva pregleda dodane su provjere za gubitak pristupa uz neuspješan naknadni dohvat te za fokus na polju ili poruci pri pogrešci dodatnih usluga. |
-| Google Antigravity | Gemini 4 Neon | Rušev | Pregled PR-a #202 za rezervacije tvrtke (#167), dodatni ispravci i regresijski testovi u Chromiumu |
+| OpenAI Codex | GPT-6 | Rušev | Usklađivanje evidencije uporabe umjetne inteligencije pri rješavanju konflikta u PR-u #246 (#220). |
+| Google Antigravity | Gemini 4 Neon | Rušev | Pregled PR-a #202 za rezervacije tvrtke (#167), dodatni ispravci i regresijski testovi u Chromiumu; izrada i provjera poslužiteljskog API-ja djelatnika tvrtke, testova i opisa pull requesta (#220); ispravak djelomičnog spremanja i zaključavanja retka nakon pregleda PR-a #246 (#220) |
 | OpenAI Codex | GPT-6 | Rušev | Izrada i provjera vlasničkog ekrana Statistika (#226), simuliranih podataka, izvoza u CSV i regresijskih testova u Chromiumu. Nakon Nikolićeva pregleda dodane su provjere nepotpunih poveznica i nepostojećih datuma te je onemogućen izvoz do potvrde ispravljenog razdoblja. |
 
 ### Opseg doprinosa umjetne inteligencije
