@@ -19,11 +19,14 @@ from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from accounts.models import User
 from companies.models import Company
+from reservations.domain import RentalPeriod
 from reservations.models import Reservation
+from reservations.services import default_service
 
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
+from .serializers import CompanyServiceSerializer
 from .views import VesselViewSet
 
 
@@ -1403,3 +1406,148 @@ class CompanyVesselApiTests(VesselApiTestCase):
         reservation.refresh_from_db()
         self.assertEqual(reservation.daily_price, Decimal('150.00'))
         self.assertEqual(reservation.total_price, Decimal('1050.00'))
+
+
+class CompanyServiceApiTests(VesselApiTestCase):
+    URL = '/api/company/services/'
+
+    def setUp(self):
+        super().setUp()
+        self.other_company = self.make_company('Tvrtka B', '12345678903')
+        self.owner = User.objects.create_user(
+            username='owner',
+            email='owner@example.com',
+            role=User.Role.VLASNIK,
+            company=self.company,
+        )
+        self.client.force_login(self.owner)
+        self.service = Service.objects.create(company=self.company, name='Skiper', price='85.00')
+        self.detail_url = f'{self.URL}{self.service.pk}/'
+
+    def test_list_is_scoped_paginated_and_ordered_including_inactive_services(self):
+        inactive = Service.objects.create(
+            company=self.company, name='Gorivo', price='12.50', is_active=False
+        )
+        Service.objects.create(company=self.other_company, name='Dostava', price='30.00')
+
+        first = self.client.get(self.URL, {'page_size': 1})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()['count'], 2)
+        self.assertIsNotNone(first.json()['next'])
+        self.assertEqual(
+            first.json()['results'],
+            [
+                {
+                    'id': inactive.pk,
+                    'name': 'Gorivo',
+                    'description': '',
+                    'price': '12.50',
+                    'is_active': False,
+                }
+            ],
+        )
+        second = self.client.get(self.URL, {'page_size': 1, 'page': 2})
+        self.assertEqual(second.json()['results'][0]['id'], self.service.pk)
+
+    def test_create_uses_owner_company_and_defaults_to_active(self):
+        response = self.client.post(
+            self.URL,
+            {'name': 'Wi-Fi', 'price': '0.00', 'company': self.other_company.pk},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        created = Service.objects.get(pk=response.json()['id'])
+        self.assertEqual(created.company, self.company)
+        self.assertTrue(created.is_active)
+        self.assertEqual(response.json()['price'], '0.00')
+
+    def test_patch_can_deactivate_and_reactivate_but_cannot_transfer_service(self):
+        changes = {'name': 'Skiper s licencom', 'description': 'Do 8 osoba', 'is_active': False}
+        response = self.client.patch(
+            self.detail_url, {**changes, 'company': self.other_company.pk}, format='json'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'id': self.service.pk, 'price': '85.00', **changes})
+        self.service.refresh_from_db()
+        self.assertEqual(self.service.company, self.company)
+        self.assertFalse(self.service.is_active)
+        response = self.client.patch(self.detail_url, {'is_active': True}, format='json')
+        self.assertTrue(response.json()['is_active'])
+
+    def test_price_edit_does_not_overwrite_concurrent_deactivation(self):
+        edit = CompanyServiceSerializer(self.service, data={'price': '90.00'}, partial=True)
+        edit.is_valid(raise_exception=True)
+        Service.objects.filter(pk=self.service.pk).update(is_active=False)
+        edit.save()
+        self.assertFalse(edit.data['is_active'])
+        self.assertFalse(Service.objects.get(pk=self.service.pk).is_active)
+
+    def test_other_company_service_returns_404(self):
+        other = Service.objects.create(company=self.other_company, name='Skiper', price='95.00')
+        response = self.client.patch(f'{self.URL}{other.pk}/', {'price': '1.00'}, format='json')
+        self.assertEqual(response.status_code, 404)
+        other.refresh_from_db()
+        self.assertEqual(other.price, Decimal('95.00'))
+
+    def test_only_authenticated_owners_of_active_companies_have_access(self):
+        def assert_denied(status):
+            self.assertEqual(self.client.get(self.URL).status_code, status)
+            self.assertEqual(self.client.post(self.URL, {}, format='json').status_code, status)
+            self.assertEqual(
+                self.client.patch(self.detail_url, {}, format='json').status_code, status
+            )
+
+        self.client.logout()
+        assert_denied(401)
+        employee = User.objects.create_user(
+            username='staff',
+            email='staff@example.com',
+            role=User.Role.DJELATNIK,
+            company=self.company,
+        )
+        self.client.force_login(employee)
+        assert_denied(403)
+        self.company.is_active = False
+        self.company.save()
+        self.client.force_login(self.owner)
+        assert_denied(403)
+
+    def test_put_and_delete_are_not_allowed(self):
+        self.assertEqual(self.client.put(self.detail_url, {}, format='json').status_code, 405)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 405)
+        self.assertTrue(Service.objects.filter(pk=self.service.pk).exists())
+
+    def test_invalid_input_returns_field_errors(self):
+        missing = self.client.post(self.URL, {}, format='json')
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(set(missing.json()['errors']), {'name', 'price'})
+        for field, value in [
+            ('name', '  '),
+            ('price', '-0.01'),
+            ('price', '1.234'),
+            ('price', '100000000.00'),
+        ]:
+            with self.subTest(field=field, value=value):
+                response = self.client.patch(self.detail_url, {field: value}, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+
+    def test_price_change_preserves_booking_total_and_selected_service_price(self):
+        customer = User.objects.create_user(username='customer', email='customer@example.com')
+        start = date.today() + timedelta(days=10)
+        reservation = default_service().create_request(
+            customer=customer,
+            vessel_id=self.make_vessel().pk,
+            period=RentalPeriod(start, start + timedelta(days=2)),
+            number_of_people=2,
+            service_ids=[self.service.pk],
+            expected_total='385.00',
+        )
+        response = self.client.patch(self.detail_url, {'price': '99.50'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['price'], '99.50')
+        self.service.refresh_from_db()
+        self.assertEqual(self.service.price, Decimal('99.50'))
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.total_price, Decimal('385.00'))
+        self.assertEqual(reservation.selected_services.get().price_at_booking, Decimal('85.00'))

@@ -8,9 +8,10 @@ from accounts.permissions import IsCompanyOwner
 from companies.mixins import CompanyScopedMixin
 
 from .filters import StableOrderingFilter, VesselFilter
-from .models import Category, Port, Vessel
+from .models import Category, Port, Service, Vessel
 from .serializers import (
     CategorySerializer,
+    CompanyServiceSerializer,
     CompanyVesselCreateSerializer,
     CompanyVesselSerializer,
     CompanyVesselUpdateSerializer,
@@ -145,3 +146,41 @@ class CompanyVesselViewSet(
         if self.action == 'partial_update':
             return CompanyVesselUpdateSerializer
         return CompanyVesselSerializer
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary='Cjenik dodatnih usluga tvrtke',
+        description=(
+            'Vlasnik vidi aktivne i neaktivne usluge svoje tvrtke poredane po nazivu. '
+            'Cijena u eurima naplaćuje se jednom po najmu.'
+        ),
+    ),
+    create=extend_schema(
+        summary='Dodavanje usluge u cjenik',
+        description=(
+            'Usluga vrijedi za sva plovila tvrtke prijavljenog vlasnika. '
+            'Obvezni su naziv i nenegativna cijena. Nova je usluga zadano aktivna.'
+        ),
+    ),
+    partial_update=extend_schema(
+        summary='Izmjena cijene, podataka ili aktivnosti usluge',
+        description=(
+            'Vlasnik šalje samo polja koja mijenja. Za deaktivaciju šalje `is_active: false`. '
+            'Promjena cijene ne utječe na postojeće rezervacije. '
+            'Za uslugu druge tvrtke odgovor je 404.'
+        ),
+    ),
+)
+class CompanyServiceViewSet(
+    CompanyScopedMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = Service.objects.order_by('name', 'id')
+    serializer_class = CompanyServiceSerializer
+    permission_classes = [IsCompanyOwner]
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+    filter_backends = []

@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from companies.models import Company
 
-from .models import Category, Photo, Port, Vessel
+from .models import Category, Photo, Port, Service, Vessel
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -183,3 +183,21 @@ class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
 
     class Meta(CompanyVesselCreateSerializer.Meta):
         fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active']
+
+
+class CompanyServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Service
+        fields = ['id', 'name', 'description', 'price', 'is_active']
+        extra_kwargs = {
+            'price': {'min_value': Decimal('0.00')},
+            'is_active': {'default': True},
+        }
+
+    def update(self, instance, validated_data):
+        # A concurrent price edit must not undo a deactivation, or vice versa.
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=validated_data.keys())
+        instance.refresh_from_db()
+        return instance
