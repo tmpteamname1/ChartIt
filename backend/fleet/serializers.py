@@ -1,6 +1,9 @@
 from datetime import date
 from decimal import Decimal
 
+from django.db import IntegrityError, transaction
+from django.db.models import Value
+from django.db.models.functions import Lower
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -20,6 +23,69 @@ class PortSerializer(serializers.ModelSerializer):
     class Meta:
         model = Port
         fields = ['id', 'name', 'latitude', 'longitude']
+
+
+class PlatformCatalogSerializer(serializers.ModelSerializer):
+    # New records have no vessels yet and do not carry the queryset annotation.
+    vessel_count = serializers.IntegerField(
+        read_only=True, default=0, help_text='Broj aktivnih i neaktivnih plovila svih tvrtki.'
+    )
+
+    def validate_name(self, value):
+        # Match the database index, including its locale and case conversion.
+        matches = self.Meta.model.objects.alias(lower_name=Lower('name')).filter(
+            lower_name=Lower(Value(value))
+        )
+        if self.instance is not None:
+            matches = matches.exclude(pk=self.instance.pk)
+        if matches.exists():
+            raise serializers.ValidationError(self.duplicate_message)
+        return value
+
+    def save(self, **kwargs):
+        # Another request may have claimed the same name after validation.
+        try:
+            with transaction.atomic():
+                return super().save(**kwargs)
+        except IntegrityError as exc:
+            diag = getattr(exc.__cause__, 'diag', None)
+            if getattr(diag, 'constraint_name', None) != self.name_constraint:
+                raise
+            raise serializers.ValidationError({'name': [self.duplicate_message]}) from exc
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=validated_data.keys())
+        # PostgreSQL does not allow GROUP BY on the locked row used for PATCH.
+        instance.vessel_count = instance.vessels.count()
+        return instance
+
+
+class PlatformCategorySerializer(PlatformCatalogSerializer):
+    duplicate_message = 'Kategorija s tim nazivom već postoji.'
+    name_constraint = 'fleet_category_name_ci_unique'
+
+    class Meta:
+        model = Category
+        fields = ['id', 'name', 'vessel_count']
+
+
+def coordinate_errors(message):
+    return {'error_messages': {'min_value': message, 'max_value': message}}
+
+
+class PlatformPortSerializer(PlatformCatalogSerializer):
+    duplicate_message = 'Luka s tim nazivom već postoji.'
+    name_constraint = 'fleet_port_name_ci_unique'
+
+    class Meta:
+        model = Port
+        fields = ['id', 'name', 'latitude', 'longitude', 'vessel_count']
+        extra_kwargs = {
+            'latitude': coordinate_errors('Geografska širina mora biti između -90 i 90.'),
+            'longitude': coordinate_errors('Geografska dužina mora biti između -180 i 180.'),
+        }
 
 
 class PortBriefSerializer(serializers.ModelSerializer):

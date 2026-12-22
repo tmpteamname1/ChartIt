@@ -16,6 +16,7 @@ from django.db.models.deletion import ProtectedError
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from PIL import Image
+from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
@@ -26,6 +27,7 @@ from reservations.models import Reservation
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
+from .serializers import PlatformCategorySerializer, PlatformPortSerializer
 from .views import VesselViewSet
 
 
@@ -114,6 +116,7 @@ class PublicApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([c['name'] for c in response.json()], ['Jedrilica', 'Katamaran'])
+        self.assertEqual(set(response.json()[0]), {'id', 'name'})
 
     def test_ports_public_sorted_with_coordinates(self):
         Port.objects.create(
@@ -618,6 +621,174 @@ class VesselApiTestCase(APITestCase):
 
     def make_photo(self, vessel, **kwargs):
         return Photo.objects.create(vessel=vessel, image=make_image_file(size=(100, 50)), **kwargs)
+
+
+class PlatformCatalogApiTests(VesselApiTestCase):
+    categories = '/api/platform/categories/'
+    ports = '/api/platform/ports/'
+
+    def setUp(self):
+        super().setUp()
+        self.category_url = f'{self.categories}{self.category.pk}/'
+        self.port_url = f'{self.ports}{self.port.pk}/'
+        admin = User.objects.create_user(
+            username='admin', email='admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        self.client.force_login(admin)
+
+    def test_only_platform_admin_can_access_catalog(self):
+        self.client.logout()
+        for role, company in (
+            (None, None),
+            (User.Role.KORISNIK, None),
+            (User.Role.DJELATNIK, self.company),
+            (User.Role.VLASNIK, self.company),
+        ):
+            if role:
+                user = User.objects.create_user(
+                    username=role, email=f'{role}@example.com', role=role, company=company
+                )
+                self.client.force_login(user)
+            for url, detail in ((self.categories, self.category_url), (self.ports, self.port_url)):
+                for method, path in (
+                    ('get', url),
+                    ('post', url),
+                    ('get', detail),
+                    ('patch', detail),
+                    ('delete', detail),
+                ):
+                    with self.subTest(role=role, method=method, path=path):
+                        response = getattr(self.client, method)(path)
+                        self.assertEqual(response.status_code, 403 if role else 401)
+
+    def test_create_list_and_delete_unused_entries(self):
+        for url, data in (
+            (self.categories, {'name': 'Brod'}),
+            (self.ports, {'name': 'Pula', 'latitude': '-90.000000', 'longitude': '180.000000'}),
+        ):
+            with self.subTest(url=url):
+                response = self.client.post(url, {**data, 'vessel_count': 99}, format='json')
+                self.assertEqual(response.status_code, 201)
+                pk = response.json()['id']
+                expected = {'id': pk, **data, 'vessel_count': 0}
+                self.assertEqual(response.json(), expected)
+                self.assertEqual(self.client.get(url).json()[0], expected)
+                detail = f'{url}{pk}/'
+                self.assertEqual(self.client.get(detail).json(), expected)
+                self.assertEqual(self.client.put(detail, data, format='json').status_code, 405)
+                self.assertEqual(self.client.delete(detail).status_code, 204)
+                self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_patch_preserves_links_and_counts_all_vessels_across_companies(self):
+        vessel = self.make_vessel()
+        other = self.make_company('Tvrtka B', '12345678903')
+        self.make_vessel(company=other, is_active=False)
+        for url, detail, name in (
+            (self.categories, self.category_url, 'JEDRILICA'),
+            (self.ports, self.port_url, 'Split Centar'),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).json()[0]['vessel_count'], 2)
+                response = self.client.patch(
+                    detail, {'name': name, 'vessel_count': 0}, format='json'
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['vessel_count'], 2)
+                self.assertEqual(self.client.get(detail).json(), response.json())
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.category.name, 'JEDRILICA')
+        self.assertEqual(vessel.home_port.name, 'Split Centar')
+        self.assertEqual(self.client.get(self.port_url).json()['latitude'], '43.508133')
+
+    def test_duplicate_names_on_create_and_patch(self):
+        for url, name, extra, message in (
+            (self.categories, ' jedrilica ', {}, 'Kategorija s tim nazivom već postoji.'),
+            (
+                self.ports,
+                'SPLIT',
+                {'latitude': '0', 'longitude': '0'},
+                'Luka s tim nazivom već postoji.',
+            ),
+        ):
+            with self.subTest(url=url):
+                created = self.client.post(url, {'name': 'Drugi', **extra}, format='json')
+                detail = f'{url}{created.json()["id"]}/'
+                for response in (
+                    self.client.post(url, {'name': name, **extra}, format='json'),
+                    self.client.patch(detail, {'name': name}, format='json'),
+                ):
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'invalid')
+                    self.assertEqual(response.json()['errors'], {'name': [message]})
+
+    def test_name_taken_between_validation_and_save_is_still_a_field_error(self):
+        for serializer_class, extra in (
+            (PlatformCategorySerializer, {}),
+            (PlatformPortSerializer, {'latitude': '0', 'longitude': '0'}),
+        ):
+            with self.subTest(serializer=serializer_class):
+                first = serializer_class(data={'name': 'Novi', **extra})
+                second = serializer_class(data={'name': 'NOVI', **extra})
+                first.is_valid(raise_exception=True)
+                second.is_valid(raise_exception=True)
+                first.save()
+                with self.assertRaises(serializers.ValidationError) as error:
+                    second.save()
+                self.assertEqual(error.exception.detail, {'name': [second.duplicate_message]})
+
+    def test_patch_one_coordinate_updates_public_port_without_exposing_count(self):
+        response = self.client.patch(self.port_url, {'longitude': '-180'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        expected = {
+            'id': self.port.pk,
+            'name': 'Split',
+            'latitude': '43.508133',
+            'longitude': '-180.000000',
+        }
+        self.assertEqual(response.json(), {**expected, 'vessel_count': 0})
+        self.assertEqual(self.client.get(f'/api/ports/{self.port.pk}/').json(), expected)
+
+    def test_port_coordinate_ranges_on_create_and_patch(self):
+        for response in (
+            self.client.post(
+                self.ports,
+                {'name': 'Pula', 'latitude': '-90.000001', 'longitude': '181'},
+                format='json',
+            ),
+            self.client.patch(
+                self.port_url, {'latitude': '91', 'longitude': '-180.000001'}, format='json'
+            ),
+        ):
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()['code'], 'invalid')
+            self.assertEqual(
+                response.json()['errors'],
+                {
+                    'latitude': ['Geografska širina mora biti između -90 i 90.'],
+                    'longitude': ['Geografska dužina mora biti između -180 i 180.'],
+                },
+            )
+        self.port.refresh_from_db()
+        self.assertEqual(self.port.latitude, Decimal('43.508133'))
+        self.assertEqual(self.port.longitude, Decimal('16.440193'))
+
+    def test_delete_used_entries_returns_reason_and_preserves_records(self):
+        self.make_vessel(is_active=False)
+        for count, noun in ((1, 'plovilo'), (4, 'plovila')):
+            if count == 4:
+                for _ in range(3):
+                    self.make_vessel()
+            for detail, label in ((self.category_url, 'Kategoriju'), (self.port_url, 'Luku')):
+                with self.subTest(detail=detail, count=count):
+                    response = self.client.delete(detail)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'in_use')
+                    self.assertIsNone(response.json()['errors'])
+                    self.assertEqual(
+                        response.json()['detail'],
+                        f'{label} koristi {count} {noun} pa se ne može obrisati.',
+                    )
+                    self.assertEqual(self.client.get(detail).json()['vessel_count'], count)
 
 
 class VesselListApiTests(VesselApiTestCase):

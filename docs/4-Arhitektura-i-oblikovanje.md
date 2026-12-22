@@ -499,6 +499,7 @@ Na kod `price_changed` obrazac zahtjeva trebat će prikazati novi iznos i ponudi
 | Status | `code` | Značenje i reakcija klijenta |
 | --- | --- | --- |
 | 400 | `invalid` | Neispravni podaci; greške se prikazuju uz polja obrasca. |
+| 400 | `in_use` | Kategorija ili luka ne može se obrisati jer je koristi barem jedno plovilo. Klijent prikazuje poruku iz `detail` s brojem plovila. Polje `errors` je `null`. |
 | 401 | `not_authenticated` | Korisnik nije prijavljen; klijent ga upućuje na prijavu. |
 | 403 | `permission_denied` | Korisnik je prijavljen, ali nema ovlast za radnju. |
 | 404 | `not_found` | Objekt ne postoji ili pripada drugoj tvrtki (poglavlje 4.6). |
