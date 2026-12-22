@@ -31,6 +31,7 @@ import styles from './StatisticsPage.module.css'
 type Period = Pick<CompanyStatistics, 'from' | 'to'>
 
 function periodError(from: string, to: string) {
+  if (!from || !to) return
   if (to < from) return 'Završni datum mora biti jednak početnom datumu ili kasniji.'
   // Both endpoints count towards the 366-day limit.
   if (dayjs(to).diff(from, 'day') >= 366) return 'Odaberite razdoblje od najviše 366 dana.'
@@ -131,11 +132,12 @@ function StatisticsReport({ from, to }: Period) {
   const end = useRef<HTMLButtonElement>(null)
   const [draftFrom, setDraftFrom] = useState(from)
   const [draftTo, setDraftTo] = useState(to)
-  const error = periodError(draftFrom, draftTo)
+  const fromError = !draftFrom && 'Odaberite početni datum.'
+  const toError = !draftTo ? 'Odaberite završni datum.' : periodError(draftFrom, draftTo)
   const query = useQuery({
     queryKey: ['companyStatistics', from, to],
     queryFn: () => getCompanyStatistics(from, to),
-    enabled: !periodError(from, to),
+    enabled: Boolean(from && to) && !periodError(from, to),
     retry: false,
   })
   const csv = useMutation({ mutationFn: exportCsv, networkMode: 'always' })
@@ -149,8 +151,9 @@ function StatisticsReport({ from, to }: Period) {
         className={styles.filters}
         onSubmit={(event) => {
           event.preventDefault()
-          if (error) {
-            end.current?.focus()
+          if (fromError || toError) {
+            const field = fromError ? start : end
+            field.current?.focus()
             return
           }
           setParams({ from: draftFrom, to: draftTo })
@@ -160,16 +163,19 @@ function StatisticsReport({ from, to }: Period) {
           {...calendarProps('Od', mobile)}
           clearable={false}
           ref={start}
-          value={draftFrom}
+          value={draftFrom || null}
+          defaultDate={draftFrom || draftTo || undefined}
           onChange={(value) => value && setDraftFrom(value)}
+          error={fromError}
         />
         <DatePickerInput
           {...calendarProps('Do', mobile)}
           clearable={false}
           ref={end}
-          value={draftTo}
+          value={draftTo || null}
+          defaultDate={draftTo || draftFrom || undefined}
           onChange={(value) => value && setDraftTo(value)}
-          error={error}
+          error={toError}
         />
         <Button type="submit">Prikaži razdoblje</Button>
         <Button
@@ -183,6 +189,11 @@ function StatisticsReport({ from, to }: Period) {
           Izvezi CSV
         </Button>
       </form>
+      {(!from || !to) && (
+        <Alert color="orange" role="alert">
+          Poveznica ne sadrži valjano razdoblje. Provjerite datume i odaberite „Prikaži razdoblje”.
+        </Alert>
+      )}
       {csv.isError && (
         <Alert color="red" role="alert">
           Preuzimanje nije uspjelo. Ponovno odaberite „Izvezi CSV”.
@@ -216,22 +227,25 @@ function StatisticsReport({ from, to }: Period) {
   )
 }
 
+function readPeriod(params: URLSearchParams): Period {
+  if (params.has('from') || params.has('to')) {
+    const from = params.get('from') ?? ''
+    const to = params.get('to') ?? ''
+    return { from: formatDate(from) ? from : '', to: formatDate(to) ? to : '' }
+  }
+
+  const month = dayjs(todayInZagreb())
+  return {
+    from: month.startOf('month').format('YYYY-MM-DD'),
+    to: month.endOf('month').format('YYYY-MM-DD'),
+  }
+}
+
 export default function StatisticsPage() {
   const [params] = useSearchParams()
-  const month = dayjs(todayInZagreb())
-  const from = params.get('from') ?? ''
-  const to = params.get('to') ?? ''
-  const period =
-    formatDate(from) && formatDate(to)
-      ? { from, to }
-      : {
-          from: month.startOf('month').format('YYYY-MM-DD'),
-          to: month.endOf('month').format('YYYY-MM-DD'),
-        }
-
   return (
     <Container size="xl" px={0} style={{ overflowWrap: 'anywhere' }}>
-      <StatisticsReport key={params.toString()} {...period} />
+      <StatisticsReport key={params.toString()} {...readPeriod(params)} />
     </Container>
   )
 }
