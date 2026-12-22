@@ -324,3 +324,35 @@ test('retrying a failed refresh of an empty fleet after creation keeps the error
   await page.getByRole('table').getByText(saved.name).waitFor()
   assert.equal(await alert.count(), 0)
 })
+
+test('switching fleet pages offline shows the paused notice instead of loading', async (t) => {
+  const vessels = Array.from({ length: 21 }, (_, index) => ({
+    ...vessel(index + 1),
+    name: `Flota ${index + 1}`,
+    is_active: true,
+  }))
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send, params) => {
+      const pageNumber = Number(params.get('page') ?? 1)
+      const start = (pageNumber - 1) * 20
+      return send({
+        count: vessels.length,
+        results: vessels.slice(start, start + 20),
+        next: pageNumber === 1 ? '?page=2' : null,
+        previous: pageNumber === 2 ? '?page=1' : null,
+      })
+    },
+  })
+  await page.goto(fleet)
+  await page.getByRole('table').getByText('Flota 1', { exact: true }).waitFor()
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await button(page, 'Sljedeća stranica').click()
+  const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
+  await paused.waitFor()
+  assert.equal(await page.getByText('Učitavanje stranice…').count(), 0)
+  await page.context().setOffline(false)
+  await page.getByRole('table').getByText('Flota 21', { exact: true }).waitFor()
+  assert.equal(await paused.count(), 0)
+})

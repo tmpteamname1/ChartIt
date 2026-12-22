@@ -38,6 +38,29 @@ const filter = (p) => p.getByLabel('Filtriraj prema statusu')
 const open = (p) => button(p, 'Otkaži rezervaciju')
 const back = (p) => p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' })
 
+test('offline list and detail explain the pause and resume without a reload', async (t) => {
+  const p = await customer(t, {
+    [api]: (send) => send(result([reservation])),
+    [item]: (send) => send(reservation),
+  })
+  await p.goto('/')
+  const my = p.getByRole('link', { name: 'Moje rezervacije' })
+  await my.waitFor()
+  const paused = p.getByText(
+    'Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.',
+  )
+  for (const link of [my, p.getByRole('link', { name: /Detalji rezervacije #829/ })]) {
+    await link.waitFor()
+    await p.context().setOffline(true)
+    await link.click()
+    await paused.waitFor()
+    assert.equal(await p.getByText(/Učitavanje podataka/).count(), 0)
+    await p.context().setOffline(false)
+    await paused.waitFor({ state: 'hidden' })
+  }
+  await open(p).waitFor()
+})
+
 test('filter and page survive reload and details, changing status resets the page', async (t) => {
   const rows = Array.from({ length: 21 }, (_, i) => ({ ...reservation, id: 809 + i }))
   const p = await customer(t, {

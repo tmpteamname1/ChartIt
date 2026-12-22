@@ -348,7 +348,7 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
                   </Alert>
                 )}
                 {busy.isPending ? (
-                  <PageLoader />
+                  online && <PageLoader />
                 ) : busy.isError ? (
                   <LoadError retry={busy.refetch} pending={busy.isFetching} />
                 ) : (
@@ -440,7 +440,7 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
                     Dodatne usluge
                   </Title>
                   {services.isPending ? (
-                    <PageLoader />
+                    online && <PageLoader />
                   ) : services.isError ? (
                     <LoadError retry={services.refetch} pending={services.isFetching} />
                   ) : services.data.length === 0 ? (

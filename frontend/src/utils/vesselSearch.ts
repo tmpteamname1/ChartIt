@@ -94,3 +94,20 @@ export function appliedFilters(
 export function resultSummary(count: number) {
   return `${count} ${plural.select(count) === 'one' ? 'plovilo' : 'plovila'}`
 }
+
+// The whole card opens the details, even when only the photograph is visible.
+export function restoreVesselPosition(link: HTMLAnchorElement, top?: number) {
+  link.focus({ preventScroll: true })
+  const card = link.closest('article')
+  if (card && typeof top === 'number' && Number.isFinite(top)) {
+    const delta = link.getBoundingClientRect().top - top
+    const bounds = card.getBoundingClientRect()
+    // Keep at least one touch target visible below the fixed header after a resize.
+    const visible = Math.min(innerHeight, bounds.bottom - delta) - Math.max(60, bounds.top - delta)
+    if (visible >= 44) {
+      window.scrollBy(0, delta)
+      return
+    }
+  }
+  link.scrollIntoView({ block: 'center' })
+}

@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { formatDate, formatDateRange } from '../src/utils/format.ts'
 import { button, dates, origin, setup, vessel } from './vesselBrowser.mjs'
 
-const start = (p) => p.getByLabel('Termin od', { exact: true })
-const end = (p) => p.getByLabel('Termin do', { exact: true })
+const start = (p) => p.getByRole('button', { name: 'Termin od', exact: true })
+const end = (p) => p.getByRole('button', { name: 'Termin do', exact: true })
 const day = (p, date) => p.getByRole('button', { name: formatDate(date), exact: true })
 const card = (p, id) => p.getByRole('link', { name: 'Plovilo ' + id, exact: true })
 const list = (...ids) => ({
@@ -27,6 +27,82 @@ const afterPaint = (p) =>
       new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   )
 const api = '/api/vessels/'
+
+const border = (field) =>
+  field.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((animation) => animation.finished))
+    return getComputedStyle(el).borderTopColor
+  })
+
+test('first offline search waits for the connection instead of announcing active filter loads', async (t) => {
+  const p = await setup(t)
+  await p.goto('/prijava')
+  const search = p.getByRole('link', { name: 'Pretraga', exact: true })
+  await search.waitFor()
+  await p.context().setOffline(true)
+  await search.click()
+  await p.getByText(/Nema veze s poslužiteljem/).waitFor()
+  const paused = p.getByPlaceholder('Čeka se veza…')
+  assert.equal(await paused.count(), 3)
+  await p.context().setOffline(false)
+  await card(p, 5).waitFor()
+  await paused.first().waitFor({ state: 'detached' })
+  assert.ok(await p.getByRole('combobox', { name: 'Polazna luka' }).isEnabled())
+})
+
+test('filter dropdown borders distinguish pointer selection from keyboard focus', async (t) => {
+  const p = await setup(t, {
+    '/api/ports/': (send) => send([{ id: 1, name: 'Split' }]),
+  })
+  await p.goto('/')
+  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const idle = await border(port)
+  await port.click()
+  const active = await border(port)
+  assert.notEqual(active, idle)
+  await p.getByRole('option', { name: 'Split' }).click()
+  assert.equal(await border(port), idle)
+  await button(p, 'Poništi luku').click()
+  assert.equal(await port.inputValue(), '')
+  assert.equal(await port.getAttribute('aria-expanded'), 'false')
+  assert.equal(await border(port), idle)
+  const sort = p.getByRole('combobox', { name: 'Sortiranje' })
+  await sort.click()
+  await p.getByRole('option', { name: 'Cijena: najniža prvo' }).click()
+  assert.equal(await border(sort), idle)
+  await sort.press('ArrowDown')
+  await sort.press('Enter')
+  assert.equal(await sort.getAttribute('aria-expanded'), 'false')
+  assert.equal(await border(sort), active)
+  const search = p.getByLabel('Pretraga po nazivu')
+  await search.click()
+  assert.equal(await border(search), active)
+})
+
+test('date borders follow the open calendar and clear after pointer selection', async (t) => {
+  const p = await setup(t)
+  await p.goto('/')
+  const idle = await border(start(p))
+  await start(p).click()
+  await day(p, '2027-06-05').and(p.locator(':focus')).waitFor()
+  const active = await border(start(p))
+  assert.notEqual(active, idle)
+  await day(p, '2027-06-05').click()
+  await day(p, '2027-06-06').and(p.locator(':focus')).waitFor()
+  assert.equal(await border(start(p)), idle)
+  assert.equal(await border(end(p)), active)
+  await day(p, '2027-06-06').click()
+  assert.equal(await border(end(p)), idle)
+  await start(p).click()
+  await day(p, '2027-06-05').click()
+  assert.equal(await border(start(p)), idle)
+  await end(p).press('Enter')
+  await day(p, '2027-06-06').and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('ArrowRight')
+  await p.keyboard.press('Enter')
+  await end(p).and(p.locator(':focus-visible')).waitFor()
+  assert.equal(await border(end(p)), active)
+})
 
 test('keyboard selection moves from pickup to the first possible return and back to the field', async (t) => {
   const p = await setup(t)
@@ -213,7 +289,7 @@ test('changing dates hides previous results until the API responds and preserves
     pending.resolve()
   }
   await checkPeriod(p, '25 plovila', '06-12', '06-17')
-  await p.getByRole('button', { name: '2', exact: true }).click()
+  await p.getByRole('button', { name: 'Stranica 2', exact: true }).click()
   await card(p, 813).waitFor()
   const expected = { start_date: '2027-06-12', end_date: '2027-06-17', page: '2' }
   assert.deepEqual(requests.at(-1), { ...expected, page_size: '24' })
@@ -560,23 +636,26 @@ test('a late filter error leaves the focused mobile search field above the stick
   )
 })
 
-test('vessel pagination restores adjacent pages at the tablet breakpoint', async (t) => {
+test('pagination keeps touch targets and switches from a compact label to numbered pages', async (t) => {
   const p = await setup(t, {
     [api]: (send) => send({ ...list(813), count: 200 }),
   })
   await p.setViewportSize({ width: 320, height: 640 })
   await p.goto('/?page=5')
   const pages = p.getByRole('navigation', { name: 'Stranice rezultata' })
-  const number = (name) => pages.getByRole('button', { name, exact: true })
-  await number('5').waitFor()
-  assert.equal(await number('4').count(), 0)
+  const current = pages.getByText('5 / 9', { exact: true })
+  await current.waitFor()
+  const next = button(pages, 'Sljedeća stranica')
+  assert.ok((await next.boundingBox()).height >= 44)
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
   await p.setViewportSize({ width: 768, height: 640 })
-  await number('4').waitFor()
-  await number('6').waitFor()
-  await p.setViewportSize({ width: 767, height: 640 })
-  await number('6').waitFor({ state: 'detached' })
-  assert.ok(await number('5').isVisible())
+  await button(pages, 'Stranica 4').waitFor()
+  const adjacent = button(pages, 'Stranica 6')
+  await adjacent.waitFor()
+  assert.ok((await adjacent.boundingBox()).width >= 44)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await current.waitFor()
+  assert.equal(await adjacent.isVisible(), false)
   assert.equal(new URL(p.url()).searchParams.get('page'), '5')
 })
 
@@ -911,3 +990,100 @@ for (const scenario of ['slow response', 'reconnect', 'missing page']) {
     await p.getByRole('dialog', { name: 'Filtri' }).waitFor()
   })
 }
+
+test('price filters accept Croatian decimals and reject a reversed range before searching', async (t) => {
+  const p = await setup(t)
+  await p.goto('/')
+  await card(p, 5).waitFor()
+  const min = p.getByLabel('Najniža cijena')
+  const max = p.getByLabel('Najviša cijena')
+  await min.pressSequentially('250,75')
+  await max.pressSequentially('250.50')
+  await button(p, 'Pretraži').click()
+  await p.getByText(/Najviša cijena mora/).waitFor()
+  assert.equal(await max.evaluate((el) => document.activeElement === el), true)
+  assert.equal(new URL(p.url()).search, '')
+  await max.fill('420,50')
+  await button(p, 'Pretraži').click()
+  await button(p, 'Ukloni najnižu cijenu: Od 250,75 €').waitFor()
+  await button(p, 'Ukloni najvišu cijenu: Do 420,50 €').waitFor()
+  const params = new URL(p.url()).searchParams
+  assert.equal(params.get('min_price'), '250.75')
+  assert.equal(params.get('max_price'), '420.5')
+})
+
+test('clear controls in the mobile filters have names, usable targets and preserve the other values', async (t) => {
+  const p = await setup(t, { '/api/ports/': (send) => send([{ id: 94, name: 'Split' }]) })
+  await p.setViewportSize({ width: 320, height: 540 })
+  await p.goto('/' + dates + '&port=94')
+  await button(p, /^Filtri/).click()
+  for (const name of ['Ukloni datum početka', 'Ukloni datum završetka', 'Poništi luku']) {
+    const clear = button(p, name)
+    await clear.waitFor()
+    const box = await clear.boundingBox()
+    assert.ok(box.width >= 44 && box.height >= 44)
+    const icon = await clear.locator('svg').boundingBox()
+    assert.ok(icon.width <= 20 && icon.height <= 20)
+    assert.equal(
+      await clear.evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgba(0, 0, 0, 0)',
+    )
+  }
+  await button(p, 'Poništi luku').press('Enter')
+  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  await port.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await p.getByRole('combobox', { name: 'Kategorija plovila' }).and(p.locator(':focus')).waitFor()
+  await button(p, 'Primijeni filtre').click()
+  await p.waitForURL('/' + dates)
+})
+
+test('pointer clear on an unfocused select filter keeps the idle border', async (t) => {
+  const p = await setup(t, {
+    '/api/ports/': (send) => send([{ id: 94, name: 'Split' }]),
+    '/api/categories/': (send) => send([{ id: 1, name: 'Jedrilica' }]),
+  })
+  await p.goto('/?port=94&category=1')
+  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const category = p.getByRole('combobox', { name: 'Kategorija plovila' })
+  await port.waitFor()
+  const idle = await border(p.getByLabel('Pretraga po nazivu'))
+  await button(p, 'Poništi luku').click()
+  assert.equal(await port.inputValue(), '')
+  assert.equal(await border(port), idle)
+  assert.equal(await port.evaluate((el) => el === document.activeElement), false)
+  await button(p, 'Poništi kategoriju').focus()
+  await p.keyboard.press('Space')
+  await category.and(p.locator(':focus')).waitFor()
+  assert.equal(await category.inputValue(), '')
+})
+
+test('calendars use the field label and the mobile dialog adds no banner', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 375, height: 720 })
+  await p.goto('/')
+  await button(p, 'Filtri').click()
+  assert.equal(await p.getByRole('banner').count(), 1)
+  await start(p).click()
+  await p.getByRole('dialog', { name: 'Termin od', exact: true }).waitFor()
+  await day(p, '2027-06-12').click()
+  await p.getByRole('dialog', { name: 'Termin do', exact: true }).waitFor()
+})
+
+test('Back restores the original position after clicking the visible top of a card', async (t) => {
+  const p = await setup(t, { [api]: (send) => send(list(5, 6, 7, 8, 9, 10)) })
+  await p.setViewportSize({ width: 1280, height: 690 })
+  await p.goto('/')
+  const target = card(p, 5)
+  await target.waitFor()
+  await p.evaluate(() => window.scrollTo(0, 30))
+  const before = await p.evaluate(() => scrollY)
+  const photo = p.getByRole('article').first()
+  const box = await photo.boundingBox()
+  assert((await target.boundingBox()).y > 690)
+  await p.mouse.click(box.x + 80, box.y + 55)
+  await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
+  await p.goBack()
+  await target.and(p.locator(':focus')).waitFor()
+  assert.ok(Math.abs((await p.evaluate(() => scrollY)) - before) < 2)
+})

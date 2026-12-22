@@ -23,7 +23,9 @@ import { useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { catalogKeys, getCategories, getPorts } from '../../api/catalog'
 import { companyKeys, createVessel, type VesselCreate } from '../../api/company'
+import { UnavailablePage } from '../../components/UnavailablePage'
 import { LoadError } from '../../components/LoadError'
+import { PausedLoad } from '../../components/PageLoader'
 import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
@@ -219,12 +221,15 @@ function NewVesselForm() {
           Polja označena zvjezdicom (*) obvezna su.
         </Text>
       </Stack>
-      {loadingOptions && (
-        <Group gap="xs" role="status">
-          <Loader size="sm" />
-          Učitavanje kategorija i luka…
-        </Group>
-      )}
+      {loadingOptions &&
+        (categories.isPaused || ports.isPaused ? (
+          <PausedLoad />
+        ) : (
+          <Group gap="xs" role="status">
+            <Loader size="sm" />
+            Učitavanje kategorija i luka…
+          </Group>
+        ))}
       {optionsError && (
         <LoadError
           message="Nije moguće učitati sve podatke za odabir kategorije i matične luke."
@@ -367,7 +372,7 @@ function NewVesselForm() {
 
 function VesselFormPage() {
   const { id } = useParams()
-  return id ? <Title order={1}>Plovilo</Title> : <NewVesselForm />
+  return id ? <UnavailablePage title="Plovilo" back="fleet" /> : <NewVesselForm />
 }
 
 export default VesselFormPage

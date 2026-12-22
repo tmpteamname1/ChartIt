@@ -6,6 +6,7 @@ import {
   Divider,
   EmptyState,
   Group,
+  Pagination,
   SimpleGrid,
   Stack,
   Table,
@@ -19,8 +20,8 @@ import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { companyKeys, getCompanyVessels, type CompanyVessel } from '../../api/company'
 import { LoadError } from '../../components/LoadError'
+import { PausedLoad } from '../../components/PageLoader'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
-import { VesselPagination } from '../../components/VesselPagination'
 import { formatPrice } from '../../utils/format'
 import styles from './Fleet.module.css'
 
@@ -163,6 +164,7 @@ function VesselList({
 }) {
   const { data, error, isPending, isPlaceholderData, refetch } = query
 
+  if (query.isPaused && (!data || data.count === 0)) return <PausedLoad />
   // The cached empty list can be stale immediately after the first successful creation.
   if (isPending || (data?.count === 0 && !error && query.isFetching)) {
     return <VesselListSkeleton count={3} />
@@ -192,6 +194,7 @@ function VesselList({
 
   return (
     <Stack>
+      {query.isPaused && <PausedLoad previousResults={query.isPlaceholderData} />}
       {error && (
         <LoadError
           message="Flotu nije moguće osvježiti. Prikazani su posljednji učitani podaci."
@@ -199,12 +202,12 @@ function VesselList({
           pending={query.isFetching}
         />
       )}
-      {isPlaceholderData && <Text role="status">Učitavanje stranice…</Text>}
+      {isPlaceholderData && !query.isPaused && <Text role="status">Učitavanje stranice…</Text>}
       <Box aria-busy={isPlaceholderData}>
         <VesselTable vessels={data.results} />
         <VesselCards vessels={data.results} />
       </Box>
-      <VesselPagination
+      <Pagination
         role="navigation"
         aria-label="Stranice flote"
         total={Math.ceil(data.count / PAGE_SIZE)}

@@ -29,7 +29,7 @@ import {
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { LoadError } from '../../components/LoadError'
-import { ReservationBadge } from './ReservationBadge'
+import { ReservationBadge } from '../../components/ReservationBadge'
 
 const statuses = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
   value,
@@ -207,13 +207,9 @@ export default function MyReservationsPage() {
               <Pagination
                 role="navigation"
                 aria-label="Stranice rezervacija"
-                layout="responsive"
-                size="xl"
                 total={pages}
-                formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
                 value={page}
                 onChange={(page) => setParams(toQueryString({ status, page }))}
-                getItemProps={(page) => ({ 'aria-label': `Stranica ${page}` })}
               />
             )}
           </>

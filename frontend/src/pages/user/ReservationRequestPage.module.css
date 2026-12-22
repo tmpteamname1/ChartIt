@@ -30,6 +30,7 @@
 }
 .toggle strong {
   display: block;
+  text-wrap: balance;
   font-size: var(--mantine-font-size-sm);
 }
 .breakdown span,

@@ -7,7 +7,10 @@ React (Vite + TypeScript) aplikacija. Pokretanje u razvoju opisano je u glavnom 
 ```bash
 npm install
 npm run dev      # http://localhost:5173, /api i /admin prosljeđuju se Djangu
+npx playwright install --only-shell chromium  # prije prvog pokretanja testova
 npm run lint
+npm run format:check
+npm test
 npm run build    # rezultat ide u backend/frontend_dist
 ```
 
