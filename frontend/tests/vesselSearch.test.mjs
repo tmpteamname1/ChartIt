@@ -1022,6 +1022,26 @@ test('clear controls in the mobile filters have names, usable targets and preser
   await p.waitForURL('/' + dates)
 })
 
+test('pointer clear on an unfocused select filter keeps the idle border', async (t) => {
+  const p = await setup(t, {
+    '/api/ports/': (send) => send([{ id: 94, name: 'Split' }]),
+    '/api/categories/': (send) => send([{ id: 1, name: 'Jedrilica' }]),
+  })
+  await p.goto('/?port=94&category=1')
+  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const category = p.getByRole('combobox', { name: 'Kategorija plovila' })
+  await port.waitFor()
+  const idle = await border(p.getByLabel('Pretraga po nazivu'))
+  await button(p, 'Poništi luku').click()
+  assert.equal(await port.inputValue(), '')
+  assert.equal(await border(port), idle)
+  assert.equal(await port.evaluate((el) => el === document.activeElement), false)
+  await button(p, 'Poništi kategoriju').focus()
+  await p.keyboard.press('Space')
+  await category.and(p.locator(':focus')).waitFor()
+  assert.equal(await category.inputValue(), '')
+})
+
 test('calendars use the field label and the mobile dialog adds no banner', async (t) => {
   const p = await setup(t)
   await p.setViewportSize({ width: 375, height: 720 })

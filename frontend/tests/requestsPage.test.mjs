@@ -783,3 +783,26 @@ test('cancelling rejection from the preview returns focus to the same request', 
   await preview.and(page.locator(':focus')).waitFor()
   assert(!calls.some((call) => call.method === 'POST'))
 })
+
+test('switching request pages offline shows the paused notice and disables stale actions', async (t) => {
+  const firstRequests = Array.from({ length: 21 }, (_, index) =>
+    request(500 + index, `Plovilo ${index + 1}`, 'Ana Horvat', 'ana@example.com', 'Split'),
+  )
+  const { page } = await setup(t, { firstRequests })
+  await page.goto('/tvrtka/zahtjevi')
+  const firstRow = page.getByRole('row', { name: /#500/ })
+  await firstRow.waitFor()
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  const paused = page.getByText(
+    'Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.',
+  )
+  await paused.waitFor()
+  assert.equal(await page.getByText(/Učitavanje zahtjeva/).count(), 0)
+  assert.equal(await firstRow.getByRole('button', { name: 'Potvrdi' }).isDisabled(), true)
+  assert.equal(await firstRow.getByRole('button', { name: 'Odbij' }).isDisabled(), true)
+  await page.context().setOffline(false)
+  await page.getByRole('row', { name: /#520/ }).waitFor()
+  assert.equal(await paused.count(), 0)
+})

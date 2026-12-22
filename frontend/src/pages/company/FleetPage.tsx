@@ -164,7 +164,7 @@ function VesselList({
 }) {
   const { data, error, isPending, isPlaceholderData, refetch } = query
 
-  if (query.isPaused && !data) return <PausedLoad />
+  if (query.isPaused && (!data || data.count === 0)) return <PausedLoad />
   // The cached empty list can be stale immediately after the first successful creation.
   if (isPending || (data?.count === 0 && !error && query.isFetching)) {
     return <VesselListSkeleton count={3} />
@@ -194,6 +194,7 @@ function VesselList({
 
   return (
     <Stack>
+      {query.isPaused && <PausedLoad />}
       {error && (
         <LoadError
           message="Flotu nije moguće osvježiti. Prikazani su posljednji učitani podaci."
@@ -201,7 +202,7 @@ function VesselList({
           pending={query.isFetching}
         />
       )}
-      {isPlaceholderData && <Text role="status">Učitavanje stranice…</Text>}
+      {isPlaceholderData && !query.isPaused && <Text role="status">Učitavanje stranice…</Text>}
       <Box aria-busy={isPlaceholderData}>
         <VesselTable vessels={data.results} />
         <VesselCards vessels={data.results} />

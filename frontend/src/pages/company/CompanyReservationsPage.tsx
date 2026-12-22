@@ -952,7 +952,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           </Stack>
         ) : data ? (
           <Stack gap="md" aria-busy={listQuery.isPlaceholderData}>
-            {listQuery.isPlaceholderData && (
+            {listQuery.isPlaceholderData && !listQuery.isPaused && (
               <Text role="status">Aktualizacija popisa rezervacija…</Text>
             )}
             <div style={{ opacity: listQuery.isPlaceholderData ? 0.6 : 1 }}>

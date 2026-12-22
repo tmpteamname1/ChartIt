@@ -1,5 +1,22 @@
 import { Alert, Group, Loader, Text } from '@mantine/core'
-import { useNetwork } from '@mantine/hooks'
+import { useSyncExternalStore } from 'react'
+
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener('online', onChange)
+  window.addEventListener('offline', onChange)
+  return () => {
+    window.removeEventListener('online', onChange)
+    window.removeEventListener('offline', onChange)
+  }
+}
+
+function useOnline() {
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  )
+}
 
 export function PausedLoad() {
   return (
@@ -11,13 +28,13 @@ export function PausedLoad() {
 
 // U-01: loading the whole page; the header and menu stay usable (docs/dizajn/58).
 function PageLoader() {
-  const { online } = useNetwork()
+  const online = useOnline()
   if (!online) return <PausedLoad />
 
   return (
     <Group gap="xs" role="status" mt="xl">
       <Loader size="sm" />
-      <Text c="dimmed">Učitavanje podataka...</Text>
+      <Text c="dimmed">Učitavanje podataka…</Text>
     </Group>
   )
 }

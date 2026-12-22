@@ -42,6 +42,75 @@ test('opening a new company screen offline waits for connectivity before importi
   assert.ok(scripts.length > 0)
 })
 
+test('leaving an offline company route cancels background chunk loading on reconnect', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  const scripts = []
+  page.on('request', (request) => {
+    if (request.resourceType() === 'script') scripts.push(request.url())
+  })
+  await page.context().setOffline(true)
+  await link(page, 'Flota').click()
+  await page.getByText(/Nema internetske veze/).waitFor()
+  await link(page, 'Raspored').click()
+  await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  await page.context().setOffline(false)
+  await page.waitForFunction(() => navigator.onLine)
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  assert.deepEqual(scripts, [])
+  await link(page, 'Flota').click()
+  await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(scripts.length > 0)
+})
+
+test('a failed company chunk load recovers inside the layout by retry or revisiting', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  let failChunk = true
+  await page.route('**/assets/*FleetRoute*.js', (route) =>
+    failChunk ? route.abort('failed') : route.fallback(),
+  )
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  await link(page, 'Flota').click()
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).waitFor()
+  await link(page, 'Raspored').waitFor()
+
+  // Revisiting after navigating away should also retry instead of caching the failure.
+  await page.goBack()
+  await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  await link(page, 'Flota').click()
+  const retry = page.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+
+  failChunk = false
+  await retry.click()
+  await page.getByText('Još nemate plovila').waitFor()
+})
+
+test('account menu hides decorative avatar initials from its accessible name', async (t) => {
+  const page = await setup(t, session('VLASNIK'))
+  await page.setViewportSize({ width: 375, height: 600 })
+  await page.goto('/')
+  const account = page.getByRole('button', { name: /Izbornik računa/ })
+  await account.waitFor()
+  assert.equal(await account.evaluate((el) => el.textContent.includes('MK')), true)
+  const mobileSnapshot = await account.ariaSnapshot()
+  assert.doesNotMatch(mobileSnapshot, /\bMK\b/)
+  assert.match(mobileSnapshot, /button "Izbornik računa"/)
+
+  await page.setViewportSize({ width: 1280, height: 600 })
+  const desktopSnapshot = await account.ariaSnapshot()
+  assert.doesNotMatch(desktopSnapshot, /\bMK\b/)
+  assert.match(desktopSnapshot, /Izbornik računa Marija Kovačević-Horvat/)
+})
+
 for (const [role, path, header, side] of [
   [null, '/prijava', [], []],
   ['KORISNIK', '/', ['Moje rezervacije'], []],

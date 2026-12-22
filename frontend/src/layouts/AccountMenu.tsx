@@ -60,7 +60,7 @@ function AccountMenu({ onOpen }: { onOpen?: () => void }) {
         <UnstyledButton mih={44} miw={44} disabled={pending} aria-busy={pending}>
           <VisuallyHidden>Izbornik računa</VisuallyHidden>
           <Group gap="xs" wrap="nowrap" justify="center">
-            <Avatar name={user.name} color="blue" />
+            <Avatar name={user.name} color="blue" aria-hidden />
             <Stack gap={0} visibleFrom="sm" maw={180}>
               <Text size="sm" fw={600} truncate>
                 {user.name}
