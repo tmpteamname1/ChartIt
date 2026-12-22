@@ -66,5 +66,13 @@ class CompanyEmployeeUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = ['first_name', 'last_name', 'is_active']
 
+    def update(self, instance, validated_data):
+        if validated_data:
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save(update_fields=list(validated_data.keys()))
+        instance.refresh_from_db()
+        return instance
+
     def to_representation(self, instance):
         return CompanyEmployeeSerializer(instance, context=self.context).data

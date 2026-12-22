@@ -1,4 +1,5 @@
 from django.contrib.auth import login, logout
+from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
@@ -124,6 +125,16 @@ class CompanyEmployeeViewSet(
     # Only partial updates: PUT and DELETE return 405 (employees are deactivated, not deleted).
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
     filter_backends = []
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == 'partial_update' and not getattr(self, 'swagger_fake_view', False):
+            return queryset.select_for_update()
+        return queryset
+
+    def partial_update(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().partial_update(request, *args, **kwargs)
 
     def get_serializer_class(self):
         if self.action == 'create':

@@ -16,8 +16,9 @@ from django.contrib.auth.middleware import AuthenticationMiddleware
 from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import clear_url_caches, include, path
 from rest_framework import generics, views
 from rest_framework.response import Response
@@ -36,6 +37,7 @@ from .serializers import (
     EMPLOYEE_NOT_REGISTERED_ERROR,
     EMPLOYEE_UNAVAILABLE_ERROR,
     CompanyEmployeeSerializer,
+    CompanyEmployeeUpdateSerializer,
 )
 
 User = get_user_model()
@@ -924,6 +926,68 @@ class CompanyEmployeeApiTests(APITestCase):
         self.assertEqual(put.status_code, 405)
         self.assertEqual(delete.status_code, 405)
         self.assertTrue(User.objects.filter(pk=employee.pk, is_active=True).exists())
+
+    def test_partial_update_does_not_overwrite_concurrent_deactivation(self):
+        employee = self.create_user(
+            'emp_stale',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Staro',
+            is_active=True,
+        )
+        deactivate_snapshot = User.objects.get(pk=employee.pk)
+        rename_snapshot = User.objects.get(pk=employee.pk)
+
+        deactivate_serializer = CompanyEmployeeUpdateSerializer(
+            deactivate_snapshot, data={'is_active': False}, partial=True
+        )
+        self.assertTrue(deactivate_serializer.is_valid(), deactivate_serializer.errors)
+        deactivate_serializer.save()
+
+        rename_serializer = CompanyEmployeeUpdateSerializer(
+            rename_snapshot, data={'first_name': 'Ana'}, partial=True
+        )
+        self.assertTrue(rename_serializer.is_valid(), rename_serializer.errors)
+        rename_serializer.save()
+
+        employee.refresh_from_db()
+        self.assertEqual(employee.first_name, 'Ana')
+        self.assertFalse(employee.is_active)
+        self.assertEqual(rename_serializer.data['first_name'], 'Ana')
+        self.assertFalse(rename_serializer.data['is_active'])
+
+    def test_patch_locks_employee_row_and_preserves_deactivation_on_rename(self):
+        employee = self.create_user(
+            'emp_lock',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Staro',
+            is_active=True,
+        )
+        self.client.force_login(self.owner_a)
+
+        deactivate = self.client.patch(
+            self.detail_url(employee), {'is_active': False}, format='json'
+        )
+        self.assertEqual(deactivate.status_code, 200)
+
+        with CaptureQueriesContext(connection) as queries:
+            rename = self.client.patch(
+                self.detail_url(employee), {'first_name': 'Ana'}, format='json'
+            )
+
+        self.assertEqual(rename.status_code, 200)
+        self.assertTrue(any('FOR UPDATE' in query['sql'] for query in queries))
+        self.assertEqual(rename.json()['first_name'], 'Ana')
+        self.assertFalse(rename.json()['is_active'])
+        employee.refresh_from_db()
+        self.assertEqual(employee.first_name, 'Ana')
+        self.assertFalse(employee.is_active)
+
+        empty = self.client.patch(self.detail_url(employee), {}, format='json')
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()['first_name'], 'Ana')
+        self.assertFalse(empty.json()['is_active'])
 
     # Deactivation history & live panel access
 
