@@ -1,7 +1,384 @@
-import { UnavailablePage } from '../../components/UnavailablePage'
+import {
+  Alert,
+  Button,
+  Card,
+  Container,
+  Group,
+  SimpleGrid,
+  Stack,
+  Text,
+  Title,
+} from '@mantine/core'
+import { IconChevronLeft } from '@tabler/icons-react'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
+import { ApiError } from '../../api/client'
+import {
+  getCompanyReservation,
+  invalidateBooking,
+  recordPickup,
+  recordReturn,
+  reservationKeys,
+  RESERVATION_STATUS_LABELS,
+  type CompanyReservation,
+} from '../../api/reservations'
+import { useAuth } from '../../auth/AuthContext'
+import { LoadError } from '../../components/LoadError'
+import PageLoader from '../../components/PageLoader'
+import { formatDateRange, formatDateTime, formatPrice } from '../../utils/format'
+import { ReservationBadge } from '../../components/ReservationBadge'
+import styles from './CompanyReservationDetailsPage.module.css'
 
-function CompanyReservationDetailsPage() {
-  return <UnavailablePage title="Detalji rezervacije" back="reservations" />
+type HandoffAction = 'pickup' | 'return'
+
+type HandoffFeedback = {
+  color: 'red' | 'teal'
+  message: string
 }
 
-export default CompanyReservationDetailsPage
+function isUnavailable(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+}
+
+function statusText(reservation: CompanyReservation) {
+  if (reservation.status === 'CONFIRMED') {
+    return reservation.picked_up_at
+      ? 'Potvrđena · Plovilo preuzeto'
+      : 'Potvrđena · Čeka preuzimanje'
+  }
+  return RESERVATION_STATUS_LABELS[reservation.status]
+}
+
+function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnline: boolean) {
+  const actionName = action === 'pickup' ? 'preuzimanje' : 'povrat'
+
+  if (error instanceof ApiError && error.code === 'invalid_status_transition') {
+    return `${error.message} Provjerili smo trenutačno stanje rezervacije.`
+  }
+  if (error instanceof TypeError && !startedOnline) {
+    return `Mrežna veza nije dostupna. ${actionName[0].toUpperCase()}${actionName.slice(1)} nije poslano.`
+  }
+  if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
+    return `Nije moguće potvrditi je li ${actionName} evidentirano. Provjeravamo trenutačno stanje rezervacije.`
+  }
+  if (error instanceof ApiError) return error.message
+  return `Radnju nije moguće završiti. Provjerite stanje rezervacije i pokušajte ponovno.`
+}
+
+function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
+  const canRecordPickup =
+    reservation.status === 'CONFIRMED' && !reservation.picked_up_at && !reservation.returned_at
+  const canRecordReturn =
+    reservation.status === 'CONFIRMED' && !!reservation.picked_up_at && !reservation.returned_at
+
+  return (
+    <Card withBorder>
+      <Stack gap="sm">
+        <Title order={2} size="h3">
+          Preuzimanje i povrat
+        </Title>
+        <Text fw={700} size="lg">
+          {statusText(reservation)}
+        </Text>
+        <Text>
+          Preuzimanje:{' '}
+          {reservation.picked_up_at
+            ? formatDateTime(reservation.picked_up_at)
+            : 'nije evidentirano'}
+        </Text>
+        <Text>
+          Povrat:{' '}
+          {reservation.returned_at ? formatDateTime(reservation.returned_at) : 'nije evidentiran'}
+        </Text>
+        {canRecordPickup && (
+          <Text c="dimmed">Evidentirajte preuzimanje kada korisnik preuzme plovilo.</Text>
+        )}
+        {canRecordReturn && <Text c="dimmed">Evidentiranjem povrata završavate najam.</Text>}
+        {!canRecordPickup && !canRecordReturn && (
+          <Text c="dimmed">Za ovu rezervaciju nisu dostupne radnje preuzimanja i povrata.</Text>
+        )}
+      </Stack>
+    </Card>
+  )
+}
+
+function ReservationDetails({ id }: { id: number }) {
+  const client = useQueryClient()
+  const feedbackRef = useRef<HTMLDivElement>(null)
+  const [feedback, setFeedback] = useState<HandoffFeedback | null>(null)
+  const [checkingState, setCheckingState] = useState(false)
+  const detailKey = reservationKeys.companyDetail(id)
+  const query = useQuery({
+    queryKey: detailKey,
+    queryFn: ({ signal }) => getCompanyReservation(id, signal),
+    retry: false,
+  })
+  const handoffKey = [...reservationKeys.companyDetail(id), 'handoff'] as const
+  const pending = useIsMutating({ mutationKey: handoffKey }) > 0
+  const action = useMutation({
+    mutationKey: handoffKey,
+    mutationFn: ({ kind }: { kind: HandoffAction; startedOnline: boolean }) =>
+      kind === 'pickup' ? recordPickup(id) : recordReturn(id),
+    networkMode: 'always',
+    retry: false,
+    onSuccess: (updated, variables) => {
+      client.setQueryData<CompanyReservation>(detailKey, updated)
+      setFeedback({
+        color: 'teal',
+        message:
+          variables.kind === 'pickup'
+            ? 'Preuzimanje je evidentirano.'
+            : 'Povrat je evidentiran. Najam je završen.',
+      })
+      invalidateBooking(client, updated.vessel.id)
+    },
+    onError: async (error, variables) => {
+      setFeedback({
+        color: 'red',
+        message: handoffErrorMessage(error, variables.kind, variables.startedOnline),
+      })
+      const current = client.getQueryData<CompanyReservation>(detailKey)
+      const shouldCheckServer =
+        error instanceof ApiError || (error instanceof TypeError && variables.startedOnline)
+      if (!shouldCheckServer) return
+
+      setCheckingState(true)
+      try {
+        const keys = [
+          reservationKeys.company(),
+          reservationKeys.my(),
+          reservationKeys.schedule(),
+          ...(current
+            ? [
+                reservationKeys.busyPeriods(current.vessel.id),
+                reservationKeys.quotes(current.vessel.id),
+              ]
+            : []),
+        ]
+        await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })))
+      } finally {
+        setCheckingState(false)
+      }
+    },
+  })
+  const reservation = query.data
+  const unavailable = isUnavailable(query.error)
+  const busy = action.isPending || pending || checkingState
+
+  useEffect(() => {
+    if (feedback && !checkingState) {
+      feedbackRef.current?.focus({ preventScroll: true })
+      feedbackRef.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [feedback, checkingState])
+
+  if (query.isPending) return <PageLoader />
+  if (unavailable || (!reservation && query.isSuccess)) {
+    return <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+  }
+  if (!reservation && query.isError) {
+    return <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
+  }
+
+  return (
+    <Stack gap="md" className={styles.page}>
+      {query.isError && reservation && (
+        <LoadError
+          retry={() => void query.refetch()}
+          pending={query.isFetching}
+          message="Osvježavanje nije uspjelo. Prikazani su posljednji poznati podaci o rezervaciji."
+        />
+      )}
+      {feedback && (
+        <div ref={feedbackRef} tabIndex={-1} className={styles.feedback}>
+          <Alert color={feedback.color} role={feedback.color === 'teal' ? 'status' : 'alert'}>
+            {feedback.message}
+          </Alert>
+        </div>
+      )}
+      {checkingState && <Text role="status">Provjeravamo trenutačno stanje rezervacije…</Text>}
+
+      {reservation && (
+        <>
+          <Group gap="sm" align="center" wrap="wrap">
+            <Title order={1}>Detalji rezervacije #{reservation.id}</Title>
+            <ReservationBadge status={reservation.status} />
+          </Group>
+
+          {(reservation.status === 'REJECTED' || reservation.status === 'CANCELLED') &&
+            reservation.status_note && (
+              <Alert
+                title={
+                  reservation.status === 'REJECTED' ? 'Razlog odbijanja' : 'Razlog otkazivanja'
+                }
+              >
+                {reservation.status_note}
+              </Alert>
+            )}
+
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+            <Card withBorder>
+              <Stack gap="sm">
+                <Title order={2} size="h3">
+                  Plovilo i termin
+                </Title>
+                <Text fw={600}>{reservation.vessel.name}</Text>
+                <Text>
+                  <Text component="span" c="dimmed">
+                    Luka polaska:{' '}
+                  </Text>
+                  {reservation.pickup_port.name}
+                </Text>
+                <Text>
+                  <Text component="span" c="dimmed">
+                    Termin:{' '}
+                  </Text>
+                  {formatDateRange(reservation.start_date, reservation.end_date)}
+                </Text>
+              </Stack>
+            </Card>
+
+            <Card withBorder>
+              <Stack gap="sm">
+                <Title order={2} size="h3">
+                  Korisnik
+                </Title>
+                <Text fw={600} className={styles.value}>
+                  {[reservation.customer.first_name, reservation.customer.last_name]
+                    .filter(Boolean)
+                    .join(' ') || reservation.customer.email}
+                </Text>
+                <Text className={styles.value}>{reservation.customer.email}</Text>
+                <Text>Broj putnika: {reservation.number_of_people}</Text>
+              </Stack>
+            </Card>
+          </SimpleGrid>
+
+          <Card withBorder>
+            <Stack gap="sm">
+              <Title order={2} size="h3">
+                Odabrane dodatne usluge
+              </Title>
+              {reservation.services.length === 0 ? (
+                <Text c="dimmed">Nisu odabrane dodatne usluge.</Text>
+              ) : (
+                reservation.services.map((service) => (
+                  <Group key={service.id} justify="space-between" gap="sm" wrap="wrap">
+                    <Text className={styles.value}>{service.name}</Text>
+                    <Text fw={600}>{formatPrice(service.price_at_booking)}</Text>
+                  </Group>
+                ))
+              )}
+            </Stack>
+          </Card>
+
+          <Card withBorder>
+            <Stack gap="sm">
+              <Title order={2} size="h3">
+                Pohranjeni iznos
+              </Title>
+              <Group justify="space-between" gap="sm" wrap="wrap">
+                <Text>Dnevna cijena</Text>
+                <Text fw={600}>{formatPrice(reservation.daily_price)}</Text>
+              </Group>
+              <Group justify="space-between" gap="sm" wrap="wrap">
+                <Text fw={700}>Ukupno</Text>
+                <Text fw={700} size="lg">
+                  {formatPrice(reservation.total_price)}
+                </Text>
+              </Group>
+              <Text size="sm" c="dimmed">
+                Iznos je spremljen pri potvrdi rezervacije.
+              </Text>
+            </Stack>
+          </Card>
+
+          <HandoffDetails reservation={reservation} />
+
+          {reservation.status === 'CONFIRMED' && !reservation.returned_at && (
+            <Group gap="sm" wrap="wrap">
+              {!reservation.picked_up_at && (
+                <Button
+                  mih={44}
+                  loading={busy && action.variables?.kind === 'pickup'}
+                  disabled={busy || query.isError || query.isFetching}
+                  onClick={() => {
+                    if (busy || query.isError || query.fetchStatus !== 'idle') return
+                    action.reset()
+                    setFeedback(null)
+                    action.mutate({ kind: 'pickup', startedOnline: navigator.onLine })
+                  }}
+                >
+                  {busy && action.variables?.kind !== 'pickup'
+                    ? 'Radnja se obrađuje…'
+                    : 'Evidentiraj preuzimanje'}
+                </Button>
+              )}
+              {!!reservation.picked_up_at && (
+                <Button
+                  mih={44}
+                  loading={busy && action.variables?.kind === 'return'}
+                  disabled={busy || query.isError || query.isFetching}
+                  onClick={() => {
+                    if (busy || query.isError || query.fetchStatus !== 'idle') return
+                    action.reset()
+                    setFeedback(null)
+                    action.mutate({ kind: 'return', startedOnline: navigator.onLine })
+                  }}
+                >
+                  {busy && action.variables?.kind !== 'return'
+                    ? 'Radnja se obrađuje…'
+                    : 'Evidentiraj povrat'}
+                </Button>
+              )}
+            </Group>
+          )}
+        </>
+      )}
+    </Stack>
+  )
+}
+
+type DetailsLocationState = {
+  from?: 'schedule' | 'reservations' | '/tvrtka/raspored' | '/tvrtka/rezervacije'
+}
+
+export default function CompanyReservationDetailsPage() {
+  const { id } = useParams()
+  const { user } = useAuth()
+  const location = useLocation()
+  const reservationId = Number(id)
+  const valid = /^[1-9]\d*$/.test(id ?? '') && Number.isSafeInteger(reservationId)
+  const state = location.state as DetailsLocationState | null
+  const fromSchedule = state?.from === 'schedule' || state?.from === '/tvrtka/raspored'
+  const backTo = fromSchedule ? '/tvrtka/raspored' : '/tvrtka/rezervacije'
+  const backLabel = fromSchedule ? 'Povratak na raspored' : 'Povratak na rezervacije'
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [id])
+
+  return (
+    <Container size="md" px={0} className={styles.page}>
+      <Button
+        component={Link}
+        to={backTo}
+        variant="subtle"
+        mih={44}
+        mb="sm"
+        leftSection={<IconChevronLeft size={16} aria-hidden />}
+      >
+        {backLabel}
+      </Button>
+      {valid ? (
+        <ReservationDetails key={`${user?.id}-${id}`} id={reservationId} />
+      ) : (
+        <Stack gap="md">
+          <Title order={1}>Detalji rezervacije</Title>
+          <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+        </Stack>
+      )}
+    </Container>
+  )
+}
