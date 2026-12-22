@@ -8,6 +8,7 @@ from rest_framework.test import APITestCase
 
 from .admin import CompanyAdmin
 from .models import Company
+from .serializers import COMPANY_MISMATCH_ERROR
 
 User = get_user_model()
 
@@ -213,3 +214,141 @@ class PublicCompanyApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('oib', response.json())
+
+
+class CompanyProfileApiTests(APITestCase):
+    url = '/api/company/profile/'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.company = create_company()
+        cls.owner = User.objects.create_user(
+            username='owner', email='owner@example.com', role=User.Role.VLASNIK, company=cls.company
+        )
+
+    def test_owner_only_reads_and_updates_own_company(self):
+        other = create_company(name='Druga tvrtka', oib=OTHER_VALID_OIB, phone='222')
+        self.client.force_login(self.owner)
+
+        response = self.client.get(self.url, {'company': other.id})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), company_data(id=self.company.id))
+
+        response = self.client.patch(
+            self.url, {'id': other.id, 'company': other.id, 'phone': '111'}, format='json'
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()['errors'],
+            {'id': [COMPANY_MISMATCH_ERROR], 'company': [COMPANY_MISMATCH_ERROR]},
+        )
+        self.company.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(self.company.phone, company_data()['phone'])
+        self.assertEqual(other.phone, '222')
+
+        response = self.client.patch(self.url, {'phone': '111'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), company_data(id=self.company.id, phone='111'))
+        self.company.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(self.company.phone, '111')
+        self.assertEqual(other.phone, '222')
+
+    def test_patch_rejects_mismatched_company_identifiers_without_existence_check(self):
+        other = create_company(name='Druga tvrtka', oib=OTHER_VALID_OIB, phone='222')
+        self.client.force_login(self.owner)
+
+        payload_cases = [
+            ({'id': other.id + 9999, 'phone': '111'}, 'id'),
+            ({'company': other.id + 9999, 'phone': '111'}, 'company'),
+            ({'company_id': other.id, 'phone': '111'}, 'company_id'),
+            ({'id': True, 'phone': '111'}, 'id'),
+            ({'company': 'abc', 'phone': '111'}, 'company'),
+            ({'id': None, 'phone': '111'}, 'id'),
+        ]
+        for payload, field in payload_cases:
+            with self.subTest(payload=payload):
+                response = self.client.patch(self.url, payload, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors'], {field: [COMPANY_MISMATCH_ERROR]})
+                self.company.refresh_from_db()
+                self.assertEqual(self.company.phone, company_data()['phone'])
+
+        query_response = self.client.patch(
+            f'{self.url}?company={other.id}', {'phone': '111'}, format='json'
+        )
+        self.assertEqual(query_response.status_code, 400)
+        self.assertEqual(query_response.json()['errors'], {'company': [COMPANY_MISMATCH_ERROR]})
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.phone, company_data()['phone'])
+
+        own_response = self.client.patch(
+            self.url, {'id': self.company.id, 'phone': '333'}, format='json'
+        )
+        self.assertEqual(own_response.status_code, 200)
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.phone, '333')
+
+    def test_contact_changes_are_public_but_identity_and_status_are_protected(self):
+        self.client.force_login(self.owner)
+        contact = {'address': 'Riva 2, Zadar', 'email': 'info@example.com', 'phone': '+38523123456'}
+        data = {**contact, 'name': 'Novi naziv', 'oib': OTHER_VALID_OIB, 'is_active': False}
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), company_data(id=self.company.id, **contact))
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.oib, VALID_OIB)
+        self.client.logout()
+        public = self.client.get(f'/api/companies/{self.company.id}/')
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.json(), {'id': self.company.id, 'name': 'Test Charter', **contact})
+
+    def test_invalid_email_prevents_the_entire_update(self):
+        self.client.force_login(self.owner)
+        response = self.client.patch(self.url, {'email': 'invalid', 'phone': '111'}, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['errors'], {'email': ['Unesite valjanu adresu e-pošte.']})
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.phone, company_data()['phone'])
+
+    def test_contact_fields_cannot_be_cleared(self):
+        self.client.force_login(self.owner)
+        for value in ('', '   ', None):
+            with self.subTest(value=value):
+                data = dict.fromkeys(['address', 'email', 'phone'], value)
+                response = self.client.patch(self.url, data, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json()['errors'],
+                    {field: ['Ovo polje ne smije biti prazno.'] for field in data},
+                )
+
+    def assert_profile_denied(self, status):
+        self.assertEqual(self.client.get(self.url).status_code, status)
+        response = self.client.patch(self.url, {'phone': '111'}, format='json')
+        self.assertEqual(response.status_code, status)
+
+    def test_anonymous_access_requires_login(self):
+        self.assert_profile_denied(401)
+
+    def test_non_owners_are_forbidden(self):
+        for role in (User.Role.DJELATNIK, User.Role.KORISNIK, User.Role.ADMINISTRATOR):
+            with self.subTest(role=role):
+                user = User.objects.create_user(
+                    username=role,
+                    email=f'{role}@example.com',
+                    role=role,
+                    company=self.company if role == User.Role.DJELATNIK else None,
+                )
+                self.client.force_login(user)
+                self.assert_profile_denied(403)
+
+    def test_inactive_company_is_forbidden(self):
+        self.client.force_login(self.owner)
+        self.company.is_active = False
+        self.company.save(update_fields=['is_active'])
+        self.assert_profile_denied(403)
