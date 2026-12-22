@@ -3,13 +3,16 @@ from django.db.models import Count, ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter
 from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
 
 from accounts.permissions import IsCompanyOwner, IsPlatformAdmin
 from companies.mixins import CompanyScopedMixin
 from config.api import DomainError
 
+from . import services
 from .filters import StableOrderingFilter, VesselFilter
 from .models import Category, Port, Vessel
 from .serializers import (
@@ -20,6 +23,7 @@ from .serializers import (
     PlatformCategorySerializer,
     PlatformPortSerializer,
     PortSerializer,
+    UnavailabilitySerializer,
     VesselDetailSerializer,
     VesselListSerializer,
 )
@@ -219,4 +223,54 @@ class CompanyVesselViewSet(
             return CompanyVesselCreateSerializer
         if self.action == 'partial_update':
             return CompanyVesselUpdateSerializer
+        if self.action == 'unavailabilities':
+            return UnavailabilitySerializer
         return CompanyVesselSerializer
+
+    @extend_schema(
+        methods=['GET'],
+        summary='Razdoblja nedostupnosti plovila',
+        description=(
+            'Sva razdoblja nedostupnosti plovila tvrtke prijavljenog vlasnika, poredana po '
+            'početku, bez straničenja. Razdoblje je poluotvoreni interval: `end_date` je prvi '
+            'dan ponovne dostupnosti. Plovilo druge tvrtke vraća 404.'
+        ),
+        responses={200: UnavailabilitySerializer(many=True)},
+    )
+    @extend_schema(
+        methods=['POST'],
+        summary='Unos razdoblja nedostupnosti',
+        description=(
+            'Vlasnik unosi razdoblje u kojem se plovilo ne može iznajmiti (UC-09). Unos se '
+            'izvodi pod zaključanim retkom plovila, kao spremanje rezervacije (ADR-03). '
+            'Preklapanje sa zahtjevom ili potvrđenom rezervacijom vraća 409 '
+            '`period_unavailable` s poljem `reservation` (`id`, `start_date`, `end_date`), a '
+            'preklapanje s postojećom nedostupnošću 400 uz polje `start_date`. Dodir na '
+            'granici (kraj jednog razdoblja jednak je početku drugog) je dopušten.'
+        ),
+        request=UnavailabilitySerializer,
+        responses={
+            201: UnavailabilitySerializer,
+            409: OpenApiResponse(description='Razdoblje se preklapa s aktivnom rezervacijom.'),
+        },
+    )
+    @action(
+        detail=True,
+        methods=['get', 'post'],
+        url_path='unavailabilities',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def unavailabilities(self, request, pk=None):
+        vessel = self.get_object()  # another company's vessel is a 404 (ADR-02)
+        # DRF routes HEAD to this action too, so only POST may reach the write below.
+        if request.method in ('GET', 'HEAD'):
+            serializer = self.get_serializer(vessel.unavailabilities.all(), many=True)
+            return Response(serializer.data)
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        unavailability = services.add_unavailability(
+            company_id=vessel.company_id, vessel_id=vessel.pk, **serializer.validated_data
+        )
+        return Response(self.get_serializer(unavailability).data, status=status.HTTP_201_CREATED)
