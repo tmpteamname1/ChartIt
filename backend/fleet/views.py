@@ -13,6 +13,7 @@ from .serializers import (
     CategorySerializer,
     CompanyVesselCreateSerializer,
     CompanyVesselSerializer,
+    CompanyVesselUpdateSerializer,
     PortSerializer,
     VesselDetailSerializer,
     VesselListSerializer,
@@ -109,17 +110,31 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         ),
         responses={201: CompanyVesselSerializer},
     ),
+    partial_update=extend_schema(
+        summary='Izmjena i deaktivacija plovila',
+        description=(
+            'Vlasnik djelomično mijenja plovilo svoje tvrtke: šalju se samo polja koja se '
+            'mijenjaju. `is_active: false` uklanja plovilo iz javne ponude, a '
+            '`is_active: true` ga vraća. Deaktivacija ne mijenja postojeće rezervacije, '
+            'a promjena dnevne cijene ne mijenja iznos postojećih rezervacija (ADR-04). '
+            '`company` se ne prima. Plovilo druge tvrtke vraća 404.'
+        ),
+        responses={200: CompanyVesselSerializer},
+    ),
 )
 class CompanyVesselViewSet(
     CompanyScopedMixin,
     mixins.ListModelMixin,
     mixins.CreateModelMixin,
     mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
     queryset = Vessel.objects.select_related('category', 'home_port')
     serializer_class = CompanyVesselSerializer
     permission_classes = [IsCompanyOwner]
+    # Only partial updates: PUT and DELETE return 405 (vessels are deactivated, not deleted).
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
     filter_backends = [StableOrderingFilter]
     ordering_fields = ['name']
     ordering = ['name', 'id']
@@ -127,4 +142,6 @@ class CompanyVesselViewSet(
     def get_serializer_class(self):
         if self.action == 'create':
             return CompanyVesselCreateSerializer
+        if self.action == 'partial_update':
+            return CompanyVesselUpdateSerializer
         return CompanyVesselSerializer

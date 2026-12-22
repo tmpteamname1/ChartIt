@@ -98,6 +98,9 @@ class VesselDetailSerializer(VesselListSerializer):
     class Meta(VesselListSerializer.Meta):
         fields = [
             *VesselListSerializer.Meta.fields,
+            'manufacturer',
+            'model_name',
+            'berths',
             'description',
             'equipment',
             'year_built',
@@ -118,6 +121,8 @@ class CompanyVesselSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'name',
+            'manufacturer',
+            'model_name',
             'description',
             'equipment',
             'category',
@@ -125,6 +130,7 @@ class CompanyVesselSerializer(serializers.ModelSerializer):
             'length_m',
             'max_people',
             'cabins',
+            'berths',
             'year_built',
             'daily_price',
             'is_active',
@@ -141,12 +147,15 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
     length_m = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0.01'))
     max_people = serializers.IntegerField(min_value=1, max_value=32767)
     cabins = serializers.IntegerField(min_value=0, max_value=32767)
+    berths = serializers.IntegerField(min_value=0, max_value=32767, allow_null=True, required=False)
     daily_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
 
     class Meta:
         model = Vessel
         fields = [
             'name',
+            'manufacturer',
+            'model_name',
             'description',
             'equipment',
             'category',
@@ -154,6 +163,7 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
             'length_m',
             'max_people',
             'cabins',
+            'berths',
             'year_built',
             'daily_price',
         ]
@@ -166,3 +176,10 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         # The response has the same shape as the details in the company panel.
         return CompanyVesselSerializer(instance, context=self.context).data
+
+
+class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
+    """Input for PATCH /api/company/vessels/<id>/ (UC-04): the create fields plus is_active."""
+
+    class Meta(CompanyVesselCreateSerializer.Meta):
+        fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active']

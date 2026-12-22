@@ -92,13 +92,15 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | OpenAI Codex | GPT-6 | Rušev | Dorada PR-a #197 prema pregledu za #166. Ispravljeni su uvoz komponente za pogreške, uklanjanje obrađenih zahtjeva iz predmemorije, zaštita od ponovne obrade i povratak na prethodnu stranicu. Nakon dodatnog pregleda ispravljeno je zatvaranje dijaloga pri gubitku pristupa ili nestanku zahtjeva s popisa te ponovni dohvat nakon neuspjelog slanja odluke. Prošireni su regresijski testovi u Chromiumu sa simuliranim odgovorima API-ja. |
 | OpenAI Codex | GPT-6 | Rušev | Dorada i provjera obrasca zahtjeva za rezervaciju i stranice Moje rezervacije (#200). |
 | OpenAI Codex | GPT-6 | Rušev | Završni pregled sučelja, provjere ST-02, ST-03 i ST-07 do ST-10, dorade fokusa i ponašanja bez mreže te regresijski testovi (#200). |
-| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) te domenskih pravila i servisa rezervacija s testovima (#155) te obavijesti o rezervacijama e-poštom (#160) |
+| Claude Code | Claude Opus | Matić | Izrada i provjera koda kostura aplikacije, sigurnosnih postavki, prijave i CI-ja; izrada nacrta dokumentacije (poglavlja 2, 4 i 6, README) i opisa zadataka; izrada i provjera modela dodatne usluge i razdoblja nedostupnosti (#153) te domenskih pravila i servisa rezervacija s testovima (#155), obavijesti o rezervacijama e-poštom (#160) te izmjene i deaktivacije plovila (#210) |
 | Claude | Claude Sonnet 5.5 | Lepur | Pisanje i otklanjanje grešaka u kodu (Google prijava, naredba `promote_admin`); pomoć pri pisanju dokumentacije (ADR-06, opis postavljanja Google OAuth-a) |
 | Claude | Claude Sonnet 5.5 | Crnković | Pomoć pri pisanju koda i otklanjanju grešaka |
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |
 | OpenAI Codex | GPT-6 | Bartulović | Izrada i provjera ekrana rezervacija tvrtke (#167) i regresijskih testova u pregledniku |
 | OpenAI Codex | GPT-6 | Rušev | Provjera nalaza pregleda PR-a #202 za rezervacije tvrtke (#167), ispravci i proširenje regresijskih testova u Chromiumu. Nakon Nikolićeva pregleda dodane su provjere za gubitak pristupa uz neuspješan naknadni dohvat te za fokus na polju ili poruci pri pogrešci dodatnih usluga. |
+| OpenAI Codex | GPT-6 | Rušev | Usklađivanje evidencije uporabe umjetne inteligencije pri rješavanju konflikta u PR-u #246 (#220). |
 | Google Antigravity | Gemini 4 Neon | Rušev | Pregled PR-a #202 za rezervacije tvrtke (#167), dodatni ispravci i regresijski testovi u Chromiumu; izrada i provjera poslužiteljskog API-ja djelatnika tvrtke, testova i opisa pull requesta (#220); ispravak djelomičnog spremanja i zaključavanja retka nakon pregleda PR-a #246 (#220) |
+| OpenAI Codex | GPT-6 | Rušev | Izrada i provjera vlasničkog ekrana Statistika (#226), simuliranih podataka, izvoza u CSV i regresijskih testova u Chromiumu. Nakon Nikolićeva pregleda dodane su provjere nepotpunih poveznica i nepostojećih datuma te je onemogućen izvoz do potvrde ispravljenog razdoblja. |
 
 ### Opseg doprinosa umjetne inteligencije
 

@@ -94,11 +94,14 @@ class Vessel(models.Model):
         related_name='vessels',
     )
     name = models.CharField('naziv', max_length=255)
+    manufacturer = models.CharField('proizvođač', max_length=100, blank=True)
+    model_name = models.CharField('model', max_length=100, blank=True)
     description = models.TextField('opis', blank=True)
     equipment = models.TextField('oprema', blank=True)
     length_m = models.DecimalField('duljina (m)', max_digits=5, decimal_places=2)
     max_people = models.PositiveSmallIntegerField('najveći broj osoba')
     cabins = models.PositiveSmallIntegerField('broj kabina')
+    berths = models.PositiveSmallIntegerField('broj ležajeva', null=True, blank=True)
     year_built = models.PositiveSmallIntegerField(
         'godina izgradnje',
         validators=[MinValueValidator(1900), MaxValueValidator(current_year)],
