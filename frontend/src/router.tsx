@@ -17,11 +17,11 @@ import {
   CompanyReservationsPage,
   FleetRoute,
   RequestsPage,
+  StatisticsPage,
   VesselFormPage,
 } from './pages/company/lazyPages'
 import SchedulePage from './pages/company/SchedulePage'
 import ServicesPage from './pages/company/ServicesPage'
-import StatisticsPage from './pages/company/StatisticsPage'
 import UnavailabilityPage from './pages/company/UnavailabilityPage'
 import NotFoundPage from './pages/errors/NotFoundPage'
 import RouteErrorPage from './pages/errors/RouteErrorPage'

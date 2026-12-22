@@ -65,4 +65,5 @@ function companyPage(load: () => Promise<{ default: ComponentType }>) {
 export const CompanyReservationsPage = companyPage(() => import('./CompanyReservationsPage'))
 export const FleetRoute = companyPage(() => import('./FleetRoute'))
 export const RequestsPage = companyPage(() => import('./RequestsPage'))
+export const StatisticsPage = companyPage(() => import('./StatisticsPage'))
 export const VesselFormPage = companyPage(() => import('./VesselFormPage'))
