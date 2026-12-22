@@ -8,6 +8,7 @@ from rest_framework.test import APITestCase
 
 from .admin import CompanyAdmin
 from .models import Company
+from .serializers import COMPANY_MISMATCH_ERROR
 
 User = get_user_model()
 
@@ -236,12 +237,58 @@ class CompanyProfileApiTests(APITestCase):
         response = self.client.patch(
             self.url, {'id': other.id, 'company': other.id, 'phone': '111'}, format='json'
         )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()['errors'],
+            {'id': [COMPANY_MISMATCH_ERROR], 'company': [COMPANY_MISMATCH_ERROR]},
+        )
+        self.company.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(self.company.phone, company_data()['phone'])
+        self.assertEqual(other.phone, '222')
+
+        response = self.client.patch(self.url, {'phone': '111'}, format='json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), company_data(id=self.company.id, phone='111'))
         self.company.refresh_from_db()
         other.refresh_from_db()
         self.assertEqual(self.company.phone, '111')
         self.assertEqual(other.phone, '222')
+
+    def test_patch_rejects_mismatched_company_identifiers_without_existence_check(self):
+        other = create_company(name='Druga tvrtka', oib=OTHER_VALID_OIB, phone='222')
+        self.client.force_login(self.owner)
+
+        payload_cases = [
+            ({'id': other.id + 9999, 'phone': '111'}, 'id'),
+            ({'company': other.id + 9999, 'phone': '111'}, 'company'),
+            ({'company_id': other.id, 'phone': '111'}, 'company_id'),
+            ({'id': True, 'phone': '111'}, 'id'),
+            ({'company': 'abc', 'phone': '111'}, 'company'),
+            ({'id': None, 'phone': '111'}, 'id'),
+        ]
+        for payload, field in payload_cases:
+            with self.subTest(payload=payload):
+                response = self.client.patch(self.url, payload, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors'], {field: [COMPANY_MISMATCH_ERROR]})
+                self.company.refresh_from_db()
+                self.assertEqual(self.company.phone, company_data()['phone'])
+
+        query_response = self.client.patch(
+            f'{self.url}?company={other.id}', {'phone': '111'}, format='json'
+        )
+        self.assertEqual(query_response.status_code, 400)
+        self.assertEqual(query_response.json()['errors'], {'company': [COMPANY_MISMATCH_ERROR]})
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.phone, company_data()['phone'])
+
+        own_response = self.client.patch(
+            self.url, {'id': self.company.id, 'phone': '333'}, format='json'
+        )
+        self.assertEqual(own_response.status_code, 200)
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.phone, '333')
 
     def test_contact_changes_are_public_but_identity_and_status_are_protected(self):
         self.client.force_login(self.owner)
