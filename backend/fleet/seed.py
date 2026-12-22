@@ -84,6 +84,25 @@ VESSELS = [
     ('Krka', 2, 'Gumenjak', 'Šibenik', '7.20', 7, 0, 2023, '170.00', True),
 ]
 
+# vessel name: (manufacturer, model, berths)
+VESSEL_DETAILS = {
+    'Bonaca': ('Bavaria', 'Cruiser 41', 8),
+    'Maestral': ('Jeanneau', 'Sun Odyssey 349', 6),
+    'Jugo': ('Lagoon', '42', 10),
+    'Burin': ('Princess', 'V50', 6),
+    'Tramontana': ('Zodiac', 'Medline 7.5', 0),
+    'Levanat': ('Beneteau', 'Oceanis 38.1', 7),
+    'Kornat': ('Fountaine Pajot', 'Lucia 40', 10),
+    'Istra': ('Sealine', 'C430', 6),
+    'Kvarner': ('Brig', 'Eagle 6.7', 0),
+    'Zadranka': ('Elan', 'Impression 35', 6),
+    'Lavanda': ('Dufour', '430 Grand Large', 9),
+    'Elafiti': ('Bali', '4.6', 12),
+    'Pelješac': ('Azimut', '55', 8),
+    'Šibenka': ('Hanse', '388', 7),
+    'Krka': ('Joker Boat', 'Clubman 22', 0),
+}
+
 # name, description, price per company index (fixed price per rental)
 SERVICES = [
     ('Skiper', 'Iskusni skiper za cijelo vrijeme najma.', ['1200.00', '1100.00', '1300.00']),
@@ -159,10 +178,14 @@ def seed_catalog():
 
     for i, row in enumerate(VESSELS):
         name, company_index, category, port, length, people, cabins, year, price, active = row
+        manufacturer, model_name, berths = VESSEL_DETAILS[name]
         vessel, created = Vessel.objects.get_or_create(
             company=companies[company_index],
             name=name,
             defaults={
+                'manufacturer': manufacturer,
+                'model_name': model_name,
+                'berths': berths,
                 'category': categories[category],
                 'home_port': ports[port],
                 'length_m': length,
@@ -175,6 +198,10 @@ def seed_catalog():
             },
         )
         counts['vessels'] += created
+        if not created and not vessel.manufacturer and vessel.berths is None:
+            # Vessels seeded before these fields existed; a manual change is never overwritten.
+            vessel.manufacturer, vessel.model_name, vessel.berths = manufacturer, model_name, berths
+            vessel.save(update_fields=['manufacturer', 'model_name', 'berths'])
         if created:
             for index in range(1 + i % 3):
                 Photo.objects.create(
