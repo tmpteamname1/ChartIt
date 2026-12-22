@@ -1,3 +1,4 @@
+import json
 import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
@@ -10,10 +11,12 @@ from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
+from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
@@ -24,6 +27,7 @@ from reservations.models import Reservation
 from .filters import StableOrderingFilter
 from .images import make_thumbnail
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
+from .serializers import PlatformCategorySerializer, PlatformPortSerializer
 from .views import VesselViewSet
 
 
@@ -112,6 +116,7 @@ class PublicApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([c['name'] for c in response.json()], ['Jedrilica', 'Katamaran'])
+        self.assertEqual(set(response.json()[0]), {'id', 'name'})
 
     def test_ports_public_sorted_with_coordinates(self):
         Port.objects.create(
@@ -616,6 +621,174 @@ class VesselApiTestCase(APITestCase):
 
     def make_photo(self, vessel, **kwargs):
         return Photo.objects.create(vessel=vessel, image=make_image_file(size=(100, 50)), **kwargs)
+
+
+class PlatformCatalogApiTests(VesselApiTestCase):
+    categories = '/api/platform/categories/'
+    ports = '/api/platform/ports/'
+
+    def setUp(self):
+        super().setUp()
+        self.category_url = f'{self.categories}{self.category.pk}/'
+        self.port_url = f'{self.ports}{self.port.pk}/'
+        admin = User.objects.create_user(
+            username='admin', email='admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        self.client.force_login(admin)
+
+    def test_only_platform_admin_can_access_catalog(self):
+        self.client.logout()
+        for role, company in (
+            (None, None),
+            (User.Role.KORISNIK, None),
+            (User.Role.DJELATNIK, self.company),
+            (User.Role.VLASNIK, self.company),
+        ):
+            if role:
+                user = User.objects.create_user(
+                    username=role, email=f'{role}@example.com', role=role, company=company
+                )
+                self.client.force_login(user)
+            for url, detail in ((self.categories, self.category_url), (self.ports, self.port_url)):
+                for method, path in (
+                    ('get', url),
+                    ('post', url),
+                    ('get', detail),
+                    ('patch', detail),
+                    ('delete', detail),
+                ):
+                    with self.subTest(role=role, method=method, path=path):
+                        response = getattr(self.client, method)(path)
+                        self.assertEqual(response.status_code, 403 if role else 401)
+
+    def test_create_list_and_delete_unused_entries(self):
+        for url, data in (
+            (self.categories, {'name': 'Brod'}),
+            (self.ports, {'name': 'Pula', 'latitude': '-90.000000', 'longitude': '180.000000'}),
+        ):
+            with self.subTest(url=url):
+                response = self.client.post(url, {**data, 'vessel_count': 99}, format='json')
+                self.assertEqual(response.status_code, 201)
+                pk = response.json()['id']
+                expected = {'id': pk, **data, 'vessel_count': 0}
+                self.assertEqual(response.json(), expected)
+                self.assertEqual(self.client.get(url).json()[0], expected)
+                detail = f'{url}{pk}/'
+                self.assertEqual(self.client.get(detail).json(), expected)
+                self.assertEqual(self.client.put(detail, data, format='json').status_code, 405)
+                self.assertEqual(self.client.delete(detail).status_code, 204)
+                self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_patch_preserves_links_and_counts_all_vessels_across_companies(self):
+        vessel = self.make_vessel()
+        other = self.make_company('Tvrtka B', '12345678903')
+        self.make_vessel(company=other, is_active=False)
+        for url, detail, name in (
+            (self.categories, self.category_url, 'JEDRILICA'),
+            (self.ports, self.port_url, 'Split Centar'),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).json()[0]['vessel_count'], 2)
+                response = self.client.patch(
+                    detail, {'name': name, 'vessel_count': 0}, format='json'
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['vessel_count'], 2)
+                self.assertEqual(self.client.get(detail).json(), response.json())
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.category.name, 'JEDRILICA')
+        self.assertEqual(vessel.home_port.name, 'Split Centar')
+        self.assertEqual(self.client.get(self.port_url).json()['latitude'], '43.508133')
+
+    def test_duplicate_names_on_create_and_patch(self):
+        for url, name, extra, message in (
+            (self.categories, ' jedrilica ', {}, 'Kategorija s tim nazivom već postoji.'),
+            (
+                self.ports,
+                'SPLIT',
+                {'latitude': '0', 'longitude': '0'},
+                'Luka s tim nazivom već postoji.',
+            ),
+        ):
+            with self.subTest(url=url):
+                created = self.client.post(url, {'name': 'Drugi', **extra}, format='json')
+                detail = f'{url}{created.json()["id"]}/'
+                for response in (
+                    self.client.post(url, {'name': name, **extra}, format='json'),
+                    self.client.patch(detail, {'name': name}, format='json'),
+                ):
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'invalid')
+                    self.assertEqual(response.json()['errors'], {'name': [message]})
+
+    def test_name_taken_between_validation_and_save_is_still_a_field_error(self):
+        for serializer_class, extra in (
+            (PlatformCategorySerializer, {}),
+            (PlatformPortSerializer, {'latitude': '0', 'longitude': '0'}),
+        ):
+            with self.subTest(serializer=serializer_class):
+                first = serializer_class(data={'name': 'Novi', **extra})
+                second = serializer_class(data={'name': 'NOVI', **extra})
+                first.is_valid(raise_exception=True)
+                second.is_valid(raise_exception=True)
+                first.save()
+                with self.assertRaises(serializers.ValidationError) as error:
+                    second.save()
+                self.assertEqual(error.exception.detail, {'name': [second.duplicate_message]})
+
+    def test_patch_one_coordinate_updates_public_port_without_exposing_count(self):
+        response = self.client.patch(self.port_url, {'longitude': '-180'}, format='json')
+        self.assertEqual(response.status_code, 200)
+        expected = {
+            'id': self.port.pk,
+            'name': 'Split',
+            'latitude': '43.508133',
+            'longitude': '-180.000000',
+        }
+        self.assertEqual(response.json(), {**expected, 'vessel_count': 0})
+        self.assertEqual(self.client.get(f'/api/ports/{self.port.pk}/').json(), expected)
+
+    def test_port_coordinate_ranges_on_create_and_patch(self):
+        for response in (
+            self.client.post(
+                self.ports,
+                {'name': 'Pula', 'latitude': '-90.000001', 'longitude': '181'},
+                format='json',
+            ),
+            self.client.patch(
+                self.port_url, {'latitude': '91', 'longitude': '-180.000001'}, format='json'
+            ),
+        ):
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()['code'], 'invalid')
+            self.assertEqual(
+                response.json()['errors'],
+                {
+                    'latitude': ['Geografska širina mora biti između -90 i 90.'],
+                    'longitude': ['Geografska dužina mora biti između -180 i 180.'],
+                },
+            )
+        self.port.refresh_from_db()
+        self.assertEqual(self.port.latitude, Decimal('43.508133'))
+        self.assertEqual(self.port.longitude, Decimal('16.440193'))
+
+    def test_delete_used_entries_returns_reason_and_preserves_records(self):
+        self.make_vessel(is_active=False)
+        for count, noun in ((1, 'plovilo'), (4, 'plovila')):
+            if count == 4:
+                for _ in range(3):
+                    self.make_vessel()
+            for detail, label in ((self.category_url, 'Kategoriju'), (self.port_url, 'Luku')):
+                with self.subTest(detail=detail, count=count):
+                    response = self.client.delete(detail)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['code'], 'in_use')
+                    self.assertIsNone(response.json()['errors'])
+                    self.assertEqual(
+                        response.json()['detail'],
+                        f'{label} koristi {count} {noun} pa se ne može obrisati.',
+                    )
+                    self.assertEqual(self.client.get(detail).json()['vessel_count'], count)
 
 
 class VesselListApiTests(VesselApiTestCase):
@@ -1403,3 +1576,285 @@ class CompanyVesselApiTests(VesselApiTestCase):
         reservation.refresh_from_db()
         self.assertEqual(reservation.daily_price, Decimal('150.00'))
         self.assertEqual(reservation.total_price, Decimal('1050.00'))
+
+
+class CompanyUnavailabilityApiTests(VesselApiTestCase):
+    """GET/POST /api/company/vessels/<id>/unavailabilities/ (UC-09, #213)."""
+
+    def setUp(self):
+        super().setUp()  # self.company je tvrtka A
+        self.company_b = self.make_company('Tvrtka B', '12345678903')
+        self.owner_a = self.make_user('vlasnik_a', User.Role.VLASNIK, self.company)
+        self.owner_b = self.make_user('vlasnik_b', User.Role.VLASNIK, self.company_b)
+        self.customer = self.make_user('korisnik', User.Role.KORISNIK)
+        self.vessel = self.make_vessel()
+        self.start = date.today() + timedelta(days=30)
+
+    make_user = CompanyVesselApiTests.make_user
+
+    def url(self, vessel=None):
+        return f'/api/company/vessels/{(vessel or self.vessel).id}/unavailabilities/'
+
+    def day(self, offset):
+        return self.start + timedelta(days=offset)
+
+    def post(self, start, end, reason='Servis motora', vessel=None):
+        data = {'start_date': start.isoformat(), 'end_date': end.isoformat(), 'reason': reason}
+        return self.client.post(self.url(vessel), data, format='json')
+
+    def make_reservation(self, start, end, status=Reservation.Status.REQUESTED):
+        return Reservation.objects.create(
+            customer=self.customer,
+            vessel=self.vessel,
+            pickup_port=self.port,
+            start_date=start,
+            end_date=end,
+            number_of_people=4,
+            status=status,
+            daily_price='150.00',
+            total_price='1050.00',
+        )
+
+    def make_unavailability(self, start, end, vessel=None):
+        return Unavailability.objects.create(
+            vessel=vessel or self.vessel, start_date=start, end_date=end
+        )
+
+    def assert_field_error(self, response, field, message):
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['errors'][field], [message])
+        self.assertFalse(Unavailability.objects.filter(vessel=self.vessel).exists())
+
+    # Popis
+
+    def test_list_ordered_by_start_without_pagination(self):
+        later = self.make_unavailability(self.day(20), self.day(25))
+        earlier = self.make_unavailability(self.day(0), self.day(5))
+        self.make_unavailability(self.day(0), self.day(5), vessel=self.make_vessel())
+        self.client.force_login(self.owner_a)
+
+        response = self.client.get(self.url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [
+                {
+                    'id': earlier.id,
+                    'start_date': self.day(0).isoformat(),
+                    'end_date': self.day(5).isoformat(),
+                    'reason': '',
+                },
+                {
+                    'id': later.id,
+                    'start_date': self.day(20).isoformat(),
+                    'end_date': self.day(25).isoformat(),
+                    'reason': '',
+                },
+            ],
+        )
+
+    def test_head_is_read_only(self):
+        self.make_unavailability(self.day(20), self.day(25))
+        self.client.force_login(self.owner_a)
+        data = {'start_date': self.day(0).isoformat(), 'end_date': self.day(5).isoformat()}
+
+        response = self.client.generic(
+            'HEAD', self.url(), json.dumps(data), content_type='application/json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'')
+        self.assertEqual(Unavailability.objects.filter(vessel=self.vessel).count(), 1)
+
+    # Unos
+
+    def test_owner_creates_unavailability(self):
+        self.client.force_login(self.owner_a)
+
+        response = self.post(self.day(0), self.day(5))
+
+        self.assertEqual(response.status_code, 201)
+        created = Unavailability.objects.get(vessel=self.vessel)
+        self.assertEqual(
+            response.json(),
+            {
+                'id': created.id,
+                'start_date': self.day(0).isoformat(),
+                'end_date': self.day(5).isoformat(),
+                'reason': 'Servis motora',
+            },
+        )
+
+    def test_reason_is_optional_and_starting_today_is_allowed(self):
+        self.client.force_login(self.owner_a)
+        data = {
+            'start_date': date.today().isoformat(),
+            'end_date': (date.today() + timedelta(days=1)).isoformat(),
+        }
+
+        response = self.client.post(self.url(), data, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['reason'], '')
+
+    def test_inactive_vessel_can_get_unavailability(self):
+        self.vessel.is_active = False
+        self.vessel.save()
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+
+    def test_runs_under_locked_vessel_row(self):
+        self.client.force_login(self.owner_a)
+
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+
+        locks = [q['sql'] for q in queries if 'FOR UPDATE' in q['sql']]
+        self.assertEqual(len(locks), 1)
+        self.assertIn('"fleet_vessel"', locks[0])
+        self.assertIn('FOR UPDATE OF "fleet_vessel"', locks[0])
+
+    # Preklapanje s rezervacijom (409)
+
+    def test_overlap_with_active_reservation_returns_409(self):
+        for status in (Reservation.Status.REQUESTED, Reservation.Status.CONFIRMED):
+            with self.subTest(status=status):
+                reservation = self.make_reservation(self.day(3), self.day(10), status)
+                self.client.force_login(self.owner_a)
+
+                response = self.post(self.day(0), self.day(5))
+
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(
+                    response.json(),
+                    {
+                        'detail': f'Termin se preklapa s rezervacijom #R-{reservation.id:04d}.',
+                        'code': 'period_unavailable',
+                        'errors': None,
+                        'reservation': {
+                            'id': reservation.id,
+                            'start_date': self.day(3).isoformat(),
+                            'end_date': self.day(10).isoformat(),
+                        },
+                    },
+                )
+                self.assertFalse(Unavailability.objects.exists())
+                reservation.delete()
+
+    def test_reservation_number_is_padded_to_four_digits(self):
+        reservation = self.make_reservation(self.day(0), self.day(5))
+        Reservation.objects.filter(pk=reservation.pk).update(id=241)
+        self.client.force_login(self.owner_a)
+
+        response = self.post(self.day(1), self.day(2))
+
+        self.assertEqual(response.json()['detail'], 'Termin se preklapa s rezervacijom #R-0241.')
+
+    def test_touching_reservation_is_allowed(self):
+        self.make_reservation(self.day(5), self.day(10), Reservation.Status.CONFIRMED)
+        self.client.force_login(self.owner_a)
+
+        # Kraj nedostupnosti = početak rezervacije, i obratno (poluotvoreni interval, 4.7).
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+        self.assertEqual(self.post(self.day(10), self.day(12)).status_code, 201)
+
+    def test_rejected_and_cancelled_reservations_do_not_block(self):
+        self.make_reservation(self.day(0), self.day(5), Reservation.Status.REJECTED)
+        self.make_reservation(self.day(0), self.day(5), Reservation.Status.CANCELLED)
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+
+    def test_reservation_of_another_vessel_does_not_block(self):
+        other = self.make_vessel()
+        Reservation.objects.create(
+            customer=self.customer,
+            vessel=other,
+            pickup_port=self.port,
+            start_date=self.day(0),
+            end_date=self.day(5),
+            number_of_people=4,
+            daily_price='150.00',
+            total_price='750.00',
+        )
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+
+    # Preklapanje s nedostupnošću (400)
+
+    def test_overlap_with_existing_unavailability_returns_400(self):
+        self.make_unavailability(self.day(3), self.day(10))
+        self.client.force_login(self.owner_a)
+
+        response = self.post(self.day(0), self.day(5))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()['errors'],
+            {'start_date': ['Razdoblje se preklapa s postojećom nedostupnošću.']},
+        )
+        self.assertEqual(Unavailability.objects.count(), 1)
+
+    def test_touching_unavailability_is_allowed(self):
+        self.make_unavailability(self.day(5), self.day(10))
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 201)
+        self.assertEqual(self.post(self.day(10), self.day(12)).status_code, 201)
+
+    # Provjere datuma (400)
+
+    def test_end_must_be_after_start(self):
+        self.client.force_login(self.owner_a)
+
+        for end in (self.day(0), self.day(-1)):
+            with self.subTest(end=end):
+                response = self.post(self.day(0), end)
+                self.assert_field_error(response, 'end_date', 'Kraj mora biti nakon početka.')
+
+    def test_start_in_past_rejected(self):
+        self.client.force_login(self.owner_a)
+        yesterday = date.today() - timedelta(days=1)
+
+        response = self.post(yesterday, self.day(0))
+
+        self.assert_field_error(response, 'start_date', 'Početak ne može biti u prošlosti.')
+
+    def test_missing_dates_rejected(self):
+        self.client.force_login(self.owner_a)
+
+        response = self.client.post(self.url(), {}, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(set(response.json()['errors']), {'start_date', 'end_date'})
+
+    # Pristup i izolacija tvrtki
+
+    def test_other_company_vessel_returns_404(self):
+        foreign = self.make_vessel(company=self.company_b)
+        self.make_unavailability(self.day(0), self.day(5), vessel=foreign)
+        self.client.force_login(self.owner_a)
+
+        self.assertEqual(self.client.get(self.url(foreign)).status_code, 404)
+        self.assertEqual(self.post(self.day(10), self.day(12), vessel=foreign).status_code, 404)
+        self.assertEqual(Unavailability.objects.filter(vessel=foreign).count(), 1)
+
+    def test_owner_b_does_not_see_company_a_periods(self):
+        self.make_unavailability(self.day(0), self.day(5))
+        self.client.force_login(self.owner_b)
+
+        self.assertEqual(self.client.get(self.url()).status_code, 404)
+
+    def test_employee_forbidden(self):
+        employee = self.make_user('djelatnik', User.Role.DJELATNIK, self.company)
+        self.client.force_login(employee)
+
+        self.assertEqual(self.client.get(self.url()).status_code, 403)
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 403)
+
+    def test_anonymous_unauthorized(self):
+        self.assertEqual(self.client.get(self.url()).status_code, 401)
+        self.assertEqual(self.post(self.day(0), self.day(5)).status_code, 401)
