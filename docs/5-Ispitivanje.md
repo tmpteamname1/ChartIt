@@ -112,7 +112,20 @@ Na zasebnom lokalnom Djangu s PostgreSQL-om 18 ponovljeni su ST-02, ST-08 i ST-1
 
 - U Chromiumu su za 34 kombinacije rute i uloge provjereni naslovi i širina dokumenta na 320, 375, 767, 768, 820, 991, 992 i 1280 px. Nije bilo vodoravnog pomicanja stranice. U 39 stanja na 320 i 1280 px axe-core nije prijavio kršenja provjerenih pravila. Prikaz 640 × 360 s dvostrukom gustoćom piksela poslužio je za dodatnu provjeru niskog zaslona.
 - U sva tri preglednika ponovljen je tijek s Bonacom na 375 i 1280 px. Katalog i testna prijava koristili su lokalni API. Zahtjev sa završnim čišćenjem bio je vidljiv u istoj kartici u simuliranim rezervacijama i uz simuliranu pogrešku prognoze. U zasebnom pokusu blokirano je preuzimanje modula flote do ponovnog pokušaja. Nakon uklanjanja blokade flota se otvorila u sva tri preglednika bez osvježavanja stranice.
-- Prošli su lint, provjera formatiranja, build i 248 testova. Upozorenje za veličinu paketa ostaje. Provjera s jednim ili dvoje kolega još nije provedena. Za probu je pripremljen scenarij s Bonacom, odabirom termina i čišćenja, provjerom iznosa, slanjem zahtjeva i pronalaskom zahtjeva u istoj kartici.
+- Prošli su lint, provjera formatiranja, build i 248 testova. Upozorenje za veličinu paketa ostaje.
+
+**Simulacija korisničkog zadatka za #243 (22. 12. 2026., `48545f5`)**
+
+Zbog nedostupnosti kolega scenarij je automatiziran Playwrightom u dvije odvojene sesije Chromiuma. Obje su započele na početnoj stranici bez prijave, unaprijed postavljenih filtara ili izravne poveznice na plovilo. Lokalni API poslužio je katalog sa 76 aktivnih plovila i testnu prijavu. Rezervacije su simulirane u memoriji kartice.
+
+| Prikaz i način unosa | Put do zahtjeva | Rezultat |
+| --- | --- | --- |
+| 1280 px, miš i tipkovnica | Pretraga po nazivu i terminu, zatim „Moje rezervacije” u zaglavlju nakon slanja | Pronađen zahtjev #28 za Bonacu. Čeka odluku tvrtke. |
+| 375 px, simulirani dodir i unos teksta | Otvaranje i primjena mobilnih filtara, zatim poveznica „Moje rezervacije” na potvrdi slanja | U zasebnoj sesiji pronađen zahtjev #28 s istim statusom. |
+
+U oba prolaza odabran je termin od 12. do 15. lipnja 2027. i završno čišćenje. Odabir je ostao sačuvan nakon prijave. Za tri putnika početna procjena od 900 € promijenila se pri slanju. Nakon izričite potvrde novog iznosa u detaljima je prikazano 3 × 275 € najma i 150 € čišćenja, ukupno 975 €. Zahtjev je pronađen bez osvježavanja kartice. Isti broj u obje sesije posljedica je zasebnih simuliranih podataka.
+
+Oba unaprijed zadana puta prošla su bez blokade. Proba s kolegama nije provedena. Ostaje neprovjereno bi li osoba bez uputa samostalno pronašla filtre, razumjela promjenu iznosa i pronašla poslani zahtjev.
 
 Testovi dodani nakon prve predaje prošli su na revizijama `85f11f6` (CT-16, 21. 11.) i `3ab46ae` (CT-17, 7. 12. 2026.). CT-17 provjerava format odgovora zajedničkog mehanizma za greške na ispitnom endpointu. [CI izvođenje 44949057087](https://github.com/tmpteamname1/ChartIt/actions/runs/44949057087), [CI izvođenje 47885015729](https://github.com/tmpteamname1/ChartIt/actions/runs/47885015729)
 
