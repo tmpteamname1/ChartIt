@@ -534,6 +534,7 @@ class SeedCatalogTests(TestCase):
         self.run_seed()
         Vessel.objects.update(manufacturer='', model_name='', berths=None)
         Vessel.objects.filter(name='Jugo').update(manufacturer='Ručno')
+        Vessel.objects.filter(name='Burin').update(model_name='Ručni model')
 
         self.run_seed()
 
@@ -542,7 +543,9 @@ class SeedCatalogTests(TestCase):
             (bonaca.manufacturer, bonaca.model_name, bonaca.berths), ('Bavaria', 'Cruiser 41', 8)
         )
         self.assertEqual(Vessel.objects.get(name='Jugo').manufacturer, 'Ručno')
-        self.assertFalse(Vessel.objects.filter(manufacturer='').exists())
+        burin = Vessel.objects.get(name='Burin')
+        self.assertEqual((burin.manufacturer, burin.model_name), ('', 'Ručni model'))
+        self.assertFalse(Vessel.objects.exclude(name='Burin').filter(manufacturer='').exists())
 
     def test_reset_recreates_catalog(self):
         self.run_seed()

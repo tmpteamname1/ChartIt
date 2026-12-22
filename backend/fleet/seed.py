@@ -198,7 +198,12 @@ def seed_catalog():
             },
         )
         counts['vessels'] += created
-        if not created and not vessel.manufacturer and vessel.berths is None:
+        if (
+            not created
+            and not vessel.manufacturer
+            and not vessel.model_name
+            and vessel.berths is None
+        ):
             # Vessels seeded before these fields existed; a manual change is never overwritten.
             vessel.manufacturer, vessel.model_name, vessel.berths = manufacturer, model_name, berths
             vessel.save(update_fields=['manufacturer', 'model_name', 'berths'])
