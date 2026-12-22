@@ -11,6 +11,9 @@ import {
   vessel,
 } from './vesselBrowser.mjs'
 
+// Exercise the real login redirect with the test account picker in this build only.
+process.env.VITE_ENABLE_TEST_LOGIN = 'true'
+
 const action = (page) => button(page, 'Pošalji zahtjev')
 const path = detail + '/rezervacija'
 const post = '/api/reservation-requests/'
@@ -133,7 +136,8 @@ for (const width of [375, 1280]) {
       await cleaning(p).uncheck()
       await p.getByText('Izračun iznosa…').waitFor()
       const during = await position()
-      assert(await p.getByText('Termin je dostupan.').isVisible())
+      assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+      await p.getByText('Provjera termina…').waitFor()
       assert(await action(p).isDisabled())
       refresh.resolve()
       await total(p, '150,00')
@@ -201,7 +205,8 @@ test('breakdown itemizes matching prices and uses the quote when the catalogue l
   await p.getByRole('checkbox', { name: /Ručnici/ }).uncheck()
   await refreshing
   await p.getByText('Izračun iznosa…').waitFor()
-  assert(await p.getByText('Termin je dostupan.').isVisible())
+  assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
+  await p.getByText('Provjera termina…').waitFor()
   assert(await action(p).isDisabled())
   refresh.resolve()
   await total(p, '339,45')
@@ -349,6 +354,8 @@ test('each price change requires explicit approval, editing the selection discar
   await p.getByText(/Najam · 1 dan/).waitFor()
   await action(p).click()
   await total(p, '205,50')
+  const change = p.getByRole('alert').filter({ hasText: 'Cijena se promijenila' })
+  assert.match(await change.innerText(), /185,00.*205,50/s)
   assert.equal(await p.getByText(/Najam ·/).count(), 0)
   await people(p).press('Enter')
   assert.deepEqual(totals, ['185.00'])
@@ -358,6 +365,7 @@ test('each price change requires explicit approval, editing the selection discar
   assert.equal(await p.getByText(/Najam ·/).count(), 0)
   repeated.resolve()
   await total(p, '222,00')
+  assert.match(await change.innerText(), /205,50.*222,00/s)
   await cleaning(p).uncheck()
   await total(p, '150,00')
   await action(p).click()
@@ -450,6 +458,7 @@ test('a failed service lookup keeps the draft until retry and unavailable servic
   const p = await customer(t, {
     '/api/vessels/5/services/': (send) => (failed ? send({}, 500) : send([service])),
   })
+  await p.setViewportSize({ width: 320, height: 640 })
   await restore(p, { ...draft, services: [1, 93] })
   assert(await action(p).isDisabled())
   failed = false
@@ -457,7 +466,12 @@ test('a failed service lookup keeps the draft until retry and unavailable servic
   await p.getByText(/Odabrana usluga više nije dostupna/).waitFor()
   assert(await action(p).isDisabled())
   assert(await cleaning(p).isChecked())
-  await button(p, 'Ukloni nedostupne usluge').click()
+  const remove = button(p, 'Ukloni nedostupne usluge')
+  const box = await remove.boundingBox()
+  assert(box.width >= 44 && box.height >= 44)
+  assert(await remove.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  await remove.click()
   await total(p, '185,00')
 })
 
@@ -493,16 +507,26 @@ test('missing vessel and invalid route never open a form', async (t) => {
   for (const url of [path, '/plovila/bad/rezervacija']) {
     await p.goto(url)
     await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+    assert.equal(await p.getByRole('heading', { level: 1 }).count(), 1)
+    assert.equal(
+      await p.getByRole('heading', { level: 1, name: 'Zahtjev za rezervaciju' }).count(),
+      1,
+    )
     assert.equal(await action(p).count(), 0)
   }
 })
 
 for (const failure of ['network', 'server']) {
   test(
-    'uncertain ' + failure + ' result points to reservations without automatic retries',
+    'uncertain ' + failure + ' result requires checking reservations even after editing the form',
     async (t) => {
       let calls = 0
+      let checksAfterSubmission = 0
       const p = await customer(t, {
+        [busy]: (send) => {
+          if (calls > 0) checksAfterSubmission++
+          return send([])
+        },
         [post]: (send, _, route) => {
           calls++
           return failure === 'network' ? route.abort() : send({}, 500)
@@ -511,8 +535,244 @@ for (const failure of ['network', 'server']) {
       await restore(p)
       await action(p).click()
       const alert = p.getByRole('alert').filter({ hasText: 'Prije ponovnog slanja' })
+      await alert.and(p.locator(':focus')).waitFor()
+      assert(await action(p).isDisabled())
+      await people(p).fill('3')
+      await people(p).press('Enter')
+      await cleaning(p).uncheck()
+      await total(p, '150,00')
+      assert.equal(checksAfterSubmission, 1)
+      assert(await action(p).isDisabled())
+      assert.equal(await p.getByText('Termin je dostupan.').count(), 0)
       await alert.getByRole('link', { name: 'Moje rezervacije' }).click()
       assert.equal(calls, 1)
     },
   )
 }
+
+test('a 404 on the calendar refresh after a 504 keeps the warning and reservation link', async (t) => {
+  let posts = 0
+  const refresh = Promise.withResolvers()
+  const p = await customer(t, {
+    [post]: (send) => {
+      posts++
+      return send({}, 504)
+    },
+    [busy]: async (send) => {
+      if (!posts) return send([])
+      await refresh.promise
+      return send({}, 404)
+    },
+    '/api/my-reservations/': (send) => send({ results: [], count: 0, next: null, previous: null }),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await restore(p)
+  await action(p).click()
+  const warning = p.getByRole('alert').filter({ hasText: 'Nije poznato je li zahtjev spremljen' })
+  await warning.and(p.locator(':focus')).waitFor()
+  refresh.resolve()
+  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  assert(await warning.isVisible())
+  const link = warning.getByRole('link', { name: 'Moje rezervacije' })
+  assert(await link.isVisible())
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await link.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Enter')
+  await p.waitForURL('/moje-rezervacije')
+  assert.equal(posts, 1)
+})
+
+test('a 404 on vessel refresh after an uncertain submit keeps the warning and reservation link', async (t) => {
+  let posts = 0
+  const p = await customer(t, {
+    '/api/vessels/5/': (send) => (posts ? send({}, 404) : send(vessel(5))),
+    [post]: (send) => {
+      posts++
+      return send({}, 504)
+    },
+    [busy]: (send) => send([]),
+    '/api/my-reservations/': (send) => send({ results: [], count: 0, next: null, previous: null }),
+  })
+  await restore(p)
+  await action(p).click()
+  const warning = p.getByRole('alert').filter({ hasText: 'Nije poznato je li zahtjev spremljen' })
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  assert(await warning.isVisible())
+  const link = warning.getByRole('link', { name: 'Moje rezervacije' })
+  assert(await link.isVisible())
+  await warning.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await link.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Enter')
+  await p.waitForURL('/moje-rezervacije')
+  assert.equal(posts, 1)
+})
+
+test('a 404 on vessel refresh after a successful submit keeps the confirmation', async (t) => {
+  let submitted = false
+  const p = await customer(t, {
+    '/api/vessels/5/': (send) => (submitted ? send({}, 404) : send(vessel(5))),
+    [post]: (send) => {
+      submitted = true
+      return send(saved, 201)
+    },
+    [busy]: (send) => send([]),
+  })
+  await restore(p)
+  await action(p).click()
+  const heading = p.getByRole('heading', { name: 'Zahtjev poslan' })
+  await heading.waitFor()
+  const refreshed = p.waitForResponse(
+    (res) => res.url().endsWith('/api/vessels/5/') && res.status() === 404,
+  )
+  await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await refreshed
+  assert(await heading.isVisible())
+  assert(await p.getByText('Zahtjev #92').isVisible())
+  assert(await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).isVisible())
+  assert.equal(await p.getByText('Traženi podaci nisu dostupni.').count(), 0)
+})
+
+test('signing in from vessel details restores the dates and services and reaches the pending request', async (t) => {
+  let loggedIn = false
+  let body
+  const user = {
+    id: 862,
+    first_name: 'Eva',
+    last_name: 'Test',
+    email: 'eva@example.com',
+    role: 'KORISNIK',
+  }
+  const account = { username: 'eva', name: 'Eva Test', role: user.role }
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(user) : send({}, 401)),
+    '/api/auth/test-login/': (send, _, route) => {
+      if (route.request().method() === 'GET') return send([account])
+      loggedIn = true
+      return send(account)
+    },
+    [post]: (send, _, route) => {
+      body = route.request().postDataJSON()
+      return send({ ...saved, total_price: '185.00' }, 201)
+    },
+    '/api/my-reservations/': (send) =>
+      send({
+        results: [{ ...saved, total_price: '185.00' }],
+        count: 1,
+        next: null,
+        previous: null,
+      }),
+  })
+  await p.setViewportSize({ width: 375, height: 640 })
+  await p.goto(detail + dates)
+  await cleaning(p).check()
+  await p.getByText(/185,00/).waitFor()
+  await continueToRequest(p).click()
+  await p.waitForURL('/prijava')
+  await p.getByPlaceholder('Testni korisnik').click()
+  await p.getByRole('option', { name: /Eva Test/ }).click()
+  await p.waitForURL(path)
+  await total(p, '185,00')
+  assert(await cleaning(p).isChecked())
+  await people(p).fill('3')
+  await action(p).click()
+  await p.getByRole('heading', { name: 'Zahtjev poslan' }).waitFor()
+  await p.getByText(/čeka odluku tvrtke/i).waitFor()
+  assert.deepEqual(body, { ...draft, vessel: 5, number_of_people: 3, expected_total: '185.00' })
+  await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).click()
+  await p.getByRole('article').getByText('Zahtjev', { exact: true }).waitFor()
+})
+
+test('offline and reconnecting hide the previous availability until the new quote arrives', async (t) => {
+  const refresh = Promise.withResolvers()
+  let reconnecting = false
+  const p = await customer(t, {
+    [quote]: async (send) => {
+      if (reconnecting) {
+        await refresh.promise
+        return send({ available: false })
+      }
+      return send({
+        days: 1,
+        available: true,
+        daily_price: '150.00',
+        services_total: '35.00',
+        total: '185.00',
+      })
+    },
+  })
+  await restore(p)
+  await total(p, '185,00')
+  await people(p).fill('3')
+  await p.context().setOffline(true)
+  await p.getByText(/Veza je prekinuta/).waitFor()
+  await p.getByText(/potrebna je internetska veza/).waitFor()
+  const available = p.getByText('Termin je dostupan.')
+  assert.equal(await available.count(), 0)
+  assert(await action(p).isDisabled())
+  reconnecting = true
+  await p.context().setOffline(false)
+  await p.getByText('Provjera termina…').waitFor()
+  assert.equal(await available.count(), 0)
+  assert(await action(p).isDisabled())
+  refresh.resolve()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert(await action(p).isDisabled())
+  assert(await cleaning(p).isChecked())
+  assert.equal(await people(p).inputValue(), '3')
+})
+
+test('price change followed by unavailable quote shows the default disabled submit label', async (t) => {
+  let unavailable = false
+  const p = await customer(t, {
+    [quote]: (send) =>
+      send(
+        unavailable
+          ? { available: false }
+          : {
+              days: 1,
+              available: true,
+              daily_price: '150.00',
+              services_total: '35.00',
+              total: '185.00',
+            },
+      ),
+    [post]: (send) => {
+      unavailable = true
+      return send({ code: 'price_changed', detail: 'Nova cijena', new_total: '205.50' }, 409)
+    },
+  })
+  await restore(p)
+  await total(p, '185,00')
+  await action(p).click()
+  await p.getByText(/Termin nije dostupan/).waitFor()
+  assert.equal(await p.getByRole('alert').filter({ hasText: 'Cijena se promijenila' }).count(), 0)
+  assert.equal(await button(p, /Potvrdi iznos/).count(), 0)
+  assert(await action(p).isDisabled())
+  assert.equal(await action(p).innerText(), 'Pošalji zahtjev')
+})
+
+test('long service names wrap cleanly at 320 px with right-aligned price', async (t) => {
+  const longName = 'Prijevoz putnika iz zračne luke do marine i natrag s dodatnom prtljagom'
+  const p = await customer(t, {
+    '/api/vessels/5/services/': (send) => send([{ id: 1, name: longName, price: '125.00' }]),
+  })
+  await p.setViewportSize({ width: 320, height: 640 })
+  await restore(p, { ...draft, services: [] })
+  const label = p.locator('label', { hasText: longName })
+  await label.waitFor()
+  const price = label.locator('span').nth(1)
+  const labelBox = await label.boundingBox()
+  const priceBox = await price.boundingBox()
+  const paddingRight = await label.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).paddingRight),
+  )
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
+  assert(priceBox.x + priceBox.width <= 320)
+  assert(labelBox.height >= 44)
+  assert(Math.abs(priceBox.x + priceBox.width - (labelBox.x + labelBox.width - paddingRight)) <= 2)
+  assert(priceBox.y + priceBox.height <= labelBox.y + labelBox.height - 5)
+})
