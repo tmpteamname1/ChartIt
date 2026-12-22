@@ -50,7 +50,11 @@ function companyPage(load: () => Promise<{ default: ComponentType }>) {
     if (failed && online) {
       return createElement(LoadError, {
         message: 'Stranicu nije moguće učitati. Provjerite vezu i pokušajte ponovno.',
-        retry: () => setFailed(false),
+        retry: () => {
+          // The retry button unmounts. Main survives both the loader and the new page.
+          document.querySelector('main')?.focus({ preventScroll: true })
+          setFailed(false)
+        },
       })
     }
     return createElement(PageLoader)

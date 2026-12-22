@@ -73,9 +73,12 @@ test('a failed company chunk load recovers inside the layout by retry or revisit
     '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
   })
   let failChunk = true
-  await page.route('**/assets/*FleetRoute*.js', (route) =>
-    failChunk ? route.abort('failed') : route.fallback(),
-  )
+  const download = Promise.withResolvers()
+  await page.route('**/assets/*FleetRoute*.js', async (route) => {
+    if (failChunk) return route.abort('failed')
+    await download.promise
+    return route.fallback()
+  })
   await page.goto('/tvrtka/raspored')
   await link(page, 'Flota').waitFor()
   await link(page, 'Flota').click()
@@ -90,8 +93,13 @@ test('a failed company chunk load recovers inside the layout by retry or revisit
   await retry.waitFor()
 
   failChunk = false
-  await retry.click()
+  await retry.press('Enter')
+  await page.getByText('Učitavanje podataka…').waitFor()
+  const main = page.getByRole('main')
+  assert.ok(await main.evaluate((element) => element === document.activeElement))
+  download.resolve()
   await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(await main.evaluate((element) => element === document.activeElement))
 })
 
 test('account menu hides decorative avatar initials from its accessible name', async (t) => {

@@ -796,7 +796,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const cancelNonFieldError =
     cancelError?.status === 400 ? feedbackFor(cancelError, ['non_field_errors']) : undefined
   const listRecovery = listQuery.isPaused ? (
-    <PausedLoad previousResults={listQuery.isPlaceholderData} />
+    <PausedLoad previousResults={listQuery.isPlaceholderData && !!data?.results.length} />
   ) : listQuery.isError ? (
     <LoadError
       message={

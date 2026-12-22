@@ -639,7 +639,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       ) : (
         <Stack>
           {requestsQuery.isPaused && (
-            <PausedLoad previousResults={requestsQuery.isPlaceholderData} />
+            <PausedLoad previousResults={requestsQuery.isPlaceholderData && requests.length > 0} />
           )}
           {requestsQuery.isError && (
             <LoadError

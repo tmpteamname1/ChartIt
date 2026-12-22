@@ -1321,6 +1321,24 @@ test('desktop cancellation follows the selected row and returns to visible feedb
   assert.equal(await page.evaluate(() => window.scrollY), 0)
 })
 
+test('clearing an empty filter offline does not announce nonexistent previous results', async (t) => {
+  const { page } = await setup(t, { bookings: [reservation(241)] })
+  await page.goto('/tvrtka/rezervacije?status=REQUESTED')
+  const empty = page.getByText('Nema rezervacija za odabrane filtre')
+  await empty.waitFor()
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await page.getByRole('button', { name: 'Ukloni filtre' }).click()
+  const paused = page.getByText(/Nema internetske veze/)
+  await paused.waitFor()
+  assert.doesNotMatch(await paused.innerText(), /prethodni rezultati/)
+  assert.equal(await empty.count(), 0)
+  assert.equal(await page.getByRole('row').count(), 0)
+  await page.context().setOffline(false)
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+  assert.equal(await paused.count(), 0)
+})
+
 test('switching reservation pages offline shows only the paused notice', async (t) => {
   const bookings = Array.from({ length: 21 }, (_, index) => reservation(300 + index))
   const { page } = await setup(t, { bookings })
