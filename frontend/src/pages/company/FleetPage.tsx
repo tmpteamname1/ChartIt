@@ -194,7 +194,7 @@ function VesselList({
 
   return (
     <Stack>
-      {query.isPaused && <PausedLoad />}
+      {query.isPaused && <PausedLoad previousResults={query.isPlaceholderData} />}
       {error && (
         <LoadError
           message="Flotu nije moguće osvježiti. Prikazani su posljednji učitani podaci."

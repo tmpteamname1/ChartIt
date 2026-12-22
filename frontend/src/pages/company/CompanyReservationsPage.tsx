@@ -58,6 +58,7 @@ import { ReservationBadge } from '../../components/ReservationBadge'
 import { ServiceChoices } from '../../components/ServiceChoices'
 import { calendarProps } from '../../components/calendarProps'
 import { useClearableField } from '../../components/useClearableField'
+import { PausedLoad } from '../../components/PageLoader'
 import { LoadError } from '../../components/LoadError'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays, servicePricesMatch } from '../../utils/quote'
@@ -795,9 +796,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const cancelNonFieldError =
     cancelError?.status === 400 ? feedbackFor(cancelError, ['non_field_errors']) : undefined
   const listRecovery = listQuery.isPaused ? (
-    <Alert color="orange" role="alert">
-      Provjera rezervacija nastavit će se kad se veza vrati.
-    </Alert>
+    <PausedLoad previousResults={listQuery.isPlaceholderData} />
   ) : listQuery.isError ? (
     <LoadError
       message={
@@ -924,7 +923,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             <Loader size="sm" />
             <Text c="dimmed">Učitavanje rezervacija…</Text>
           </Group>
-        ) : data?.count === 0 && !listQuery.isPlaceholderData ? (
+        ) : data?.count === 0 && !listQuery.isPlaceholderData && !listQuery.isPaused ? (
           <Stack gap="md">
             <EmptyState icon={<IconListDetails aria-hidden="true" />}>
               <EmptyState.Title>
@@ -950,7 +949,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               )}
             </EmptyState>
           </Stack>
-        ) : data ? (
+        ) : data && data.count > 0 ? (
           <Stack gap="md" aria-busy={listQuery.isPlaceholderData}>
             {listQuery.isPlaceholderData && !listQuery.isPaused && (
               <Text role="status">Aktualizacija popisa rezervacija…</Text>

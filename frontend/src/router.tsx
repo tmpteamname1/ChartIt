@@ -1,8 +1,7 @@
-import { Suspense, type ReactElement } from 'react'
+import type { ReactElement } from 'react'
 import { createBrowserRouter, Navigate } from 'react-router'
 import RequireRole from './auth/RequireRole'
 import { COMPANY_ROLES } from './auth/roles'
-import PageLoader from './components/PageLoader'
 import AppLayout from './layouts/AppLayout'
 import PageTitle, { CatalogTitle } from './layouts/PageTitle'
 import { ADMIN_NAV, COMPANY_NAV } from './layouts/navigation'
@@ -39,7 +38,7 @@ function page(title: string | ReactElement, element: ReactElement) {
   return (
     <>
       {typeof title === 'string' ? <PageTitle title={title} /> : title}
-      <Suspense fallback={<PageLoader />}>{element}</Suspense>
+      {element}
     </>
   )
 }

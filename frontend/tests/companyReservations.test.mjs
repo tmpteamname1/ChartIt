@@ -194,7 +194,10 @@ async function setup(t, options = {}) {
         return send({ detail: 'Stranica ne postoji.', code: 'not_found', errors: null }, 404)
       }
       const count = options.pageTwo && pageNumber === 2 ? 21 : filtered.length
-      return send({ count, next: null, previous: null, results: filtered })
+      // pageTwo fixtures already contain just the row on the requested page.
+      const offset = (pageNumber - 1) * 20
+      const results = options.pageTwo ? filtered : filtered.slice(offset, offset + 20)
+      return send({ count, next: null, previous: null, results })
     }
     if (path === '/api/company/reservation-vessels/') {
       return send([sessionUserId === 21 ? vessel : otherVessel])
@@ -1323,13 +1326,17 @@ test('switching reservation pages offline shows only the paused notice', async (
   const { page } = await setup(t, { bookings })
   await page.goto('/tvrtka/rezervacije')
   await page.getByRole('row', { name: /#300/ }).waitFor()
+  const last = page.getByRole('row', { name: /#320/ })
+  assert.equal(await last.count(), 0)
   await page.context().setOffline(true)
   await page.waitForFunction(() => !navigator.onLine)
   await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
-  const paused = page.getByText('Provjera rezervacija nastavit će se kad se veza vrati.')
+  const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
   await paused.waitFor()
   assert.equal(await page.getByText('Aktualizacija popisa rezervacija…').count(), 0)
   await page.context().setOffline(false)
   await paused.waitFor({ state: 'hidden' })
+  await last.waitFor()
+  assert.equal(await page.getByRole('row', { name: /#300/ }).count(), 0)
   assert.equal(new URL(page.url()).searchParams.get('page'), '2')
 })

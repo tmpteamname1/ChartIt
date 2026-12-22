@@ -349,9 +349,7 @@ test('switching fleet pages offline shows the paused notice instead of loading',
   await page.context().setOffline(true)
   await page.waitForFunction(() => !navigator.onLine)
   await button(page, 'Sljedeća stranica').click()
-  const paused = page.getByText(
-    'Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.',
-  )
+  const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
   await paused.waitFor()
   assert.equal(await page.getByText('Učitavanje stranice…').count(), 0)
   await page.context().setOffline(false)

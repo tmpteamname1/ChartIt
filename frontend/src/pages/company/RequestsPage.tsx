@@ -638,7 +638,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
         </Stack>
       ) : (
         <Stack>
-          {requestsQuery.isPaused && <PausedLoad />}
+          {requestsQuery.isPaused && (
+            <PausedLoad previousResults={requestsQuery.isPlaceholderData} />
+          )}
           {requestsQuery.isError && (
             <LoadError
               retry={requestsQuery.refetch}
@@ -646,7 +648,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               message="Osvježavanje nije uspjelo. Popis možda nije ažuran."
             />
           )}
-          {count === 0 && (
+          {count === 0 && !requestsQuery.isPaused && !requestsQuery.isPlaceholderData && (
             <EmptyState
               icon={<IconCalendarEvent />}
               title="Nema novih zahtjeva za rezervaciju"

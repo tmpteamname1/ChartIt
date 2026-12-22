@@ -346,6 +346,19 @@ test('rejecting offline fails immediately, preserves the reason and does not sen
   assert.equal(await dialog.isVisible(), true)
 })
 
+test('a paused refresh does not claim that a cached empty list is up to date', async (t) => {
+  const { page } = await setup(t, { firstRequests: [] })
+  await page.goto('/tvrtka/zahtjevi')
+  const empty = page.getByText('Nema novih zahtjeva za rezervaciju')
+  await empty.waitFor()
+  await page.context().setOffline(true)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText(/Nema internetske veze/).waitFor()
+  assert.equal(await empty.count(), 0)
+  await page.context().setOffline(false)
+  await empty.waitFor()
+})
+
 test('an empty request list still shows the background refresh error and retry button', async (t) => {
   const app = await setup(t, { firstRequests: [] })
   const { page } = app
@@ -795,9 +808,7 @@ test('switching request pages offline shows the paused notice and disables stale
   await page.context().setOffline(true)
   await page.waitForFunction(() => !navigator.onLine)
   await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
-  const paused = page.getByText(
-    'Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.',
-  )
+  const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
   await paused.waitFor()
   assert.equal(await page.getByText(/Učitavanje zahtjeva/).count(), 0)
   assert.equal(await firstRow.getByRole('button', { name: 'Potvrdi' }).isDisabled(), true)

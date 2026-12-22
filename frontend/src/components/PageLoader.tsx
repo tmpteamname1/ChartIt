@@ -1,27 +1,12 @@
 import { Alert, Group, Loader, Text } from '@mantine/core'
-import { useSyncExternalStore } from 'react'
+import { useOnline } from '../utils/useOnline'
 
-function subscribeOnline(onChange: () => void) {
-  window.addEventListener('online', onChange)
-  window.addEventListener('offline', onChange)
-  return () => {
-    window.removeEventListener('online', onChange)
-    window.removeEventListener('offline', onChange)
-  }
-}
-
-function useOnline() {
-  return useSyncExternalStore(
-    subscribeOnline,
-    () => navigator.onLine,
-    () => true,
-  )
-}
-
-export function PausedLoad() {
+export function PausedLoad({ previousResults = false }: { previousResults?: boolean }) {
   return (
     <Alert role="status" color="orange">
-      Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.
+      {previousResults
+        ? 'Nema internetske veze. Prikazani su prethodni rezultati. Novi će se učitati kad se veza obnovi.'
+        : 'Nema internetske veze. Učitavanje će se nastaviti kad se veza obnovi.'}
     </Alert>
   )
 }

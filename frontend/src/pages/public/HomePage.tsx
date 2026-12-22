@@ -122,6 +122,15 @@ function readFilters(searchParams: URLSearchParams): VesselListParams {
   }
 }
 
+function filterPlaceholder(
+  query: { isPending: boolean; isPaused: boolean },
+  loading: string,
+  ready: string,
+) {
+  if (!query.isPending) return ready
+  return query.isPaused ? 'Čeka se veza…' : loading
+}
+
 function FilterPanel({
   mobile,
   opened,
@@ -527,7 +536,7 @@ function HomePage() {
                     label="Polazna luka"
                     rightSectionWidth={44}
                     {...portField}
-                    placeholder={portsQuery.isPending ? 'Učitavanje luka…' : 'Sve luke'}
+                    placeholder={filterPlaceholder(portsQuery, 'Učitavanje luka…', 'Sve luke')}
                     data={(portsQuery.data ?? []).map((port) => ({
                       value: String(port.id),
                       label: port.name,
@@ -544,9 +553,11 @@ function HomePage() {
                     label="Kategorija plovila"
                     rightSectionWidth={44}
                     {...categoryField}
-                    placeholder={
-                      categoriesQuery.isPending ? 'Učitavanje kategorija…' : 'Sve kategorije'
-                    }
+                    placeholder={filterPlaceholder(
+                      categoriesQuery,
+                      'Učitavanje kategorija…',
+                      'Sve kategorije',
+                    )}
                     data={(categoriesQuery.data ?? []).map((category) => ({
                       value: String(category.id),
                       label: category.name,
@@ -565,7 +576,11 @@ function HomePage() {
                     label="Tvrtka"
                     rightSectionWidth={44}
                     {...companyField}
-                    placeholder={companiesQuery.isPending ? 'Učitavanje tvrtki…' : 'Sve tvrtke'}
+                    placeholder={filterPlaceholder(
+                      companiesQuery,
+                      'Učitavanje tvrtki…',
+                      'Sve tvrtke',
+                    )}
                     data={(companiesQuery.data?.results ?? []).map((company) => ({
                       value: String(company.id),
                       label: company.name,

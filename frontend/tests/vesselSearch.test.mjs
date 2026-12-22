@@ -34,6 +34,22 @@ const border = (field) =>
     return getComputedStyle(el).borderTopColor
   })
 
+test('first offline search waits for the connection instead of announcing active filter loads', async (t) => {
+  const p = await setup(t)
+  await p.goto('/prijava')
+  const search = p.getByRole('link', { name: 'Pretraga', exact: true })
+  await search.waitFor()
+  await p.context().setOffline(true)
+  await search.click()
+  await p.getByText(/Nema veze s poslužiteljem/).waitFor()
+  const paused = p.getByPlaceholder('Čeka se veza…')
+  assert.equal(await paused.count(), 3)
+  await p.context().setOffline(false)
+  await card(p, 5).waitFor()
+  await paused.first().waitFor({ state: 'detached' })
+  assert.ok(await p.getByRole('combobox', { name: 'Polazna luka' }).isEnabled())
+})
+
 test('filter dropdown borders distinguish pointer selection from keyboard focus', async (t) => {
   const p = await setup(t, {
     '/api/ports/': (send) => send([{ id: 1, name: 'Split' }]),
