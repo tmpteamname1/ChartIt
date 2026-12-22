@@ -1,21 +1,26 @@
 from django.contrib.auth import login, logout
 from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.filters import SearchFilter
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from companies.mixins import CompanyScopedMixin
 
 from .models import User
-from .permissions import IsCompanyOwner
+from .permissions import IsCompanyOwner, IsPlatformAdmin
 from .seed import TEST_USERS
 from .serializers import (
     CompanyEmployeeCreateSerializer,
     CompanyEmployeeSerializer,
     CompanyEmployeeUpdateSerializer,
+    PlatformUserSerializer,
+    PlatformUserUpdateSerializer,
 )
 
 
@@ -83,6 +88,66 @@ def logout_view(request):
 
 @extend_schema_view(
     list=extend_schema(
+        summary='Popis korisničkih računa',
+        description=(
+            'Administrator pretražuje račune po imenu, prezimenu ili adresi e-pošte. '
+            'Popis obuhvaća sve tvrtke i može se filtrirati po ulozi i aktivnosti računa.'
+        ),
+    ),
+    partial_update=extend_schema(
+        summary='Promjena uloge ili aktivnosti korisničkog računa',
+        description=(
+            'Administrator može mijenjati ulogu samo između KORISNIK i ADMINISTRATOR, '
+            'a promocija u ADMINISTRATOR odbija se dok korisnik ima aktivne rezervacije '
+            'ili zahtjeve na čekanju (REQUESTED/CONFIRMED). '
+            'Aktivacija i deaktivacija računa čuvaju pripadnost tvrtki; deaktivacija '
+            'jedinog vlasnika tvrtke je dopuštena (tvrtka ostaje bez aktivnog vlasnika '
+            'dok administrator ne dodijeli novog ili deaktivira tvrtku). '
+            'Deaktivacija od strane administratora ima prednost: vlasnik tvrtke ne može '
+            'ponovno aktivirati djelatnika kojeg je deaktivirao administrator. '
+            'Administrator ne može promijeniti vlastitu ulogu, deaktivirati vlastiti račun '
+            'ni ostaviti platformu bez barem jednog aktivnog administratora. '
+            'Promjene vrijede od sljedećeg zahtjeva.'
+        ),
+        responses={200: PlatformUserSerializer},
+    ),
+)
+class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
+    queryset = User.objects.select_related('company').order_by('last_name', 'first_name', 'id')
+    serializer_class = PlatformUserSerializer
+    permission_classes = [IsPlatformAdmin]
+    http_method_names = ['get', 'patch', 'head', 'options']
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filterset_fields = ['role', 'is_active']
+    search_fields = ['first_name', 'last_name', 'email']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == 'partial_update' and not getattr(self, 'swagger_fake_view', False):
+            # Lock only the user, not the nullable company join.
+            return queryset.select_for_update(of=('self',))
+        return queryset
+
+    def partial_update(self, request, *args, **kwargs):
+        with transaction.atomic():
+            active_admin_ids = set(
+                User.objects.filter(role=User.Role.ADMINISTRATOR, is_active=True)
+                .order_by('pk')
+                .select_for_update()
+                .values_list('pk', flat=True)
+            )
+            if request.user.pk not in active_admin_ids:
+                raise PermissionDenied()
+            return super().partial_update(request, *args, **kwargs)
+
+    def get_serializer_class(self):
+        if self.action == 'partial_update':
+            return PlatformUserUpdateSerializer
+        return PlatformUserSerializer
+
+
+@extend_schema_view(
+    list=extend_schema(
         summary='Popis djelatnika tvrtke',
         description=(
             'Svi djelatnici tvrtke prijavljenog vlasnika (uloga DJELATNIK), aktivni i '
@@ -104,8 +169,9 @@ def logout_view(request):
         description=(
             'Djelomična izmjena imena, prezimena i statusa aktivnosti djelatnika vlastite '
             'tvrtke. Adresa e-pošte i uloga nisu za pisanje. Deaktiviran djelatnik ostaje '
-            'povezan s tvrtkom i gubi pristup panelu. Djelatnik druge tvrtke i sam vlasnik '
-            'vraćaju 404.'
+            'povezan s tvrtkom i gubi pristup panelu. Djelatnika kojeg je deaktivirao '
+            'administrator platforme vlasnik ne može ponovno aktivirati (može samo '
+            'administrator platforme). Djelatnik druge tvrtke i sam vlasnik vraćaju 404.'
         ),
         responses={200: CompanyEmployeeSerializer},
     ),
