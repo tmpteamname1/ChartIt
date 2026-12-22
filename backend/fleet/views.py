@@ -188,7 +188,8 @@ class CompanyVesselViewSet(
     )
     def unavailabilities(self, request, pk=None):
         vessel = self.get_object()  # another company's vessel is a 404 (ADR-02)
-        if request.method == 'GET':
+        # DRF routes HEAD to this action too, so only POST may reach the write below.
+        if request.method in ('GET', 'HEAD'):
             serializer = self.get_serializer(vessel.unavailabilities.all(), many=True)
             return Response(serializer.data)
 

@@ -1,3 +1,4 @@
+import json
 import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
@@ -1481,6 +1482,19 @@ class CompanyUnavailabilityApiTests(VesselApiTestCase):
                 },
             ],
         )
+
+    def test_head_is_read_only(self):
+        self.make_unavailability(self.day(20), self.day(25))
+        self.client.force_login(self.owner_a)
+        data = {'start_date': self.day(0).isoformat(), 'end_date': self.day(5).isoformat()}
+
+        response = self.client.generic(
+            'HEAD', self.url(), json.dumps(data), content_type='application/json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'')
+        self.assertEqual(Unavailability.objects.filter(vessel=self.vessel).count(), 1)
 
     # Unos
 
