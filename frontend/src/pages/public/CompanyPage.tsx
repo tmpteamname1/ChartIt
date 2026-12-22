@@ -1,10 +1,10 @@
 import {
   Anchor,
-  Box,
   Button,
   Container,
   EmptyState,
   Group,
+  Pagination,
   Paper,
   SimpleGrid,
   Stack,
@@ -22,10 +22,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useRef } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
+import { restoreVesselPosition } from '../../utils/vesselSearch'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
-import PageLoader from '../../components/PageLoader'
-import { VesselPagination } from '../../components/VesselPagination'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
@@ -61,11 +61,11 @@ function CompanyVessels({ companyId }: { companyId: number }) {
           .closest('section')
           ?.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
       : null
-    const target = link ?? heading
-    target.focus({ preventScroll: true })
-    if (link && position.top >= 80 && position.top < window.innerHeight - link.offsetHeight) {
-      window.scrollBy(0, link.getBoundingClientRect().top - position.top)
-    } else target.scrollIntoView({ block: link ? 'center' : 'start' })
+    if (link) restoreVesselPosition(link, position.top)
+    else {
+      heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: 'start' })
+    }
   }, [key, position, isPending, fetchStatus])
 
   // A bookmarked page may no longer exist after vessels are deactivated.
@@ -102,7 +102,9 @@ function CompanyVessels({ companyId }: { companyId: number }) {
       >
         Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
       </Anchor>
-      {isPending ? (
+      {isPending && fetchStatus === 'paused' ? (
+        <PausedLoad />
+      ) : isPending ? (
         <VesselListSkeleton count={3} />
       ) : !data ? (
         <LoadError retry={refetch} pending={isFetching} />
@@ -119,17 +121,17 @@ function CompanyVessels({ companyId }: { companyId: number }) {
             </SimpleGrid>
           )}
           {totalPages > 1 && (
-            <Box component="nav" aria-label="Stranice plovila tvrtke" mx="auto">
-              <VesselPagination
-                total={totalPages}
-                value={page}
-                onChange={(next) => {
-                  setSearchParams(next === 1 ? {} : { page: String(next) })
-                  headingRef.current?.focus({ preventScroll: true })
-                  headingRef.current?.scrollIntoView({ block: 'start' })
-                }}
-              />
-            </Box>
+            <Pagination
+              role="navigation"
+              aria-label="Stranice plovila tvrtke"
+              total={totalPages}
+              value={page}
+              onChange={(next) => {
+                setSearchParams(next === 1 ? {} : { page: String(next) })
+                headingRef.current?.focus({ preventScroll: true })
+                headingRef.current?.scrollIntoView({ block: 'start' })
+              }}
+            />
           )}
         </>
       )}

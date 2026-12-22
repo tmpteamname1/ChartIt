@@ -19,6 +19,17 @@
 .actionColumn {
   align-self: end;
 }
+
+/* Focus moves to the calendar days while the date field remains active. */
+.filters [data-dates-input][aria-expanded='true']:not([aria-invalid='true']) {
+  --input-bd: var(--input-bd-focus);
+}
+
+.filters [data-dates-input][aria-expanded='false']:focus:not(:focus-visible),
+.filters[data-pointer-selection] input[role='combobox']:read-only[aria-expanded='false']:focus {
+  --input-bd: inherit;
+}
+
 .results {
   scroll-margin-top: 85px;
 }
@@ -46,11 +57,6 @@
 }
 .chip span {
   overflow-wrap: anywhere;
-}
-
-.calendar {
-  max-height: calc(100dvh - 12px);
-  overflow-y: auto;
 }
 
 .empty {
@@ -104,15 +110,5 @@
 
   .actions button[type='submit'] {
     flex: 1;
-  }
-
-  .day {
-    width: 44px;
-    height: 44px;
-  }
-
-  .filters .calendar {
-    /* Leave room for seven 44px targets even at 320px. */
-    padding-inline: clamp(0px, 50vw - 160px, 16px);
   }
 }

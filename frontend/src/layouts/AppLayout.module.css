@@ -1,0 +1,11 @@
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 110;
+  transform: translateY(-150%);
+}
+
+.skip:focus {
+  transform: none;
+}

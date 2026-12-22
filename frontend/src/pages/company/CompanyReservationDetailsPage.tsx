@@ -1,7 +1,7 @@
-import { Title } from '@mantine/core'
+import { UnavailablePage } from '../../components/UnavailablePage'
 
 function CompanyReservationDetailsPage() {
-  return <Title order={1}>Detalji rezervacije</Title>
+  return <UnavailablePage title="Detalji rezervacije" back="reservations" />
 }
 
 export default CompanyReservationDetailsPage

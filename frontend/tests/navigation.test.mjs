@@ -21,6 +21,104 @@ const staff = ['Zahtjevi', 'Raspored', 'Rezervacije']
 const owner = [...staff, 'Flota', 'Dodatne usluge', 'Djelatnici', 'Podaci o tvrtki', 'Statistika']
 const admin = ['Tvrtke', 'Korisnici', 'Kategorije', 'Luke']
 
+test('opening a new company screen offline waits for connectivity before importing it', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  const scripts = []
+  page.on('request', (request) => {
+    if (request.resourceType() === 'script') scripts.push(request.url())
+  })
+  await page.context().setOffline(true)
+  await link(page, 'Flota').click()
+  await page.getByText(/Nema internetske veze/).waitFor()
+  assert.deepEqual(scripts, [])
+  await link(page, 'Zahtjevi').waitFor()
+  await page.context().setOffline(false)
+  await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(scripts.length > 0)
+})
+
+test('leaving an offline company route cancels background chunk loading on reconnect', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  const scripts = []
+  page.on('request', (request) => {
+    if (request.resourceType() === 'script') scripts.push(request.url())
+  })
+  await page.context().setOffline(true)
+  await link(page, 'Flota').click()
+  await page.getByText(/Nema internetske veze/).waitFor()
+  await link(page, 'Raspored').click()
+  await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  await page.context().setOffline(false)
+  await page.waitForFunction(() => navigator.onLine)
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  assert.deepEqual(scripts, [])
+  await link(page, 'Flota').click()
+  await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(scripts.length > 0)
+})
+
+test('a failed company chunk load recovers inside the layout by retry or revisiting', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  let failChunk = true
+  const download = Promise.withResolvers()
+  await page.route('**/assets/*FleetRoute*.js', async (route) => {
+    if (failChunk) return route.abort('failed')
+    await download.promise
+    return route.fallback()
+  })
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  await link(page, 'Flota').click()
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).waitFor()
+  await link(page, 'Raspored').waitFor()
+
+  // Revisiting after navigating away should also retry instead of caching the failure.
+  await page.goBack()
+  await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  await link(page, 'Flota').click()
+  const retry = page.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+
+  failChunk = false
+  await retry.press('Enter')
+  await page.getByText('Učitavanje podataka…').waitFor()
+  const main = page.getByRole('main')
+  assert.ok(await main.evaluate((element) => element === document.activeElement))
+  download.resolve()
+  await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(await main.evaluate((element) => element === document.activeElement))
+})
+
+test('account menu hides decorative avatar initials from its accessible name', async (t) => {
+  const page = await setup(t, session('VLASNIK'))
+  await page.setViewportSize({ width: 375, height: 600 })
+  await page.goto('/')
+  const account = page.getByRole('button', { name: /Izbornik računa/ })
+  await account.waitFor()
+  assert.equal(await account.evaluate((el) => el.textContent.includes('MK')), true)
+  const mobileSnapshot = await account.ariaSnapshot()
+  assert.doesNotMatch(mobileSnapshot, /\bMK\b/)
+  assert.match(mobileSnapshot, /button "Izbornik računa"/)
+
+  await page.setViewportSize({ width: 1280, height: 600 })
+  const desktopSnapshot = await account.ariaSnapshot()
+  assert.doesNotMatch(desktopSnapshot, /\bMK\b/)
+  assert.match(desktopSnapshot, /Izbornik računa Marija Kovačević-Horvat/)
+})
+
 for (const [role, path, header, side] of [
   [null, '/prijava', [], []],
   ['KORISNIK', '/', ['Moje rezervacije'], []],
@@ -50,6 +148,8 @@ for (const [role, path, header, side] of [
       .getByRole('link', { name: 'Pretraga' })
       .waitFor({ state: 'detached' })
     await menu(page).waitFor({ state: 'hidden' })
+    if (role)
+      await page.getByRole('button', { name: /Izbornik računa.*Marija Kovačević-Horvat/ }).waitFor()
     await link(page, 'Pretraga').waitFor()
     assert.deepEqual(await nav.allInnerTexts(), ['Pretraga', ...header, ...side])
     await page.setViewportSize({ width: 375, height: 600 })
@@ -329,3 +429,20 @@ for (const path of ['/tvrtka/flota/', '/TVRTKA/FLOTA']) {
     assert.equal(await link(page, 'Pretraga').getAttribute('aria-current'), null)
   })
 }
+
+test('keyboard users can skip the header and sidebar and leave unfinished screens', async (t) => {
+  const page = await setup(t, session('VLASNIK'))
+  await page.goto('/tvrtka/raspored')
+  await page.getByText('Ova stranica još nije dostupna.').waitFor()
+  await page.keyboard.press('Tab')
+  await page
+    .getByRole('button', { name: 'Preskoči na sadržaj' })
+    .and(page.locator(':focus'))
+    .waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('main:focus').waitFor()
+  await page.keyboard.press('Tab')
+  await link(page, 'Na zahtjeve').and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Enter')
+  await page.waitForURL('/tvrtka/zahtjevi')
+})

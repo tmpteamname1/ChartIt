@@ -1,4 +1,13 @@
-import { Avatar, Button, Group, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
+import {
+  Avatar,
+  Button,
+  Group,
+  Menu,
+  Stack,
+  Text,
+  UnstyledButton,
+  VisuallyHidden,
+} from '@mantine/core'
 import { IconChevronDown, IconLogout } from '@tabler/icons-react'
 import { useState } from 'react'
 import { Link, useLocation, useMatch, useNavigate } from 'react-router'
@@ -48,13 +57,8 @@ function AccountMenu({ onOpen }: { onOpen?: () => void }) {
   return (
     <Menu position="bottom-end" width={240} onOpen={onOpen}>
       <Menu.Target>
-        <UnstyledButton
-          aria-label="Izbornik računa"
-          mih={44}
-          miw={44}
-          disabled={pending}
-          aria-busy={pending}
-        >
+        <UnstyledButton mih={44} miw={44} disabled={pending} aria-busy={pending}>
+          <VisuallyHidden>Izbornik računa</VisuallyHidden>
           <Group gap="xs" wrap="nowrap" justify="center">
             <Avatar name={user.name} color="blue" aria-hidden />
             <Stack gap={0} visibleFrom="sm" maw={180}>

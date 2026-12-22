@@ -6,7 +6,7 @@ import {
   IconCircleX,
   IconClock,
 } from '@tabler/icons-react'
-import { RESERVATION_STATUS_LABELS, type ReservationStatus } from '../../api/reservations'
+import { RESERVATION_STATUS_LABELS, type ReservationStatus } from '../api/reservations'
 
 const statuses = {
   REQUESTED: { color: 'blue', icon: IconClock },

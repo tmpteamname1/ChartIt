@@ -16,11 +16,13 @@ import { IconSailboat } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
+import styles from './AppLayout.module.css'
 import AccountMenu from './AccountMenu'
 import { HEADER_LINKS, currentLink, visibleFor, type NavItem } from './navigation'
 
 function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
   const [opened, { toggle, close }] = useDisclosure()
+  const main = useRef<HTMLElement>(null)
   const burger = useRef<HTMLButtonElement>(null)
   const logoutWarning = useRef<HTMLDivElement>(null)
   const { breakpoints } = useMantineTheme()
@@ -93,6 +95,18 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
       padding="md"
       transitionDuration={0}
     >
+      <Button
+        className={styles.skip}
+        onClick={() => {
+          close()
+          requestAnimationFrame(() => {
+            main.current?.focus({ preventScroll: true })
+            window.scrollTo({ top: 0 })
+          })
+        }}
+      >
+        Preskoči na sadržaj
+      </Button>
       <AppShell.Header>
         <Group
           h="100%"
@@ -171,7 +185,7 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
         </div>
       </AppShell.Navbar>
 
-      <AppShell.Main inert={mobileOpen}>
+      <AppShell.Main ref={main} tabIndex={-1} inert={mobileOpen}>
         <Container size={sidebar.length ? 'lg' : 'xl'} px={0}>
           {logoutFailed && (
             <Alert

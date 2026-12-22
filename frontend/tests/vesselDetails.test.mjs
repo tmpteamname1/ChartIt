@@ -599,6 +599,13 @@ for (const width of [320, 375, 1280]) {
     const returnOnly = p.getByText('Samo povrat', { exact: true }).filter({ visible: true })
     assert.equal(await returnOnly.count(), 1)
     assert.equal(await day(p, 13).locator('svg').isVisible(), width !== 320)
+    if (width === 320) {
+      const row = day(p, 13)
+      assert.equal(
+        await row.evaluate((el) => el.textContent.trim()),
+        await row.getAttribute('aria-label'),
+      )
+    }
     assert(await day(p, 16).isDisabled())
     assert.match(await day(p, 16).getAttribute('aria-label'), /Nedostupno$/)
     await day(p, 13).click()

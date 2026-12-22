@@ -32,7 +32,7 @@ import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays } from '../../utils/quote'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import { LoadError } from '../../components/LoadError'
-import { ReservationBadge } from './ReservationBadge'
+import { ReservationBadge } from '../../components/ReservationBadge'
 import styles from './MyReservationDetailsPage.module.css'
 
 function cancellationReason({ status, picked_up_at }: MyReservation) {

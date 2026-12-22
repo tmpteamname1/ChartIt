@@ -1,7 +1,7 @@
-import { Title } from '@mantine/core'
+import { UnavailablePage } from '../../components/UnavailablePage'
 
 function PortsPage() {
-  return <Title order={1}>Luke</Title>
+  return <UnavailablePage title="Luke" back="search" />
 }
 
 export default PortsPage

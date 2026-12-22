@@ -14,7 +14,7 @@ Prije izrade ekrana pogledajte sličan prikaz u [pages](src/pages) i potražite 
 | Sadržaj | `Card` ima obrub i blagu sjenu. Za jednostavnu grupu polja koristite `Stack`. Na uskom zaslonu redak s radnjama postaje kartica.                                            |
 | Tekst   | Pišite na hrvatskom. Koristite [postojeće funkcije](src/utils/format.ts) za datume, kapacitet i eure. Uz boju statusa navedite što se dogodilo i što korisnik može učiniti. |
 
-Za popise plovila koristite [VesselPagination](src/components/VesselPagination.tsx). Ispod prijeloma `sm` prikaz je sažet, a na širim zaslonima uz trenutačnu stranicu prikazuju se i susjedne. Za ostale popise koristite Mantine `Pagination`. Tema već daje hrvatske nazive strelicama. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
+Za sve popise koristite Mantine `Pagination` u punoj širini. Tema ujednačava gumbe od 44 px, hrvatske nazive kontrola i sažeti prikaz poput `2 / 5` kad je navedenom popisu dostupno manje od `32rem` širine. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
 
 Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim nazivima, povećanjem od 200 % i otvorenom tipkovnicom. Na 320 px mora biti moguće dovršiti radnju bez vodoravnog pomicanja stranice. Za galeriju ili široku tablicu ograničite pomicanje na vlastiti okvir.
 
@@ -32,6 +32,8 @@ Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim naziv
 
 [Komponenta](src/components/VesselListSkeleton.tsx) ima jednu statusnu poruku za cijeli popis. [Stil teme](src/theme.module.css) isključuje pulsiranje zamjenskih kartica kad je uključeno smanjeno kretanje. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
 
+Na popisima i detaljima rezervacija koristite [ReservationBadge](src/components/ReservationBadge.tsx). Status uvijek ima isti naziv, boju i ikonu za korisnika i za osoblje. Radnju za odabranu rezervaciju prikažite uz odgovarajući redak ili unutar kartice. Nakon uspjeha usmjerite fokus na potvrdu.
+
 ### Obrazac
 
 U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vidljiv i nakon unosa.
@@ -42,7 +44,13 @@ U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vid
 
 Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
 
-Za dodatne usluge na detaljima i obrascu koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose.
+Za datume pretrage i rezervacija tvrtke koristite [calendarProps](src/components/calendarProps.tsx). Prvi argument, primjerice „Termin od”, služi kao oznaka polja i naziv otvorenog kalendara. U mobilnim filtrima kalendar ostaje unutar dijaloga. Za odabir prema zauzetosti koristite [RentalPeriodPicker](src/components/RentalPeriodPicker.tsx). Ispod 308 px širine sadržaja prikazuje datume i statuse u popisu.
+
+Za brisanje odabira koristite [useClearableField](src/components/useClearableField.ts). Primjerice, na vrhu komponente definirajte `const portField = useClearableField<HTMLInputElement>('Poništi luku')`, a na polju postavite `<Select clearable clearSectionMode="clear" rightSectionWidth={44} {...portField} />`. Za `DatePickerInput` koristite `HTMLButtonElement`. Pri brisanju tipkovnicom fokus se vraća na polje. Nakon klika mišem zatvoreni izbornik nema plavi obrub.
+
+Za učitavanje cijele stranice koristite [PageLoader](src/components/PageLoader.tsx). Ako je dohvat podataka pauziran zbog prekida veze (`isPaused`), prikažite `PausedLoad` iz istog modula. Ako se nakon promjene stranice ili filtra još vide prethodni rezultati, dodajte `previousResults={query.isPlaceholderData}` i onemogućite radnje koje ovise o svježim podacima. Ako obrazac već objašnjava prekid veze, poruku prikažite samo jednom.
+
+Za dodatne usluge na detaljima i u oba obrasca koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose. Dok spremanje traje, onemogućite izmjene preko `disabled` ili zajedničkog `fieldset` elementa.
 
 ### Detalji i oporavak
 

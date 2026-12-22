@@ -46,7 +46,7 @@ import {
   type CompanyReservation,
 } from '../../api/reservations'
 import { LoadError } from '../../components/LoadError'
-import PageLoader from '../../components/PageLoader'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays } from '../../utils/quote'
 import styles from './RequestsPage.module.css'
@@ -537,20 +537,21 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const count = requestsQuery.data?.count ?? 0
   // Keep the way back until the server confirms the last page is gone (404).
   const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
-  const busy = decisionPending || requestsQuery.isFetching || requestsQuery.isError
+  const busy =
+    decisionPending ||
+    requestsQuery.isFetching ||
+    requestsQuery.isPaused ||
+    requestsQuery.isPlaceholderData ||
+    requestsQuery.isError
   const pendingId = action.isPending ? action.variables?.id : undefined
 
   const pagination = !isForbidden && pageCount > 1 && (
     <Pagination
       role="navigation"
       aria-label="Stranice zahtjeva za rezervaciju"
-      layout="responsive"
-      formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
-      size="xl"
       total={pageCount}
       value={page}
       onChange={(nextPage) => setSearchParams(nextPage === 1 ? {} : { page: String(nextPage) })}
-      getItemProps={(pageNumber) => ({ 'aria-label': `Stranica ${pageNumber}` })}
     />
   )
 
@@ -637,6 +638,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
         </Stack>
       ) : (
         <Stack>
+          {requestsQuery.isPaused && (
+            <PausedLoad previousResults={requestsQuery.isPlaceholderData && requests.length > 0} />
+          )}
           {requestsQuery.isError && (
             <LoadError
               retry={requestsQuery.refetch}
@@ -644,7 +648,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               message="Osvježavanje nije uspjelo. Popis možda nije ažuran."
             />
           )}
-          {count === 0 && (
+          {count === 0 && !requestsQuery.isPaused && !requestsQuery.isPlaceholderData && (
             <EmptyState
               icon={<IconCalendarEvent />}
               title="Nema novih zahtjeva za rezervaciju"
@@ -653,12 +657,14 @@ function RequestsPageContent({ userId }: { userId: number }) {
           )}
           {requests.length > 0 && (
             <>
-              {requestsQuery.isFetching && requestsQuery.isPlaceholderData && (
-                <Group gap="xs" c="dimmed" role="status">
-                  <Loader size="xs" />
-                  <Text size="sm">Učitavanje zahtjeva...</Text>
-                </Group>
-              )}
+              {requestsQuery.isFetching &&
+                requestsQuery.isPlaceholderData &&
+                !requestsQuery.isPaused && (
+                  <Group gap="xs" c="dimmed" role="status">
+                    <Loader size="xs" />
+                    <Text size="sm">Učitavanje zahtjeva...</Text>
+                  </Group>
+                )}
               <div aria-busy={requestsQuery.isPlaceholderData}>
                 <RequestsTable
                   requests={requests}
