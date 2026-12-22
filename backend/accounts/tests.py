@@ -1,4 +1,7 @@
 import importlib
+import json
+from datetime import date, timedelta
+from decimal import Decimal
 from io import StringIO
 
 from allauth.account.models import EmailAddress
@@ -7,6 +10,7 @@ from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import get_adapter
 from allauth.socialaccount.helpers import complete_social_login
 from allauth.socialaccount.models import SocialAccount, SocialLogin
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.middleware import AuthenticationMiddleware
 from django.contrib.messages.middleware import MessageMiddleware
@@ -14,16 +18,25 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import clear_url_caches, path
-from rest_framework import views
+from django.urls import clear_url_caches, include, path
+from rest_framework import generics, views
 from rest_framework.response import Response
+from rest_framework.test import APIClient, APITestCase
 
 import config.urls
+from companies.mixins import CompanyScopedMixin
 from companies.models import Company
+from fleet.models import Category, Port, Vessel
+from reservations.models import Reservation
 
 from .adapters import SocialAccountAdapter
 from .permissions import IsCompanyEmployee, IsCompanyOwner, IsPlatformAdmin
 from .seed import TEST_USERS
+from .serializers import (
+    EMPLOYEE_NOT_REGISTERED_ERROR,
+    EMPLOYEE_UNAVAILABLE_ERROR,
+    CompanyEmployeeSerializer,
+)
 
 User = get_user_model()
 
@@ -82,10 +95,18 @@ def _view_with(permission_class):
     return _View.as_view()
 
 
+class _CompanyPanelTestView(CompanyScopedMixin, generics.ListAPIView):
+    queryset = User.objects.filter(role=User.Role.DJELATNIK).order_by('id')
+    serializer_class = CompanyEmployeeSerializer
+    permission_classes = [IsCompanyEmployee]
+
+
 urlpatterns = [
     path('api/test/platform-admin/', _view_with(IsPlatformAdmin)),
     path('api/test/company-owner/', _view_with(IsCompanyOwner)),
     path('api/test/company-employee/', _view_with(IsCompanyEmployee)),
+    path('api/test/company-panel/', _CompanyPanelTestView.as_view()),
+    path('', include('config.urls')),
 ]
 
 
@@ -537,3 +558,574 @@ class PromoteAdminTests(TestCase):
 
         other.refresh_from_db()
         self.assertEqual(other.role, User.Role.KORISNIK)
+
+
+class CompanyEmployeeApiTests(APITestCase):
+    URL = '/api/company/employees/'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.company_a = Company.objects.create(
+            name='Tvrtka A',
+            oib='69435151530',
+            address='Riva 1, Split',
+            email='tvrtka-a@example.com',
+            phone='+38521000001',
+        )
+        cls.company_b = Company.objects.create(
+            name='Tvrtka B',
+            oib='12345678903',
+            address='Obala 2, Zadar',
+            email='tvrtka-b@example.com',
+            phone='+38523000002',
+        )
+        cls.owner_a = cls.create_user(
+            'vlasnik_a',
+            role=User.Role.VLASNIK,
+            company=cls.company_a,
+            first_name='Ivan',
+            last_name='Vlasnić',
+        )
+        cls.owner_b = cls.create_user(
+            'vlasnik_b',
+            role=User.Role.VLASNIK,
+            company=cls.company_b,
+            first_name='Marko',
+            last_name='Babić',
+        )
+
+    @classmethod
+    def create_user(
+        cls,
+        username,
+        *,
+        email=None,
+        role=User.Role.KORISNIK,
+        company=None,
+        first_name='',
+        last_name='',
+        is_active=True,
+    ):
+        return User.objects.create_user(
+            username=username,
+            email=email or f'{username}@example.com',
+            role=role,
+            company=company,
+            first_name=first_name,
+            last_name=last_name,
+            is_active=is_active,
+        )
+
+    def detail_url(self, employee):
+        return f'{self.URL}{employee.id}/'
+
+    def employee_ids(self, client=None):
+        response = (client or self.client).get(self.URL)
+        self.assertEqual(response.status_code, 200)
+        return [item['id'] for item in response.json()['results']]
+
+    # Listing & isolation
+
+    def test_owner_sees_only_own_employees_including_inactive(self):
+        active = self.create_user(
+            'emp_active', role=User.Role.DJELATNIK, company=self.company_a, last_name='Anić'
+        )
+        inactive = self.create_user(
+            'emp_inactive',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            last_name='Borić',
+            is_active=False,
+        )
+        self.create_user('emp_b', role=User.Role.DJELATNIK, company=self.company_b)
+        self.create_user('korisnik', role=User.Role.KORISNIK)
+        self.create_user('admin', role=User.Role.ADMINISTRATOR)
+        self.client.force_login(self.owner_a)
+
+        ids = self.employee_ids()
+
+        self.assertEqual(ids, [active.id, inactive.id])
+        self.assertNotIn(self.owner_a.id, ids)
+
+    def test_response_fields_shape(self):
+        employee = self.create_user(
+            'emp_a',
+            email='emp.a@example.com',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Maja',
+            last_name='Radić',
+            is_active=True,
+        )
+        self.client.force_login(self.owner_a)
+
+        item = self.client.get(self.URL).json()['results'][0]
+
+        self.assertEqual(
+            item,
+            {
+                'id': employee.id,
+                'first_name': 'Maja',
+                'last_name': 'Radić',
+                'email': 'emp.a@example.com',
+                'is_active': True,
+            },
+        )
+
+    def test_default_ordering_by_last_name_then_first_name_and_id(self):
+        first = self.create_user(
+            'e1',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Ana',
+            last_name='Anić',
+        )
+        second = self.create_user(
+            'e2',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Branko',
+            last_name='Anić',
+        )
+        third = self.create_user(
+            'e3',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Bruno',
+            last_name='Babić',
+        )
+        self.create_user(
+            'e0',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Zoran',
+            last_name='Zorić',
+        )
+        self.client.force_login(self.owner_a)
+
+        ids = self.employee_ids()
+
+        self.assertEqual(ids[:3], [first.id, second.id, third.id])
+
+    def test_default_page_size_is_20(self):
+        for i in range(21):
+            self.create_user(
+                f'emp_{i:02d}',
+                role=User.Role.DJELATNIK,
+                company=self.company_a,
+                last_name=f'Prezime{i:02d}',
+            )
+        self.client.force_login(self.owner_a)
+
+        data = self.client.get(self.URL).json()
+
+        self.assertEqual(data['count'], 21)
+        self.assertEqual(len(data['results']), 20)
+        self.assertIsNotNone(data['next'])
+
+    # Adding employees
+
+    def test_add_employee_matches_email_case_insensitively_and_ignores_extra_fields(self):
+        customer = self.create_user(
+            'ana',
+            email='ana@example.com',
+            first_name='Ana',
+            last_name='Anić',
+        )
+        self.client.force_login(self.owner_a)
+
+        response = self.client.post(
+            self.URL,
+            {
+                'email': '  ANA@EXAMPLE.COM  ',
+                'company': self.company_b.id,
+                'role': User.Role.ADMINISTRATOR,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.json(),
+            {
+                'id': customer.id,
+                'first_name': 'Ana',
+                'last_name': 'Anić',
+                'email': 'ana@example.com',
+                'is_active': True,
+            },
+        )
+        customer.refresh_from_db()
+        self.assertEqual(customer.role, User.Role.DJELATNIK)
+        self.assertEqual(customer.company_id, self.company_a.id)
+
+    def test_add_nonexistent_email_returns_400(self):
+        self.client.force_login(self.owner_a)
+
+        response = self.client.post(self.URL, {'email': 'nitko@example.com'}, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['errors']['email'], [EMPLOYEE_NOT_REGISTERED_ERROR])
+
+    def test_add_inactive_user_returns_400(self):
+        inactive_customer = self.create_user('neaktivan_k', is_active=False)
+        inactive_employee = self.create_user(
+            'neaktivan_d',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            is_active=False,
+        )
+        self.client.force_login(self.owner_a)
+
+        for target in (inactive_customer, inactive_employee):
+            with self.subTest(username=target.username):
+                response = self.client.post(self.URL, {'email': target.email}, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json()['errors']['email'], [EMPLOYEE_NOT_REGISTERED_ERROR]
+                )
+                original_role, original_company_id = target.role, target.company_id
+                target.refresh_from_db()
+                self.assertEqual(target.role, original_role)
+                self.assertEqual(target.company_id, original_company_id)
+
+    def test_add_existing_company_member_or_admin_returns_400(self):
+        same_company_employee = self.create_user(
+            'emp_same', role=User.Role.DJELATNIK, company=self.company_a
+        )
+        other_company_employee = self.create_user(
+            'emp_other', role=User.Role.DJELATNIK, company=self.company_b
+        )
+        admin = self.create_user('admin_user', role=User.Role.ADMINISTRATOR)
+        self.client.force_login(self.owner_a)
+
+        for target in (
+            same_company_employee,
+            self.owner_a,
+            other_company_employee,
+            self.owner_b,
+            admin,
+        ):
+            with self.subTest(username=target.username):
+                response = self.client.post(self.URL, {'email': target.email}, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors']['email'], [EMPLOYEE_UNAVAILABLE_ERROR])
+                original_role, original_company_id = target.role, target.company_id
+                target.refresh_from_db()
+                self.assertEqual(target.role, original_role)
+                self.assertEqual(target.company_id, original_company_id)
+
+    def test_add_invalid_email_payload_returns_400(self):
+        self.client.force_login(self.owner_a)
+
+        for payload in ({}, {'email': ''}, {'email': 'nije-email'}):
+            with self.subTest(payload=payload):
+                response = self.client.post(self.URL, payload, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('email', response.json()['errors'])
+
+    # Updating & deactivating
+
+    def test_patch_updates_allowed_fields_and_ignores_readonly_fields(self):
+        employee = self.create_user(
+            'emp_edit',
+            email='emp.edit@example.com',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            first_name='Staro',
+            last_name='Ime',
+        )
+        self.client.force_login(self.owner_a)
+
+        response = self.client.patch(
+            self.detail_url(employee),
+            {
+                'first_name': 'Novo',
+                'last_name': 'Prezime',
+                'is_active': False,
+                'email': 'hacked@example.com',
+                'role': User.Role.VLASNIK,
+                'company': self.company_b.id,
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                'id': employee.id,
+                'first_name': 'Novo',
+                'last_name': 'Prezime',
+                'email': 'emp.edit@example.com',
+                'is_active': False,
+            },
+        )
+        employee.refresh_from_db()
+        self.assertEqual(employee.first_name, 'Novo')
+        self.assertEqual(employee.last_name, 'Prezime')
+        self.assertFalse(employee.is_active)
+        self.assertEqual(employee.email, 'emp.edit@example.com')
+        self.assertEqual(employee.role, User.Role.DJELATNIK)
+        self.assertEqual(employee.company_id, self.company_a.id)
+
+        reactivate = self.client.patch(
+            self.detail_url(employee), {'is_active': True}, format='json'
+        )
+        self.assertEqual(reactivate.status_code, 200)
+        self.assertTrue(reactivate.json()['is_active'])
+        employee.refresh_from_db()
+        self.assertTrue(employee.is_active)
+
+    def test_patch_invalid_values_return_400(self):
+        employee = self.create_user('emp_val', role=User.Role.DJELATNIK, company=self.company_a)
+        self.client.force_login(self.owner_a)
+
+        cases = [
+            ({'first_name': 'a' * 151}, 'first_name'),
+            ({'first_name': None}, 'first_name'),
+            ({'last_name': 'b' * 151}, 'last_name'),
+            ({'is_active': None}, 'is_active'),
+        ]
+        for payload, field in cases:
+            with self.subTest(payload=payload):
+                response = self.client.patch(self.detail_url(employee), payload, format='json')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+
+    def test_owner_cannot_modify_self_or_other_users(self):
+        emp_b = self.create_user('emp_b', role=User.Role.DJELATNIK, company=self.company_b)
+        customer = self.create_user('cust', role=User.Role.KORISNIK)
+        admin = self.create_user('adm', role=User.Role.ADMINISTRATOR)
+        self.client.force_login(self.owner_a)
+
+        for target in (self.owner_a, emp_b, customer, admin):
+            with self.subTest(username=target.username):
+                response = self.client.patch(
+                    self.detail_url(target), {'first_name': 'Promjena'}, format='json'
+                )
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json()['code'], 'not_found')
+                original_name = target.first_name
+                target.refresh_from_db()
+                self.assertEqual(target.first_name, original_name)
+
+    def test_put_and_delete_return_405(self):
+        employee = self.create_user('emp_m', role=User.Role.DJELATNIK, company=self.company_a)
+        self.client.force_login(self.owner_a)
+
+        put = self.client.put(
+            self.detail_url(employee),
+            {'first_name': 'X', 'last_name': 'Y', 'is_active': False},
+            format='json',
+        )
+        delete = self.client.delete(self.detail_url(employee))
+
+        self.assertEqual(put.status_code, 405)
+        self.assertEqual(delete.status_code, 405)
+        self.assertTrue(User.objects.filter(pk=employee.pk, is_active=True).exists())
+
+    # Deactivation history & live panel access
+
+    def test_deactivation_preserves_company_and_reservation_history(self):
+        employee = self.create_user('emp_hist', role=User.Role.DJELATNIK, company=self.company_a)
+        customer = self.create_user('cust_hist', role=User.Role.KORISNIK)
+        category = Category.objects.create(name='Jedrilica')
+        port = Port.objects.create(
+            name='Split', latitude=Decimal('43.508133'), longitude=Decimal('16.440193')
+        )
+        vessel = Vessel.objects.create(
+            company=self.company_a,
+            category=category,
+            home_port=port,
+            name='Bonaca',
+            length_m=Decimal('12.50'),
+            max_people=8,
+            cabins=3,
+            year_built=2020,
+            daily_price=Decimal('200.00'),
+        )
+        start = date.today() + timedelta(days=10)
+        reservation = Reservation.objects.create(
+            customer=customer,
+            vessel=vessel,
+            pickup_port=port,
+            processed_by=employee,
+            start_date=start,
+            end_date=start + timedelta(days=3),
+            number_of_people=4,
+            status=Reservation.Status.CONFIRMED,
+            daily_price=Decimal('200.00'),
+            total_price=Decimal('600.00'),
+        )
+        self.client.force_login(self.owner_a)
+
+        response = self.client.patch(self.detail_url(employee), {'is_active': False}, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        employee.refresh_from_db()
+        reservation.refresh_from_db()
+        self.assertFalse(employee.is_active)
+        self.assertEqual(employee.company_id, self.company_a.id)
+        self.assertEqual(employee.role, User.Role.DJELATNIK)
+        self.assertEqual(reservation.processed_by_id, employee.id)
+
+    @override_settings(ROOT_URLCONF='accounts.tests')
+    def test_added_employee_immediately_accesses_company_panel(self):
+        emp_b = self.create_user('emp_b_panel', role=User.Role.DJELATNIK, company=self.company_b)
+        customer = self.create_user('novi_djelatnik', email='novi@example.com')
+        employee_client = APIClient()
+        employee_client.force_login(customer)
+        self.assertEqual(employee_client.get('/api/test/company-panel/').status_code, 403)
+
+        self.client.force_login(self.owner_a)
+        add_response = self.client.post(self.URL, {'email': customer.email}, format='json')
+        self.assertEqual(add_response.status_code, 201)
+
+        panel_response = employee_client.get('/api/test/company-panel/')
+        self.assertEqual(panel_response.status_code, 200)
+        returned_ids = [item['id'] for item in panel_response.json()['results']]
+        self.assertIn(customer.id, returned_ids)
+        self.assertNotIn(emp_b.id, returned_ids)
+
+        me_response = employee_client.get('/api/auth/me/')
+        self.assertEqual(me_response.status_code, 200)
+        self.assertEqual(me_response.json()['role'], User.Role.DJELATNIK)
+
+    @override_settings(ROOT_URLCONF='accounts.tests')
+    def test_deactivated_employee_loses_panel_access(self):
+        employee = self.create_user('emp_live', role=User.Role.DJELATNIK, company=self.company_a)
+        employee_client = APIClient()
+        employee_client.force_login(employee)
+        self.assertEqual(employee_client.get('/api/test/company-panel/').status_code, 200)
+
+        self.client.force_login(self.owner_a)
+        response = self.client.patch(self.detail_url(employee), {'is_active': False}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+        # Live session auth no longer authenticates an inactive user (same as RolePermissionTests).
+        self.assertEqual(employee_client.get('/api/test/company-panel/').status_code, 401)
+        self.assertEqual(employee_client.get('/api/auth/me/').status_code, 401)
+
+        # Direct permission check on IsCompanyEmployee also denies an inactive user with 403.
+        employee.refresh_from_db()
+        direct_client = APIClient()
+        direct_client.force_authenticate(user=employee)
+        self.assertEqual(direct_client.get('/api/test/company-panel/').status_code, 403)
+
+    # Permissions, CSRF & schema
+
+    def test_anonymous_gets_401_on_all_endpoints(self):
+        employee = self.create_user('emp_anon', role=User.Role.DJELATNIK, company=self.company_a)
+        candidate = self.create_user('cand_anon')
+
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+        self.assertEqual(
+            self.client.post(self.URL, {'email': candidate.email}, format='json').status_code, 401
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.detail_url(employee), {'first_name': 'X'}, format='json'
+            ).status_code,
+            401,
+        )
+
+    def test_non_owner_roles_get_403_on_all_endpoints(self):
+        employee = self.create_user('emp_role', role=User.Role.DJELATNIK, company=self.company_a)
+        customer = self.create_user('cust_role', role=User.Role.KORISNIK)
+        admin = self.create_user('admin_role', role=User.Role.ADMINISTRATOR)
+        candidate = self.create_user('cand_role')
+
+        for user in (customer, employee, admin):
+            with self.subTest(role=user.role):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(self.URL).status_code, 403)
+                self.assertEqual(
+                    self.client.post(
+                        self.URL, {'email': candidate.email}, format='json'
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.patch(
+                        self.detail_url(employee), {'first_name': 'X'}, format='json'
+                    ).status_code,
+                    403,
+                )
+
+    def test_owner_of_inactive_company_gets_403_on_all_endpoints(self):
+        inactive_company = Company.objects.create(
+            name='Neaktivna tvrtka',
+            oib='98765432106',
+            address='Rijeka',
+            email='neaktivna@example.com',
+            phone='+38551000001',
+            is_active=False,
+        )
+        owner = self.create_user('vlasnik_n', role=User.Role.VLASNIK, company=inactive_company)
+        employee = self.create_user('emp_n', role=User.Role.DJELATNIK, company=inactive_company)
+        candidate = self.create_user('cand_n')
+        self.client.force_login(owner)
+
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        self.assertEqual(
+            self.client.post(self.URL, {'email': candidate.email}, format='json').status_code, 403
+        )
+        self.assertEqual(
+            self.client.patch(
+                self.detail_url(employee), {'first_name': 'X'}, format='json'
+            ).status_code,
+            403,
+        )
+
+    def test_owner_without_company_gets_403(self):
+        user = User(username='bez_tvrtke', email='bez@example.com', role=User.Role.VLASNIK)
+        self.client.force_authenticate(user=user)
+
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+
+    def test_csrf_required_for_post_and_patch(self):
+        candidate = self.create_user('csrf_cand')
+        csrf_client = APIClient(enforce_csrf_checks=True)
+        csrf_client.force_login(self.owner_a)
+        csrf_client.get('/api/auth/me/')
+        token = csrf_client.cookies[settings.CSRF_COOKIE_NAME].value
+
+        self.assertEqual(
+            csrf_client.post(self.URL, {'email': candidate.email}, format='json').status_code, 403
+        )
+        created = csrf_client.post(
+            self.URL,
+            {'email': candidate.email},
+            format='json',
+            headers={'X-CSRFToken': token},
+        )
+        self.assertEqual(created.status_code, 201)
+
+        detail_url = self.detail_url(candidate)
+        self.assertEqual(
+            csrf_client.patch(detail_url, {'first_name': 'X'}, format='json').status_code, 403
+        )
+        updated = csrf_client.patch(
+            detail_url,
+            {'first_name': 'X'},
+            format='json',
+            headers={'X-CSRFToken': token},
+        )
+        self.assertEqual(updated.status_code, 200)
+
+    def test_schema_describes_employee_endpoints(self):
+        response = self.client.get(
+            '/api/schema/', headers={'Accept': 'application/vnd.oai.openapi+json'}
+        )
+        self.assertEqual(response.status_code, 200)
+        paths = json.loads(response.content)['paths']
+
+        self.assertIn('/api/company/employees/', paths)
+        self.assertIn('get', paths['/api/company/employees/'])
+        self.assertIn('post', paths['/api/company/employees/'])
+
+        self.assertIn('/api/company/employees/{id}/', paths)
+        self.assertIn('patch', paths['/api/company/employees/{id}/'])
+        self.assertNotIn('put', paths['/api/company/employees/{id}/'])
+        self.assertNotIn('delete', paths['/api/company/employees/{id}/'])
