@@ -1,12 +1,13 @@
 from datetime import date
 from decimal import Decimal
 
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from companies.models import Company
 
-from .models import Category, Photo, Port, Vessel
+from .models import Category, Photo, Port, Unavailability, Vessel
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -176,6 +177,25 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         # The response has the same shape as the details in the company panel.
         return CompanyVesselSerializer(instance, context=self.context).data
+
+
+class UnavailabilitySerializer(serializers.ModelSerializer):
+    """Vessel unavailability period [start_date, end_date) in the company panel (UC-09)."""
+
+    class Meta:
+        model = Unavailability
+        fields = ['id', 'start_date', 'end_date', 'reason']
+
+    def validate_start_date(self, value):
+        if value < timezone.localdate():  # Europe/Zagreb; today is allowed
+            raise serializers.ValidationError('Početak ne može biti u prošlosti.')
+        return value
+
+    def validate(self, attrs):
+        # Same rule as the database constraint, so bad input is a 400, not a 500.
+        if attrs['start_date'] >= attrs['end_date']:
+            raise serializers.ValidationError({'end_date': 'Kraj mora biti nakon početka.'})
+        return attrs
 
 
 class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
