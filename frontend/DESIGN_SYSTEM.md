@@ -44,7 +44,11 @@ U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vid
 
 Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
 
-Za datume pretrage i rezervacija tvrtke koristite [calendarProps](src/components/calendarProps.tsx). Prvi argument, primjerice „Termin od”, služi kao oznaka polja i naziv otvorenog kalendara. U mobilnim filtrima kalendar ostaje unutar dijaloga. Za odabir prema zauzetosti koristite [RentalPeriodPicker](src/components/RentalPeriodPicker.tsx). Ispod 308 px širine sadržaja prikazuje datume i statuse u popisu. Za brisanje odabira koristite [clearButtonProps](src/components/clearButtonProps.ts) s nazivom radnje, primjerice `clearButtonProps('Poništi luku')`.
+Za datume pretrage i rezervacija tvrtke koristite [calendarProps](src/components/calendarProps.tsx). Prvi argument, primjerice „Termin od”, služi kao oznaka polja i naziv otvorenog kalendara. U mobilnim filtrima kalendar ostaje unutar dijaloga. Za odabir prema zauzetosti koristite [RentalPeriodPicker](src/components/RentalPeriodPicker.tsx). Ispod 308 px širine sadržaja prikazuje datume i statuse u popisu.
+
+Za brisanje odabira koristite [useClearableField](src/components/useClearableField.ts). Primjerice, na vrhu komponente definirajte `const portField = useClearableField<HTMLInputElement>('Poništi luku')`, a na polju postavite `<Select clearable {...portField} />`. Za `DatePickerInput` koristite `HTMLButtonElement`. Kad gumb za brisanje nestane, fokus se vraća na polje.
+
+Za učitavanje cijele stranice koristite [PageLoader](src/components/PageLoader.tsx). Ako je dohvat podataka pauziran zbog prekida veze (`isPaused`), prikažite `PausedLoad` iz istog modula. Ako obrazac već objašnjava prekid veze, poruku prikažite samo jednom.
 
 Za dodatne usluge na detaljima i u oba obrasca koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose. Dok spremanje traje, onemogućite izmjene preko `disabled` ili zajedničkog `fieldset` elementa.
 

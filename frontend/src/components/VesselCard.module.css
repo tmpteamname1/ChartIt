@@ -15,11 +15,6 @@
   inset: 0;
 }
 
-.card:has(.vesselLink:focus-visible) {
-  outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: 2px;
-}
-
 .companyLink {
   position: relative;
   z-index: 1;

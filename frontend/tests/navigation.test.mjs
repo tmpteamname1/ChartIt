@@ -21,6 +21,27 @@ const staff = ['Zahtjevi', 'Raspored', 'Rezervacije']
 const owner = [...staff, 'Flota', 'Dodatne usluge', 'Djelatnici', 'Podaci o tvrtki', 'Statistika']
 const admin = ['Tvrtke', 'Korisnici', 'Kategorije', 'Luke']
 
+test('opening a new company screen offline waits for connectivity before importing it', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await page.goto('/tvrtka/raspored')
+  await link(page, 'Flota').waitFor()
+  const scripts = []
+  page.on('request', (request) => {
+    if (request.resourceType() === 'script') scripts.push(request.url())
+  })
+  await page.context().setOffline(true)
+  await link(page, 'Flota').click()
+  await page.getByText(/Nema internetske veze/).waitFor()
+  assert.deepEqual(scripts, [])
+  await link(page, 'Zahtjevi').waitFor()
+  await page.context().setOffline(false)
+  await page.getByText('Još nemate plovila').waitFor()
+  assert.ok(scripts.length > 0)
+})
+
 for (const [role, path, header, side] of [
   [null, '/prijava', [], []],
   ['KORISNIK', '/', ['Moje rezervacije'], []],

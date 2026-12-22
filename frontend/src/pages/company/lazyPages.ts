@@ -1,7 +1,20 @@
-import { lazy } from 'react'
+import { lazy, type ComponentType } from 'react'
+
+// React caches a rejected lazy import. Wait for the connection before the first
+// download so an offline visit does not leave the route broken after reconnect.
+function companyPage(load: () => Promise<{ default: ComponentType }>) {
+  return lazy(async () => {
+    if (!navigator.onLine) {
+      await new Promise<void>((resolve) => {
+        window.addEventListener('online', () => resolve(), { once: true })
+      })
+    }
+    return load()
+  })
+}
 
 // Guests browsing the catalogue do not need the company forms and lists.
-export const CompanyReservationsPage = lazy(() => import('./CompanyReservationsPage'))
-export const FleetRoute = lazy(() => import('./FleetRoute'))
-export const RequestsPage = lazy(() => import('./RequestsPage'))
-export const VesselFormPage = lazy(() => import('./VesselFormPage'))
+export const CompanyReservationsPage = companyPage(() => import('./CompanyReservationsPage'))
+export const FleetRoute = companyPage(() => import('./FleetRoute'))
+export const RequestsPage = companyPage(() => import('./RequestsPage'))
+export const VesselFormPage = companyPage(() => import('./VesselFormPage'))

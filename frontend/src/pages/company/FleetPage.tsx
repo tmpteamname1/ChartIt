@@ -20,6 +20,7 @@ import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { companyKeys, getCompanyVessels, type CompanyVessel } from '../../api/company'
 import { LoadError } from '../../components/LoadError'
+import { PausedLoad } from '../../components/PageLoader'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { formatPrice } from '../../utils/format'
 import styles from './Fleet.module.css'
@@ -163,6 +164,7 @@ function VesselList({
 }) {
   const { data, error, isPending, isPlaceholderData, refetch } = query
 
+  if (query.isPaused && !data) return <PausedLoad />
   // The cached empty list can be stale immediately after the first successful creation.
   if (isPending || (data?.count === 0 && !error && query.isFetching)) {
     return <VesselListSkeleton count={3} />

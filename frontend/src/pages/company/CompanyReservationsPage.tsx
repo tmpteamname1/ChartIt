@@ -57,7 +57,7 @@ import {
 import { ReservationBadge } from '../../components/ReservationBadge'
 import { ServiceChoices } from '../../components/ServiceChoices'
 import { calendarProps } from '../../components/calendarProps'
-import { clearButtonProps } from '../../components/clearButtonProps'
+import { useClearableField } from '../../components/useClearableField'
 import { LoadError } from '../../components/LoadError'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays, servicePricesMatch } from '../../utils/quote'
@@ -140,6 +140,14 @@ function feedbackFor(error: unknown, fields: string[]): string | undefined {
     if (messages?.length) return messages.join(' ')
   }
   return undefined
+}
+
+function cancellationUnavailable({ status, picked_up_at }: CompanyReservation) {
+  if (status === 'COMPLETED') return 'Najam je završen i više se ne može otkazati.'
+  if (status === 'CANCELLED') return 'Rezervacija je već otkazana.'
+  if (status === 'REJECTED') return 'Odbijeni zahtjev nije moguće otkazati.'
+  if (picked_up_at) return 'Otkazivanje nije dostupno nakon preuzimanja.'
+  return 'Otkazivanje nije dostupno.'
 }
 
 type ReservationListProps = {
@@ -296,6 +304,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const lookupSequence = useRef(0)
   const lookupAbort = useRef<AbortController | null>(null)
   const addFormRef = useRef<HTMLDivElement>(null)
+  const periodFilterField = useClearableField<HTMLButtonElement>('Ukloni filtar razdoblja')
+  const rentalPeriodField = useClearableField<HTMLButtonElement>('Ukloni termin najma')
   const servicesLabelId = useId()
   const servicesErrorId = useId()
   const cancelReasonRef = useRef<HTMLTextAreaElement>(null)
@@ -799,18 +809,24 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       pending={listQuery.isFetching}
     />
   ) : null
-  const cancelAction = selectedReservation?.can_cancel && (
-    <Group justify="flex-end">
-      <Button
-        color="red.9"
-        variant="outline"
-        onClick={openCancelDialog}
-        disabled={!listReady || bookingPending}
-      >
-        Otkaži rezervaciju
-      </Button>
-    </Group>
-  )
+  const cancelAction =
+    selectedReservation &&
+    (selectedReservation.can_cancel ? (
+      <Group justify="flex-end">
+        <Button
+          color="red.9"
+          variant="outline"
+          onClick={openCancelDialog}
+          disabled={!listReady || bookingPending}
+        >
+          Otkaži rezervaciju
+        </Button>
+      </Group>
+    ) : (
+      <Text role="status" size="sm" c="gray.8">
+        {cancellationUnavailable(selectedReservation)}
+      </Text>
+    ))
   const listProps = { selectedId, onSelect: chooseReservation, cancelAction }
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())
   return (
@@ -890,8 +906,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           <DatePickerInput
             type="range"
             {...calendarProps('Razdoblje početka najma', mobile)}
-            clearButtonProps={clearButtonProps('Ukloni filtar razdoblja')}
-
+            {...periodFilterField}
             placeholder="Odaberite datume"
             allowSingleDateInRange
             value={[filters.start_date_from ?? null, filters.start_date_to ?? null]}
@@ -1164,8 +1179,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             <DatePickerInput
               type="range"
               {...calendarProps('Razdoblje najma', mobile)}
-              clearButtonProps={clearButtonProps('Ukloni termin najma')}
-
+              {...rentalPeriodField}
               placeholder="Odaberite datume"
               minDate={todayInZagreb()}
               closeOnChange

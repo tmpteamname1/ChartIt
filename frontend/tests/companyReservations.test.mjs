@@ -519,6 +519,21 @@ test('a reservation that cannot be cancelled has no cancellation action', async 
   await row.waitFor()
   await row.getByRole('checkbox').check()
   assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+  await page.getByText('Otkazivanje nije dostupno.').waitFor()
+})
+
+test('selection explains why a completed rental cannot be cancelled on mobile', async (t) => {
+  const { page } = await setup(t, {
+    width: 320,
+    bookings: [{ ...reservation(241, 'COMPLETED', false), picked_up_at: '2027-06-10T09:00:00Z' }],
+  })
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Odaberi', exact: true }).click()
+  const reason = page.getByText('Najam je završen i više se ne može otkazati.')
+  await reason.waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+  await page.getByRole('button', { name: 'Odabrano', exact: true }).click()
+  await reason.waitFor({ state: 'hidden' })
 })
 
 test('switching company accounts clears the add-reservation customer and company data', async (t) => {
@@ -569,6 +584,7 @@ test('a cancel conflict refreshes can_cancel, keeps its message, and does not ca
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(app.cancellationReason, 'Djelatnik je već evidentirao preuzimanje')
   assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
+  await page.getByText('Otkazivanje nije dostupno nakon preuzimanja.').waitFor()
 
   const secondRow = page.getByRole('row', { name: /#242/ })
   await secondRow.getByRole('checkbox').check()
@@ -1275,7 +1291,8 @@ test('on a narrow screen cancellation follows the selected card and the date pic
   assert.ok(calendar.x >= 0 && calendar.x + calendar.width <= 320)
   await day.click()
   await page.getByRole('button', { name: '16 lipnja 2027' }).click()
-  await dialog.getByRole('button', { name: 'Ukloni termin najma' }).click()
+  await dialog.getByRole('button', { name: 'Ukloni termin najma' }).press('Space')
+  await dialog.getByLabel('Razdoblje najma').and(page.locator(':focus')).waitFor()
   assert.equal(await dialog.getByLabel('Razdoblje najma').innerText(), 'Odaberite datume')
 })
 

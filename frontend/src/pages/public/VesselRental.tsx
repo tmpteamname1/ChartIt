@@ -230,7 +230,7 @@ export function VesselRental({
             </Alert>
           )}
           {busy.isPending ? (
-            <PageLoader />
+            !offline && <PageLoader />
           ) : busy.isError ? (
             <>
               <LoadError retry={busy.refetch} pending={busy.isFetching} />
@@ -304,7 +304,7 @@ export function VesselRental({
             </Stack>
           )}
           {services.isPending || (unresolvedServices && services.isFetching) ? (
-            <PageLoader />
+            !offline && <PageLoader />
           ) : unresolvedServices || !services.data ? null : services.data.length === 0 ? (
             <Text>Nema dodatnih usluga.</Text>
           ) : (

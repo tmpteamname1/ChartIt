@@ -32,7 +32,7 @@ import {
 } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { calendarProps } from '../../components/calendarProps'
-import { clearButtonProps } from '../../components/clearButtonProps'
+import { useClearableField } from '../../components/useClearableField'
 import { LoadError } from '../../components/LoadError'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
@@ -196,9 +196,12 @@ function HomePage() {
   const filterForm = useRef<HTMLFormElement>(null)
   // Read-only Select inputs match :focus-visible even after a pointer selection.
   const [pointerSelection, setPointerSelection] = useState(false)
-  const startField = useRef<HTMLButtonElement>(null)
+  const startField = useClearableField<HTMLButtonElement>('Ukloni datum početka')
+  const endField = useClearableField<HTMLButtonElement>('Ukloni datum završetka')
+  const portField = useClearableField<HTMLInputElement>('Poništi luku')
+  const categoryField = useClearableField<HTMLInputElement>('Poništi kategoriju')
+  const companyField = useClearableField<HTMLInputElement>('Poništi tvrtku')
   const maxPriceField = useRef<HTMLInputElement>(null)
-  const endField = useRef<HTMLButtonElement>(null)
   const filters = readFilters(searchParams)
   const ignoredPeriod =
     !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
@@ -287,16 +290,16 @@ function HomePage() {
   function selectStart(value: string | null) {
     updateFilter('start_date', value)
     if (value && (!end || end <= value)) {
-      endField.current?.focus()
-      endField.current?.click()
+      endField.ref.current?.focus()
+      endField.ref.current?.click()
     } else {
-      startField.current?.focus()
+      startField.ref.current?.focus()
     }
   }
 
   function selectEnd(value: string | null) {
     updateFilter('end_date', value)
-    endField.current?.focus()
+    endField.ref.current?.focus()
   }
 
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
@@ -308,7 +311,7 @@ function HomePage() {
         ? { start: start ? 'Odaberite današnji ili kasniji datum.' : 'Odaberite početak termina.' }
         : { end: 'Odaberite kraj termina.' }
       setDraftState({ key: searchKey, params: draftSearchParams, error })
-      const field = needsStart ? startField : endField
+      const field = needsStart ? startField.ref : endField.ref
       field.current?.focus()
       return
     }
@@ -483,8 +486,7 @@ function HomePage() {
                   <DatePickerInput
                     {...calendarProps('Termin od', mobile, !mobile)}
                     getDayAriaLabel={formatDate}
-                    ref={startField}
-                    clearButtonProps={clearButtonProps('Ukloni datum početka')}
+                    {...startField}
                     minDate={today}
                     defaultDate={today}
                     getDayProps={(date) => ({
@@ -499,8 +501,7 @@ function HomePage() {
                   <DatePickerInput
                     {...calendarProps('Termin do', mobile, !mobile)}
                     getDayAriaLabel={formatDate}
-                    ref={endField}
-                    clearButtonProps={clearButtonProps('Ukloni datum završetka')}
+                    {...endField}
                     minDate={earliestEnd}
                     defaultDate={earliestEnd}
                     getDayProps={(date) => ({
@@ -525,7 +526,7 @@ function HomePage() {
                     clearSectionMode="clear"
                     label="Polazna luka"
                     rightSectionWidth={44}
-                    clearButtonProps={clearButtonProps('Poništi luku')}
+                    {...portField}
                     placeholder={portsQuery.isPending ? 'Učitavanje luka…' : 'Sve luke'}
                     data={(portsQuery.data ?? []).map((port) => ({
                       value: String(port.id),
@@ -542,7 +543,7 @@ function HomePage() {
                     clearSectionMode="clear"
                     label="Kategorija plovila"
                     rightSectionWidth={44}
-                    clearButtonProps={clearButtonProps('Poništi kategoriju')}
+                    {...categoryField}
                     placeholder={
                       categoriesQuery.isPending ? 'Učitavanje kategorija…' : 'Sve kategorije'
                     }
@@ -563,7 +564,7 @@ function HomePage() {
                     clearSectionMode="clear"
                     label="Tvrtka"
                     rightSectionWidth={44}
-                    clearButtonProps={clearButtonProps('Poništi tvrtku')}
+                    {...companyField}
                     placeholder={companiesQuery.isPending ? 'Učitavanje tvrtki…' : 'Sve tvrtke'}
                     data={(companiesQuery.data?.results ?? []).map((company) => ({
                       value: String(company.id),

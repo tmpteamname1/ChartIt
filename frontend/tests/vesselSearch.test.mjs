@@ -1014,6 +1014,10 @@ test('clear controls in the mobile filters have names, usable targets and preser
     )
   }
   await button(p, 'Poništi luku').press('Enter')
+  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  await port.and(p.locator(':focus')).waitFor()
+  await p.keyboard.press('Tab')
+  await p.getByRole('combobox', { name: 'Kategorija plovila' }).and(p.locator(':focus')).waitFor()
   await button(p, 'Primijeni filtre').click()
   await p.waitForURL('/' + dates)
 })

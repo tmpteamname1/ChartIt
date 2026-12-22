@@ -25,7 +25,7 @@ import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalo
 import { restoreVesselPosition } from '../../utils/vesselSearch'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
-import PageLoader from '../../components/PageLoader'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
@@ -102,7 +102,9 @@ function CompanyVessels({ companyId }: { companyId: number }) {
       >
         Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
       </Anchor>
-      {isPending ? (
+      {isPending && fetchStatus === 'paused' ? (
+        <PausedLoad />
+      ) : isPending ? (
         <VesselListSkeleton count={3} />
       ) : !data ? (
         <LoadError retry={refetch} pending={isFetching} />
