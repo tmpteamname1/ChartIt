@@ -62,6 +62,7 @@ Komponentni slučajevi (CT) upućuju na automatizirane testove. Sustavski sluča
 | Automatizirani testovi klijenta | 22. 12. 2026., `916630b` | Node.js 24, Playwright, Chromium | Prošla su sva 234 testa. | [Testovi klijenta](../frontend/tests) |
 | ST-02, ST-08, ST-10 | 22. 12. 2026., lokalna grana #200 s izmjenama na osnovi `c8beba6` | Chromium, Playwright, lokalni Django i izdvojeni PostgreSQL 18 | Pretraga i dodavanje plovila prošli su na sve četiri širine. | Rezultati po širini u nastavku. |
 | ST-02, ST-03, ST-07 – ST-10 i testovi klijenta | 22. 12. 2026., `e90528a` | Windows, Node.js 26, Playwright, Chromium, lokalni Django i izdvojeni PostgreSQL 17 | Prošlo svih 239 testova klijenta i navedene provjere sučelja. | [Testovi klijenta](../frontend/tests) i dodatna provjera u nastavku. |
+| Završna provjera klijenta #200 | 22. 12. 2026., `b99cfea` | Windows, Node.js 24, Playwright, Chromium, Firefox i WebKit | Prošlo svih 248 testova klijenta. | [Testovi klijenta](../frontend/tests) i završna provjera u nastavku. |
 
 **Provjera sučelja za #200**
 
@@ -104,6 +105,14 @@ Na svakoj širini dvostruki klik na spremanje pokrenuo je jedan unos. Kod neispr
 **Ograničenja.** Smanjenje visine prikaza na 370 px samo približno prikazuje otvorenu tipkovnicu. Stvarni mobitel, Googleova prijava i proba s kolegama nisu obuhvaćeni ovim izvođenjem. Datumi u URL-u i upitu ne potvrđuju isključivanje stvarno zauzetih plovila (#156 i #178). Do integracije #170 simulacija ne potvrđuje trajnu pohranu rezervacija.
 
 Prošli su `npm run lint`, `npm run format:check`, `npm test` i `npm run build`. Vite je upozorio na paket veći od 500 kB. U zasebnom lokalnom pokretanju Django testova prošlo je 347 od 348 testova. Na Windowsu je `test_file_with_existing_name_gets_a_new_name` dobio obrnutu kosu crtu u putanji slike. U ovoj grani nema izmjena poslužiteljskog koda.
+
+**Završna provjera zajedničke grane #200 (Nikolić, do `b99cfea`)**
+
+Na zasebnom lokalnom Djangu s PostgreSQL-om 18 ponovljeni su ST-02, ST-08 i ST-10. Na 320, 375, 820 i 1280 px rezultati su odgovarali prvoj tablici po širini. Prije prvog unosa provjeren je raspored 5 + 5 + 4 različita plovila. Nakon svakog osvježavanja broj aktivnih plovila bio je redom 15, 16, 17 i 18. Cijena −1 € nije povećala broj zapisa. U dodatnoj provjeri ST-09 prvi vlasnik imao je četiri plovila, drugi nijedno. Za isti ID dobiveni su odgovori 200 i 404. Nakon uklanjanja kolačića testne sesije i simuliranog povratka na karticu otvorila se prijava bez podataka flote.
+
+- U Chromiumu su za 34 kombinacije rute i uloge provjereni naslovi i širina dokumenta na 320, 375, 767, 768, 820, 991, 992 i 1280 px. Nije bilo vodoravnog pomicanja stranice. U 39 stanja na 320 i 1280 px axe-core nije prijavio kršenja provjerenih pravila. Prikaz 640 × 360 s dvostrukom gustoćom piksela poslužio je za dodatnu provjeru niskog zaslona.
+- U sva tri preglednika ponovljen je tijek s Bonacom na 375 i 1280 px. Katalog i testna prijava koristili su lokalni API. Zahtjev sa završnim čišćenjem bio je vidljiv u istoj kartici u simuliranim rezervacijama i uz simuliranu pogrešku prognoze. U zasebnom pokusu blokirano je preuzimanje modula flote do ponovnog pokušaja. Nakon uklanjanja blokade flota se otvorila u sva tri preglednika bez osvježavanja stranice.
+- Prošli su lint, provjera formatiranja, build i 248 testova. Upozorenje za veličinu paketa ostaje. Provjera s jednim ili dvoje kolega još nije provedena. Za probu je pripremljen scenarij s Bonacom, odabirom termina i čišćenja, provjerom iznosa, slanjem zahtjeva i pronalaskom zahtjeva u istoj kartici.
 
 Testovi dodani nakon prve predaje prošli su na revizijama `85f11f6` (CT-16, 21. 11.) i `3ab46ae` (CT-17, 7. 12. 2026.). CT-17 provjerava format odgovora zajedničkog mehanizma za greške na ispitnom endpointu. [CI izvođenje 44949057087](https://github.com/tmpteamname1/ChartIt/actions/runs/44949057087), [CI izvođenje 47885015729](https://github.com/tmpteamname1/ChartIt/actions/runs/47885015729)
 
