@@ -10,6 +10,7 @@ makes sure the reservation belongs to the actor (customer) or the actor's compan
 """
 
 import logging
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
 
@@ -32,6 +33,23 @@ Status = Reservation.Status
 STAFF_ROLES = (User.Role.DJELATNIK, User.Role.VLASNIK)
 OVERLAP_CONSTRAINT = 'reservations_reservation_no_vessel_overlap'
 
+# UC-05, 2b and 2c.
+CUSTOMER_NOT_REGISTERED_ERROR = (
+    'Korisnik s tom adresom nije registriran. Osoba se prvo mora prijaviti Google računom.'
+)
+NOT_A_CUSTOMER_ERROR = 'Rezervacija se može stvoriti samo za korisnički račun.'
+
+
+@dataclass(frozen=True)
+class Quote:
+    """Price and availability of a period, calculated without saving anything."""
+
+    available: bool
+    days: int
+    daily_price: Decimal
+    services_total: Decimal
+    total: Decimal
+
 
 class ReservationRepository(Protocol):
     def get_for_update(self, reservation_id) -> Reservation:
@@ -45,6 +63,9 @@ class ReservationRepository(Protocol):
 
 
 class FleetCatalog(Protocol):
+    def get_vessel(self, vessel_id) -> Vessel | None:
+        """Return the vessel with its company, without locking it."""
+
     def get_vessel_for_update(self, vessel_id) -> Vessel | None:
         """Return the vessel with its company, locked until the end of the transaction."""
 
@@ -77,6 +98,36 @@ class ReservationService:
     def today(self):
         return timezone.localdate(self.now())  # Europe/Zagreb (TIME_ZONE)
 
+    # Previews before sending or saving (no locks, nothing is saved)
+
+    def quote(self, vessel_id, period, service_ids):
+        """The amount create_* would save now. The check on saving stays authoritative (ADR-03)."""
+        vessel = self.catalog.get_vessel(vessel_id)
+        if vessel is None or not vessel.is_active or not vessel.company.is_active:
+            raise exceptions.NotFound()
+        period.ensure_not_in_past(self.today())
+        service_ids = list(dict.fromkeys(service_ids))
+        daily_price, selected, total = domain.price_rental(
+            vessel, period, service_ids, self._find_services(service_ids)
+        )
+        return Quote(
+            available=not self.repository.has_conflict(vessel.pk, period),
+            days=period.days(),
+            daily_price=daily_price,
+            services_total=sum((item.price_at_booking for item in selected), Decimal(0)),
+            total=total,
+        )
+
+    def find_customer(self, employee, email, field='email'):
+        """The account a panel reservation can be created for; errors are put next to `field`."""
+        _require_staff(employee)
+        customer = self.customers.find_by_email(email)
+        if customer is None or not customer.is_active:
+            raise invalid(field, CUSTOMER_NOT_REGISTERED_ERROR)
+        if customer.role != User.Role.KORISNIK:
+            raise invalid(field, NOT_A_CUSTOMER_ERROR)
+        return customer
+
     # Creating reservations
 
     def create_request(
@@ -97,14 +148,7 @@ class ReservationService:
         self, employee, customer_email, vessel_id, period, number_of_people, service_ids
     ):
         """Confirmed reservation entered in the company panel for a customer (UC-05, 3a)."""
-        _require_staff(employee)
-        customer = self.customers.find_by_email(customer_email)
-        if customer is None or not customer.is_active:
-            raise invalid('customer_email', 'Ne postoji aktivan račun s tom adresom e-pošte.')
-        if customer.role != User.Role.KORISNIK:
-            raise invalid(
-                'customer_email', 'Rezervacija se može stvoriti samo za korisnički račun.'
-            )
+        customer = self.find_customer(employee, customer_email, field='customer_email')
 
         with transaction.atomic():
             reservation, selected = self._build(
@@ -145,7 +189,7 @@ class ReservationService:
             period=period,
             number_of_people=number_of_people,
             service_ids=service_ids,
-            services=self.catalog.find_services(service_ids) if service_ids else [],
+            services=self._find_services(service_ids),
             status=status,
             processed_by=processed_by,
         )
@@ -153,6 +197,9 @@ class ReservationService:
         if self.repository.has_conflict(vessel.pk, period):
             raise PeriodUnavailable()
         return reservation, selected
+
+    def _find_services(self, service_ids):
+        return self.catalog.find_services(service_ids) if service_ids else []
 
     # Status transitions (state diagram 4-5)
 
@@ -275,6 +322,9 @@ class DjangoReservationRepository:
 
 
 class DjangoFleetCatalog:
+    def get_vessel(self, vessel_id):
+        return Vessel.objects.select_related('company').filter(pk=vessel_id).first()
+
     def get_vessel_for_update(self, vessel_id):
         # of=('self',) locks only the vessel row, not the joined company.
         return (
