@@ -1,21 +1,25 @@
 from django.contrib.auth import login, logout
 from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.filters import SearchFilter
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from companies.mixins import CompanyScopedMixin
 
 from .models import User
-from .permissions import IsCompanyOwner
+from .permissions import IsCompanyOwner, IsPlatformAdmin
 from .seed import TEST_USERS
 from .serializers import (
     CompanyEmployeeCreateSerializer,
     CompanyEmployeeSerializer,
     CompanyEmployeeUpdateSerializer,
+    PlatformUserSerializer,
+    PlatformUserUpdateSerializer,
 )
 
 
@@ -79,6 +83,50 @@ def me(request):
 def logout_view(request):
     logout(request)  # flushes the session
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary='Popis korisničkih računa',
+        description=(
+            'Administrator pretražuje račune po imenu, prezimenu ili adresi e-pošte. '
+            'Popis obuhvaća sve tvrtke i može se filtrirati po ulozi i aktivnosti računa.'
+        ),
+    ),
+    partial_update=extend_schema(
+        summary='Promjena uloge ili aktivnosti korisničkog računa',
+        description=(
+            'Administrator može mijenjati ulogu samo između KORISNIK i ADMINISTRATOR. '
+            'Aktivacija i deaktivacija računa čuvaju pripadnost tvrtki. Administrator '
+            'ne može promijeniti vlastitu ulogu ni deaktivirati vlastiti račun. '
+            'Promjene vrijede od sljedećeg zahtjeva.'
+        ),
+        responses={200: PlatformUserSerializer},
+    ),
+)
+class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
+    queryset = User.objects.select_related('company').order_by('last_name', 'first_name', 'id')
+    serializer_class = PlatformUserSerializer
+    permission_classes = [IsPlatformAdmin]
+    http_method_names = ['get', 'patch', 'head', 'options']
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filterset_fields = ['role', 'is_active']
+    search_fields = ['first_name', 'last_name', 'email']
+
+    def filter_queryset(self, queryset):
+        if self.action == 'partial_update':
+            # Lock only the user, not the nullable company join. List filters do not apply.
+            return queryset.select_for_update(of=('self',))
+        return super().filter_queryset(queryset)
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
+    def get_serializer_class(self):
+        if self.action == 'partial_update':
+            return PlatformUserUpdateSerializer
+        return PlatformUserSerializer
 
 
 @extend_schema_view(

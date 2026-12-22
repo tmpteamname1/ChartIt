@@ -1,12 +1,58 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from fleet.serializers import CompanyBriefSerializer
+
 from .models import User
 
+PLATFORM_ROLES = (User.Role.KORISNIK, User.Role.ADMINISTRATOR)
+ROLE_ERROR = 'Vlasnika dodjeljuje obrazac tvrtke, a djelatnika vlasnik u panelu tvrtke.'
 EMPLOYEE_NOT_REGISTERED_ERROR = (
     'Korisnik s tom adresom nije registriran. Osoba se prvo mora prijaviti Google računom.'
 )
 EMPLOYEE_UNAVAILABLE_ERROR = 'Račun već pripada tvrtki ili je administrator.'
+
+
+class PlatformUserSerializer(serializers.ModelSerializer):
+    company = CompanyBriefSerializer(read_only=True, allow_null=True)
+
+    class Meta:
+        model = User
+        fields = ['id', 'first_name', 'last_name', 'email', 'role', 'company', 'is_active']
+        read_only_fields = fields
+
+
+class PlatformUserUpdateSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(
+        choices=PLATFORM_ROLES, error_messages={'invalid_choice': ROLE_ERROR, 'null': ROLE_ERROR}
+    )
+    is_active = serializers.BooleanField()
+
+    def validate_role(self, value):
+        if self.instance.role not in PLATFORM_ROLES:
+            raise serializers.ValidationError(ROLE_ERROR)
+        if self.instance.pk == self.context['request'].user.pk and value != self.instance.role:
+            raise serializers.ValidationError('Ne možete promijeniti vlastitu ulogu.')
+        return value
+
+    def validate_is_active(self, value):
+        if not value and self.instance.pk == self.context['request'].user.pk:
+            raise serializers.ValidationError('Ne možete deaktivirati vlastiti račun.')
+        return value
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError('Navedite ulogu ili status aktivnosti računa.')
+        return attrs
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=list(validated_data))
+        return instance
+
+    def to_representation(self, instance):
+        return PlatformUserSerializer(instance, context=self.context).data
 
 
 class CompanyEmployeeSerializer(serializers.ModelSerializer):

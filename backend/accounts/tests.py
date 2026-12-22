@@ -1193,3 +1193,220 @@ class CompanyEmployeeApiTests(APITestCase):
         self.assertIn('patch', paths['/api/company/employees/{id}/'])
         self.assertNotIn('put', paths['/api/company/employees/{id}/'])
         self.assertNotIn('delete', paths['/api/company/employees/{id}/'])
+
+
+class PlatformUserApiTests(APITestCase):
+    URL = '/api/platform/users/'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            'admin', 'admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        cls.customer = User.objects.create_user(
+            'customer', 'more@example.com', first_name='Ana', last_name='Horvat'
+        )
+        cls.inactive = User.objects.create_user(
+            'inactive', 'inactive@example.com', first_name='Ana', is_active=False
+        )
+        cls.owner = User.objects.create_user(
+            'owner',
+            'owner@example.com',
+            role=User.Role.VLASNIK,
+            first_name='Ana',
+            company=Company.objects.create(name='Tvrtka A', oib='69435151530'),
+        )
+        cls.employee = User.objects.create_user(
+            'employee',
+            'employee@example.com',
+            role=User.Role.DJELATNIK,
+            company=Company.objects.create(name='Tvrtka B', oib='12345678903'),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def patch_user(self, user, **data):
+        return self.client.patch(f'{self.URL}{user.pk}/', data, format='json')
+
+    def test_list_includes_inactive_accounts_and_multiple_companies(self):
+        response = self.client.get(self.URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 5)
+        users = {u['id']: u for u in response.data['results']}
+        self.assertFalse(users[self.inactive.pk]['is_active'])
+        self.assertEqual(
+            users[self.customer.pk],
+            {
+                'id': self.customer.pk,
+                'first_name': 'Ana',
+                'last_name': 'Horvat',
+                'email': 'more@example.com',
+                'role': 'KORISNIK',
+                'company': None,
+                'is_active': True,
+            },
+        )
+        for user in (self.owner, self.employee):
+            self.assertEqual(
+                users[user.pk]['company'],
+                {
+                    'id': user.company_id,
+                    'name': user.company.name,
+                },
+            )
+
+        page = self.client.get(self.URL, {'page_size': 2}).data
+        self.assertEqual(page['count'], 5)
+        self.assertIsNotNone(page['next'])
+        self.assertIsNone(page['previous'])
+        self.assertEqual(page['results'], response.data['results'][:2])
+
+    def test_search_and_filters_can_be_combined(self):
+        for params, expected in [
+            ({'search': 'hOrV'}, [self.customer]),
+            ({'search': 'MORE@'}, [self.customer]),
+            ({'search': 'ana'}, [self.customer, self.inactive, self.owner]),
+            ({'role': 'VLASNIK'}, [self.owner]),
+            ({'is_active': 'false'}, [self.inactive]),
+            ({'search': 'ana', 'role': 'KORISNIK', 'is_active': 'true'}, [self.customer]),
+        ]:
+            with self.subTest(params=params):
+                response = self.client.get(self.URL, params)
+                self.assertEqual(response.status_code, 200)
+                self.assertCountEqual(
+                    [u['id'] for u in response.data['results']], [u.pk for u in expected]
+                )
+
+    def test_role_changes_apply_to_an_existing_session_on_the_next_request(self):
+        session = APIClient()
+        session.force_login(self.customer)
+        self.assertEqual(session.get(self.URL).status_code, 403)
+        for role, status_code in [('ADMINISTRATOR', 200), ('KORISNIK', 403)]:
+            response = self.patch_user(self.customer, role=role)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data['role'], role)
+            self.assertEqual(session.get(self.URL).status_code, status_code)
+            self.assertEqual(session.get('/api/auth/me/').data['role'], role)
+
+    def test_company_members_lose_access_but_keep_their_role_and_company(self):
+        for user in (self.owner, self.employee):
+            with self.subTest(role=user.role):
+                session = APIClient()
+                session.force_login(user)
+                self.assertEqual(session.get('/api/auth/me/').status_code, 200)
+                response = self.patch_user(user, is_active=False)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.data['is_active'])
+                self.assertEqual(response.data['company']['id'], user.company_id)
+                self.assertIn(session.get('/api/auth/me/').status_code, (401, 403))
+                saved = User.objects.get(pk=user.pk)
+                self.assertEqual(saved.role, user.role)
+                self.assertEqual(saved.company_id, user.company_id)
+                self.assertFalse(saved.is_active)
+
+    def test_can_reactivate_and_promote_without_editing_identity_or_django_permissions(self):
+        response = self.patch_user(
+            self.inactive,
+            role='ADMINISTRATOR',
+            is_active=True,
+            first_name='Drugo',
+            last_name='Ime',
+            email='new@example.com',
+            company=self.owner.company_id,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.inactive.refresh_from_db()
+        self.assertTrue(self.inactive.is_active)
+        self.assertEqual(self.inactive.role, User.Role.ADMINISTRATOR)
+        self.assertEqual(self.inactive.first_name, 'Ana')
+        self.assertEqual(self.inactive.last_name, '')
+        self.assertEqual(self.inactive.email, 'inactive@example.com')
+        self.assertIsNone(self.inactive.company_id)
+        self.assertFalse(self.inactive.is_staff)
+        self.assertFalse(self.inactive.is_superuser)
+
+    def test_company_roles_cannot_be_assigned_or_changed_even_with_a_status_update(self):
+        for user, role in [
+            (self.customer, 'VLASNIK'),
+            (self.customer, 'DJELATNIK'),
+            (self.customer, 'UNKNOWN'),
+            (self.owner, 'KORISNIK'),
+            (self.employee, 'ADMINISTRATOR'),
+        ]:
+            with self.subTest(user=user, role=role):
+                response = self.patch_user(user, role=role, is_active=False)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.data['errors']['role'],
+                    ['Vlasnika dodjeljuje obrazac tvrtke, a djelatnika vlasnik u panelu tvrtke.'],
+                )
+                saved = User.objects.get(pk=user.pk)
+                self.assertEqual(saved.role, user.role)
+                self.assertTrue(saved.is_active)
+
+    def test_admin_cannot_demote_or_deactivate_self(self):
+        for data in [
+            {'role': 'KORISNIK'},
+            {'is_active': False},
+            {'role': 'KORISNIK', 'is_active': False},
+        ]:
+            with self.subTest(data=data):
+                response = self.patch_user(self.admin, **data)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(set(response.data['errors']), set(data))
+                self.admin.refresh_from_db()
+                self.assertTrue(self.admin.is_active)
+                self.assertEqual(self.admin.role, User.Role.ADMINISTRATOR)
+
+    def test_empty_or_invalid_patch_does_not_change_role(self):
+        for data in [
+            {},
+            {'email': 'new@example.com'},
+            {'role': 'ADMINISTRATOR', 'is_active': None},
+        ]:
+            with self.subTest(data=data):
+                response = self.patch_user(self.customer, **data)
+                self.assertEqual(response.status_code, 400)
+                self.customer.refresh_from_db()
+                self.assertEqual(self.customer.role, User.Role.KORISNIK)
+                self.assertEqual(self.customer.email, 'more@example.com')
+
+    def test_patch_requires_csrf_token(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        url = f'{self.URL}{self.customer.pk}/'
+        data = {'role': 'ADMINISTRATOR'}
+        self.assertEqual(client.patch(url, data, format='json').status_code, 403)
+        client.get('/api/auth/me/')
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
+        response = client.patch(url, data, format='json', HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 200)
+
+    def test_both_endpoints_require_platform_admin(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+        self.assertEqual(self.patch_user(self.admin, is_active=False).status_code, 401)
+        for user in (self.customer, self.owner, self.employee):
+            with self.subTest(role=user.role):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(self.URL).status_code, 403)
+                self.assertEqual(self.patch_user(self.admin, is_active=False).status_code, 403)
+
+    def test_no_create_replace_or_delete_and_missing_user_returns_404(self):
+        self.assertEqual(self.client.post(self.URL, {}).status_code, 405)
+        url = f'{self.URL}{self.customer.pk}/'
+        self.assertEqual(self.client.put(url, {}).status_code, 405)
+        self.assertEqual(self.client.delete(url).status_code, 405)
+        self.assertEqual(self.client.patch(f'{self.URL}0/', {'is_active': False}).status_code, 404)
+
+    def test_schema_describes_filters_and_patch(self):
+        response = self.client.get(
+            '/api/schema/', headers={'Accept': 'application/vnd.oai.openapi+json'}
+        )
+        paths = json.loads(response.content)['paths']
+        params = paths[self.URL]['get']['parameters']
+        self.assertTrue({'search', 'role', 'is_active'} <= {p['name'] for p in params})
+        self.assertEqual(set(paths[self.URL + '{id}/']), {'patch'})
