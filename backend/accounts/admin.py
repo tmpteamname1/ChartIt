@@ -7,7 +7,7 @@ from .models import User
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
     fieldsets = BaseUserAdmin.fieldsets + (
-        ('Uloga', {'fields': ('role',)}),
+        ('Uloga', {'fields': ('role', 'deactivated_by_admin')}),
         ('Tvrtka', {'fields': ('company',)}),
     )
 
@@ -25,6 +25,13 @@ class UserAdmin(BaseUserAdmin):
         'is_active',
     )
 
-    list_filter = ('role', 'company', 'is_active', 'is_staff', 'is_superuser')
+    list_filter = (
+        'role',
+        'company',
+        'is_active',
+        'deactivated_by_admin',
+        'is_staff',
+        'is_superuser',
+    )
 
     list_select_related = ('company',)

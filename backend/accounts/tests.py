@@ -1,5 +1,6 @@
 import importlib
 import json
+import threading
 from datetime import date, timedelta
 from decimal import Decimal
 from io import StringIO
@@ -17,7 +18,7 @@ from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, transaction
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import clear_url_caches, include, path
 from rest_framework import generics, views
@@ -34,10 +35,14 @@ from .adapters import SocialAccountAdapter
 from .permissions import IsCompanyEmployee, IsCompanyOwner, IsPlatformAdmin
 from .seed import TEST_USERS
 from .serializers import (
+    ACTIVE_RESERVATIONS_ROLE_ERROR,
+    ADMIN_DEACTIVATED_EMPLOYEE_ERROR,
     EMPLOYEE_NOT_REGISTERED_ERROR,
     EMPLOYEE_UNAVAILABLE_ERROR,
+    LAST_ADMIN_ERROR,
     CompanyEmployeeSerializer,
     CompanyEmployeeUpdateSerializer,
+    PlatformUserUpdateSerializer,
 )
 
 User = get_user_model()
@@ -1193,3 +1198,466 @@ class CompanyEmployeeApiTests(APITestCase):
         self.assertIn('patch', paths['/api/company/employees/{id}/'])
         self.assertNotIn('put', paths['/api/company/employees/{id}/'])
         self.assertNotIn('delete', paths['/api/company/employees/{id}/'])
+
+
+class PlatformUserApiTests(APITestCase):
+    URL = '/api/platform/users/'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = User.objects.create_user(
+            'admin', 'admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        cls.customer = User.objects.create_user(
+            'customer', 'more@example.com', first_name='Ana', last_name='Horvat'
+        )
+        cls.inactive = User.objects.create_user(
+            'inactive', 'inactive@example.com', first_name='Ana', is_active=False
+        )
+        cls.owner = User.objects.create_user(
+            'owner',
+            'owner@example.com',
+            role=User.Role.VLASNIK,
+            first_name='Ana',
+            company=Company.objects.create(name='Tvrtka A', oib='69435151530'),
+        )
+        cls.employee = User.objects.create_user(
+            'employee',
+            'employee@example.com',
+            role=User.Role.DJELATNIK,
+            company=Company.objects.create(name='Tvrtka B', oib='12345678903'),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def patch_user(self, user, **data):
+        return self.client.patch(f'{self.URL}{user.pk}/', data, format='json')
+
+    def test_list_includes_inactive_accounts_and_multiple_companies(self):
+        response = self.client.get(self.URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 5)
+        users = {u['id']: u for u in response.data['results']}
+        self.assertFalse(users[self.inactive.pk]['is_active'])
+        self.assertEqual(
+            users[self.customer.pk],
+            {
+                'id': self.customer.pk,
+                'first_name': 'Ana',
+                'last_name': 'Horvat',
+                'email': 'more@example.com',
+                'role': 'KORISNIK',
+                'company': None,
+                'is_active': True,
+            },
+        )
+        for user in (self.owner, self.employee):
+            self.assertEqual(
+                users[user.pk]['company'],
+                {
+                    'id': user.company_id,
+                    'name': user.company.name,
+                },
+            )
+
+        page = self.client.get(self.URL, {'page_size': 2}).data
+        self.assertEqual(page['count'], 5)
+        self.assertIsNotNone(page['next'])
+        self.assertIsNone(page['previous'])
+        self.assertEqual(page['results'], response.data['results'][:2])
+
+    def test_search_and_filters_can_be_combined(self):
+        for params, expected in [
+            ({'search': 'hOrV'}, [self.customer]),
+            ({'search': 'MORE@'}, [self.customer]),
+            ({'search': 'ana'}, [self.customer, self.inactive, self.owner]),
+            ({'role': 'VLASNIK'}, [self.owner]),
+            ({'is_active': 'false'}, [self.inactive]),
+            ({'search': 'ana', 'role': 'KORISNIK', 'is_active': 'true'}, [self.customer]),
+        ]:
+            with self.subTest(params=params):
+                response = self.client.get(self.URL, params)
+                self.assertEqual(response.status_code, 200)
+                self.assertCountEqual(
+                    [u['id'] for u in response.data['results']], [u.pk for u in expected]
+                )
+
+    def test_role_changes_apply_to_an_existing_session_on_the_next_request(self):
+        session = APIClient()
+        session.force_login(self.customer)
+        self.assertEqual(session.get(self.URL).status_code, 403)
+        for role, status_code in [('ADMINISTRATOR', 200), ('KORISNIK', 403)]:
+            response = self.patch_user(self.customer, role=role)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data['role'], role)
+            self.assertEqual(session.get(self.URL).status_code, status_code)
+            self.assertEqual(session.get('/api/auth/me/').data['role'], role)
+
+    def test_company_members_lose_access_but_keep_their_role_and_company(self):
+        for user in (self.owner, self.employee):
+            with self.subTest(role=user.role):
+                session = APIClient()
+                session.force_login(user)
+                self.assertEqual(session.get('/api/auth/me/').status_code, 200)
+                response = self.patch_user(user, is_active=False)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.data['is_active'])
+                self.assertEqual(response.data['company']['id'], user.company_id)
+                self.assertIn(session.get('/api/auth/me/').status_code, (401, 403))
+                saved = User.objects.get(pk=user.pk)
+                self.assertEqual(saved.role, user.role)
+                self.assertEqual(saved.company_id, user.company_id)
+                self.assertFalse(saved.is_active)
+
+    def test_can_reactivate_and_promote_without_editing_identity_or_django_permissions(self):
+        response = self.patch_user(
+            self.inactive,
+            role='ADMINISTRATOR',
+            is_active=True,
+            first_name='Drugo',
+            last_name='Ime',
+            email='new@example.com',
+            company=self.owner.company_id,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.inactive.refresh_from_db()
+        self.assertTrue(self.inactive.is_active)
+        self.assertEqual(self.inactive.role, User.Role.ADMINISTRATOR)
+        self.assertEqual(self.inactive.first_name, 'Ana')
+        self.assertEqual(self.inactive.last_name, '')
+        self.assertEqual(self.inactive.email, 'inactive@example.com')
+        self.assertIsNone(self.inactive.company_id)
+        self.assertFalse(self.inactive.is_staff)
+        self.assertFalse(self.inactive.is_superuser)
+
+    def test_company_roles_cannot_be_assigned_or_changed_even_with_a_status_update(self):
+        for user, role in [
+            (self.customer, 'VLASNIK'),
+            (self.customer, 'DJELATNIK'),
+            (self.customer, 'UNKNOWN'),
+            (self.owner, 'KORISNIK'),
+            (self.employee, 'ADMINISTRATOR'),
+        ]:
+            with self.subTest(user=user, role=role):
+                response = self.patch_user(user, role=role, is_active=False)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.data['errors']['role'],
+                    ['Vlasnika dodjeljuje obrazac tvrtke, a djelatnika vlasnik u panelu tvrtke.'],
+                )
+                saved = User.objects.get(pk=user.pk)
+                self.assertEqual(saved.role, user.role)
+                self.assertTrue(saved.is_active)
+
+    def test_admin_cannot_demote_or_deactivate_self(self):
+        for data in [
+            {'role': 'KORISNIK'},
+            {'is_active': False},
+            {'role': 'KORISNIK', 'is_active': False},
+        ]:
+            with self.subTest(data=data):
+                response = self.patch_user(self.admin, **data)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(set(response.data['errors']), set(data))
+                self.admin.refresh_from_db()
+                self.assertTrue(self.admin.is_active)
+                self.assertEqual(self.admin.role, User.Role.ADMINISTRATOR)
+
+    def test_empty_or_invalid_patch_does_not_change_role(self):
+        for data in [
+            {},
+            {'email': 'new@example.com'},
+            {'role': 'ADMINISTRATOR', 'is_active': None},
+        ]:
+            with self.subTest(data=data):
+                response = self.patch_user(self.customer, **data)
+                self.assertEqual(response.status_code, 400)
+                self.customer.refresh_from_db()
+                self.assertEqual(self.customer.role, User.Role.KORISNIK)
+                self.assertEqual(self.customer.email, 'more@example.com')
+
+    def test_patch_requires_csrf_token(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        url = f'{self.URL}{self.customer.pk}/'
+        data = {'role': 'ADMINISTRATOR'}
+        self.assertEqual(client.patch(url, data, format='json').status_code, 403)
+        client.get('/api/auth/me/')
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
+        response = client.patch(url, data, format='json', HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 200)
+
+    def test_both_endpoints_require_platform_admin(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+        self.assertEqual(self.patch_user(self.admin, is_active=False).status_code, 401)
+        for user in (self.customer, self.owner, self.employee):
+            with self.subTest(role=user.role):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(self.URL).status_code, 403)
+                self.assertEqual(self.patch_user(self.admin, is_active=False).status_code, 403)
+
+    def test_no_create_replace_or_delete_and_missing_user_returns_404(self):
+        self.assertEqual(self.client.post(self.URL, {}).status_code, 405)
+        url = f'{self.URL}{self.customer.pk}/'
+        self.assertEqual(self.client.put(url, {}).status_code, 405)
+        self.assertEqual(self.client.delete(url).status_code, 405)
+        self.assertEqual(self.client.patch(f'{self.URL}0/', {'is_active': False}).status_code, 404)
+
+    def test_schema_describes_filters_and_patch(self):
+        response = self.client.get(
+            '/api/schema/', headers={'Accept': 'application/vnd.oai.openapi+json'}
+        )
+        paths = json.loads(response.content)['paths']
+        params = paths[self.URL]['get']['parameters']
+        self.assertTrue({'search', 'role', 'is_active'} <= {p['name'] for p in params})
+        self.assertEqual(set(paths[self.URL + '{id}/']), {'patch'})
+
+    def _create_reservation(self, customer, status):
+        category, _ = Category.objects.get_or_create(name='Jedrilica')
+        port, _ = Port.objects.get_or_create(
+            name='Split',
+            defaults={'latitude': Decimal('43.508133'), 'longitude': Decimal('16.440193')},
+        )
+        vessel, _ = Vessel.objects.get_or_create(
+            company=self.owner.company,
+            name='Maestral',
+            defaults={
+                'category': category,
+                'home_port': port,
+                'length_m': Decimal('11.00'),
+                'max_people': 6,
+                'cabins': 2,
+                'year_built': 2021,
+                'daily_price': Decimal('150.00'),
+            },
+        )
+        offset = Reservation.objects.count() * 10 + 5
+        start = date.today() + timedelta(days=offset)
+        return Reservation.objects.create(
+            customer=customer,
+            vessel=vessel,
+            pickup_port=port,
+            start_date=start,
+            end_date=start + timedelta(days=2),
+            number_of_people=2,
+            status=status,
+            daily_price=Decimal('150.00'),
+            total_price=Decimal('300.00'),
+        )
+
+    def test_admin_deactivation_cannot_be_overridden_by_company_owner(self):
+        owner_client = APIClient()
+        owner_client.force_login(self.owner)
+        company_employee = User.objects.create_user(
+            'company_emp',
+            'company-emp@example.com',
+            role=User.Role.DJELATNIK,
+            company=self.owner.company,
+            first_name='Staro',
+        )
+        employee_url = f'/api/company/employees/{company_employee.pk}/'
+
+        admin_deactivate = self.patch_user(company_employee, is_active=False)
+        self.assertEqual(admin_deactivate.status_code, 200)
+        company_employee.refresh_from_db()
+        self.assertFalse(company_employee.is_active)
+        self.assertTrue(company_employee.deactivated_by_admin)
+
+        for payload in ({'is_active': True}, {'first_name': 'Novo', 'is_active': True}):
+            with self.subTest(payload=payload):
+                blocked = owner_client.patch(employee_url, payload, format='json')
+                self.assertEqual(blocked.status_code, 400)
+                self.assertEqual(
+                    blocked.data['errors']['is_active'], [ADMIN_DEACTIVATED_EMPLOYEE_ERROR]
+                )
+                company_employee.refresh_from_db()
+                self.assertFalse(company_employee.is_active)
+                self.assertEqual(company_employee.first_name, 'Staro')
+                self.assertTrue(company_employee.deactivated_by_admin)
+
+        rename = owner_client.patch(employee_url, {'first_name': 'Novo'}, format='json')
+        self.assertEqual(rename.status_code, 200)
+        company_employee.refresh_from_db()
+        self.assertEqual(company_employee.first_name, 'Novo')
+        self.assertFalse(company_employee.is_active)
+        self.assertTrue(company_employee.deactivated_by_admin)
+
+        admin_reactivate = self.patch_user(company_employee, is_active=True)
+        self.assertEqual(admin_reactivate.status_code, 200)
+        company_employee.refresh_from_db()
+        self.assertTrue(company_employee.is_active)
+        self.assertFalse(company_employee.deactivated_by_admin)
+
+        owner_deactivate = owner_client.patch(employee_url, {'is_active': False}, format='json')
+        self.assertEqual(owner_deactivate.status_code, 200)
+        owner_reactivate = owner_client.patch(employee_url, {'is_active': True}, format='json')
+        self.assertEqual(owner_reactivate.status_code, 200)
+
+        owner_client.patch(employee_url, {'is_active': False}, format='json')
+        admin_confirm_deactivation = self.patch_user(company_employee, is_active=False)
+        self.assertEqual(admin_confirm_deactivation.status_code, 200)
+        company_employee.refresh_from_db()
+        self.assertTrue(company_employee.deactivated_by_admin)
+        blocked_again = owner_client.patch(employee_url, {'is_active': True}, format='json')
+        self.assertEqual(blocked_again.status_code, 400)
+        self.assertEqual(
+            blocked_again.data['errors']['is_active'], [ADMIN_DEACTIVATED_EMPLOYEE_ERROR]
+        )
+
+        final_reactivate = self.patch_user(company_employee, is_active=True)
+        self.assertEqual(final_reactivate.status_code, 200)
+        company_employee.refresh_from_db()
+        self.assertTrue(company_employee.is_active)
+        self.assertFalse(company_employee.deactivated_by_admin)
+
+    def test_patch_locks_active_admins_and_target_row(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.patch_user(self.customer, is_active=False)
+        self.assertEqual(response.status_code, 200)
+        sql_statements = [query['sql'] for query in queries]
+        self.assertTrue(any('FOR UPDATE' in sql for sql in sql_statements))
+        self.assertTrue(any('FOR UPDATE OF "accounts_user"' in sql for sql in sql_statements))
+
+    def test_last_active_admin_cannot_be_demoted_or_deactivated(self):
+        other_user = User.objects.create_user('other_actor', 'other-actor@example.com')
+        request = RequestFactory().patch(f'{self.URL}{self.admin.pk}/')
+        request.user = other_user
+
+        demote = PlatformUserUpdateSerializer(
+            self.admin,
+            data={'role': User.Role.KORISNIK},
+            partial=True,
+            context={'request': request},
+        )
+        self.assertFalse(demote.is_valid())
+        self.assertEqual(demote.errors['role'], [LAST_ADMIN_ERROR])
+
+        deactivate = PlatformUserUpdateSerializer(
+            self.admin,
+            data={'is_active': False},
+            partial=True,
+            context={'request': request},
+        )
+        self.assertFalse(deactivate.is_valid())
+        self.assertEqual(deactivate.errors['is_active'], [LAST_ADMIN_ERROR])
+
+    def test_inactive_admin_can_be_demoted_and_second_active_admin_allows_change(self):
+        inactive_admin = User.objects.create_user(
+            'inactive_admin',
+            'inactive-admin@example.com',
+            role=User.Role.ADMINISTRATOR,
+            is_active=False,
+        )
+        demote_inactive = self.patch_user(inactive_admin, role=User.Role.KORISNIK)
+        self.assertEqual(demote_inactive.status_code, 200)
+        self.assertEqual(demote_inactive.data['role'], User.Role.KORISNIK)
+
+        second_admin = User.objects.create_user(
+            'second_admin', 'second-admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        demote_second = self.patch_user(second_admin, role=User.Role.KORISNIK)
+        self.assertEqual(demote_second.status_code, 200)
+        self.assertEqual(demote_second.data['role'], User.Role.KORISNIK)
+
+        third_admin = User.objects.create_user(
+            'third_admin', 'third-admin@example.com', role=User.Role.ADMINISTRATOR
+        )
+        deactivate_third = self.patch_user(third_admin, is_active=False)
+        self.assertEqual(deactivate_third.status_code, 200)
+        self.assertFalse(deactivate_third.data['is_active'])
+
+    def test_customer_with_active_reservations_cannot_become_admin(self):
+        for status in (Reservation.Status.REQUESTED, Reservation.Status.CONFIRMED):
+            with self.subTest(status=status):
+                customer = User.objects.create_user(
+                    f'cust_{status.lower()}', f'cust-{status.lower()}@example.com'
+                )
+                self._create_reservation(customer, status)
+                response = self.patch_user(customer, role=User.Role.ADMINISTRATOR)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data['errors']['role'], [ACTIVE_RESERVATIONS_ROLE_ERROR])
+                customer.refresh_from_db()
+                self.assertEqual(customer.role, User.Role.KORISNIK)
+
+                if status == Reservation.Status.REQUESTED:
+                    deactivated = self.patch_user(customer, is_active=False)
+                    self.assertEqual(deactivated.status_code, 200)
+                    customer.refresh_from_db()
+                    self.assertFalse(customer.is_active)
+
+    def test_customer_with_only_finished_reservations_can_become_admin(self):
+        customer = User.objects.create_user('cust_done', 'cust-done@example.com')
+        for status in (
+            Reservation.Status.REJECTED,
+            Reservation.Status.CANCELLED,
+            Reservation.Status.COMPLETED,
+        ):
+            self._create_reservation(customer, status)
+        response = self.patch_user(customer, role=User.Role.ADMINISTRATOR)
+        self.assertEqual(response.status_code, 200)
+        customer.refresh_from_db()
+        self.assertEqual(customer.role, User.Role.ADMINISTRATOR)
+
+
+class PlatformUserConcurrentAdminTests(TransactionTestCase):
+    URL = '/api/platform/users/'
+
+    def setUp(self):
+        self.admin_1 = User.objects.create_user(
+            'admin_1', 'admin1@example.com', role=User.Role.ADMINISTRATOR
+        )
+        self.admin_2 = User.objects.create_user(
+            'admin_2', 'admin2@example.com', role=User.Role.ADMINISTRATOR
+        )
+
+    def _run_concurrent_patch(self, payload):
+        client_1 = APIClient()
+        client_2 = APIClient()
+        client_1.force_login(self.admin_1)
+        client_2.force_login(self.admin_2)
+        barrier = threading.Barrier(2)
+        results = []
+
+        def send(client, target):
+            try:
+                barrier.wait()
+                response = client.patch(f'{self.URL}{target.pk}/', payload, format='json')
+                results.append(response.status_code)
+            except Exception as exc:  # noqa: BLE001 - reported in assertion
+                results.append(repr(exc))
+            finally:
+                connection.close()
+
+        threads = [
+            threading.Thread(target=send, args=(client_1, self.admin_2)),
+            threading.Thread(target=send, args=(client_2, self.admin_1)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        return results
+
+    def test_concurrent_mutual_demotion_keeps_one_active_admin(self):
+        results = self._run_concurrent_patch({'role': User.Role.KORISNIK})
+        self.assertEqual(results.count(200), 1, results)
+        other_status = [code for code in results if code != 200]
+        self.assertEqual(len(other_status), 1, results)
+        self.assertIn(other_status[0], (401, 403), results)
+        self.assertEqual(
+            User.objects.filter(role=User.Role.ADMINISTRATOR, is_active=True).count(), 1
+        )
+
+    def test_concurrent_mutual_deactivation_keeps_one_active_admin(self):
+        results = self._run_concurrent_patch({'is_active': False})
+        self.assertEqual(results.count(200), 1, results)
+        other_status = [code for code in results if code != 200]
+        self.assertEqual(len(other_status), 1, results)
+        self.assertIn(other_status[0], (401, 403), results)
+        self.assertEqual(
+            User.objects.filter(role=User.Role.ADMINISTRATOR, is_active=True).count(), 1
+        )

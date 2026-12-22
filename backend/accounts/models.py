@@ -19,6 +19,10 @@ class User(AbstractUser):
     # Unique because OAuth accounts are linked to users by e-mail.
     email = models.EmailField(unique=True)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.KORISNIK)
+    deactivated_by_admin = models.BooleanField(
+        default=False,
+        verbose_name='deaktivirao administrator',
+    )
 
     # Customers and platform administrators have no company; staff and owners belong to one.
     # PROTECT: companies are deactivated, not deleted (4.6).

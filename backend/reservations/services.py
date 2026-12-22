@@ -49,7 +49,7 @@ class FleetCatalog(Protocol):
         """Return the vessel with its company, locked until the end of the transaction."""
 
     def find_services(self, service_ids) -> list[Service]:
-        """Return the existing services among the ids, of any company and state."""
+        """Return the existing services among the ids, of any company and state, locked until commit."""
 
 
 class CustomerDirectory(Protocol):
@@ -285,7 +285,9 @@ class DjangoFleetCatalog:
         )
 
     def find_services(self, service_ids):
-        return list(Service.objects.filter(pk__in=service_ids))
+        # Lock in deterministic pk order to serialize against concurrent service deactivation
+        # or price changes without deadlocking concurrent bookings.
+        return list(Service.objects.select_for_update().filter(pk__in=service_ids).order_by('pk'))
 
 
 class DjangoCustomerDirectory:

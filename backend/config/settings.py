@@ -253,6 +253,10 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'REST API platforme za najam plovila. Konvencije su opisane u poglavlju 4.9 dokumentacije.',
     'VERSION': '0.1.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'ENUM_NAME_OVERRIDES': {
+        'RoleEnum': 'accounts.models.User.Role',
+        'EditableRoleEnum': 'accounts.serializers.PLATFORM_ROLES',
+    },
 }
 
 # Google login (django-allauth headless, ADR-06). Docs chapter 6, "Google OAuth prijava".
