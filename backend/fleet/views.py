@@ -1,11 +1,14 @@
+from django.db import transaction
+from django.db.models import Count, ProtectedError
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import mixins, viewsets
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from rest_framework import mixins, status, viewsets
 from rest_framework.filters import SearchFilter
 from rest_framework.permissions import AllowAny
 
-from accounts.permissions import IsCompanyOwner
+from accounts.permissions import IsCompanyOwner, IsPlatformAdmin
 from companies.mixins import CompanyScopedMixin
+from config.api import DomainError
 
 from .filters import StableOrderingFilter, VesselFilter
 from .models import Category, Port, Vessel
@@ -14,6 +17,8 @@ from .serializers import (
     CompanyVesselCreateSerializer,
     CompanyVesselSerializer,
     CompanyVesselUpdateSerializer,
+    PlatformCategorySerializer,
+    PlatformPortSerializer,
     PortSerializer,
     VesselDetailSerializer,
     VesselListSerializer,
@@ -40,6 +45,73 @@ class PortViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = PortSerializer
     permission_classes = [AllowAny]
     pagination_class = None
+
+
+class PlatformCatalogViewSet(viewsets.ModelViewSet):
+    """Zajednički šifrarnik svih tvrtki. Dostupno samo administratoru platforme."""
+
+    permission_classes = [IsPlatformAdmin]
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+    pagination_class = None
+    filter_backends = []
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ('partial_update', 'destroy'):
+            # Serialize edits and deletion, including Django's PROTECT check.
+            return queryset.select_for_update()
+        return queryset.annotate(vessel_count=Count('vessels')).order_by('name')
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
+    @transaction.atomic
+    @extend_schema(
+        responses={
+            204: None,
+            400: OpenApiResponse(
+                description='Zapis koristi barem jedno plovilo. Razlog je u `detail`.'
+            ),
+        },
+    )
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError as exc:
+            count = len(exc.protected_objects)
+            noun = 'plovilo' if count % 10 == 1 and count % 100 != 11 else 'plovila'
+            raise DomainError(
+                f'{self.object_label} koristi {count} {noun} pa se ne može obrisati.',
+                'invalid',
+                status_code=status.HTTP_400_BAD_REQUEST,
+            ) from exc
+
+
+@extend_schema_view(
+    list=extend_schema(summary='Popis kategorija s brojem plovila'),
+    retrieve=extend_schema(summary='Detalji kategorije s brojem plovila'),
+    create=extend_schema(summary='Dodavanje kategorije plovila'),
+    partial_update=extend_schema(summary='Izmjena naziva kategorije plovila'),
+    destroy=extend_schema(summary='Brisanje nekorištene kategorije plovila'),
+)
+class PlatformCategoryViewSet(PlatformCatalogViewSet):
+    queryset = Category.objects.all()
+    serializer_class = PlatformCategorySerializer
+    object_label = 'Kategoriju'
+
+
+@extend_schema_view(
+    list=extend_schema(summary='Popis luka s brojem plovila'),
+    retrieve=extend_schema(summary='Detalji luke s brojem plovila'),
+    create=extend_schema(summary='Dodavanje luke'),
+    partial_update=extend_schema(summary='Izmjena naziva ili koordinata luke'),
+    destroy=extend_schema(summary='Brisanje nekorištene luke'),
+)
+class PlatformPortViewSet(PlatformCatalogViewSet):
+    queryset = Port.objects.all()
+    serializer_class = PlatformPortSerializer
+    object_label = 'Luku'
 
 
 @extend_schema_view(
