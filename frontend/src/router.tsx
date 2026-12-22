@@ -1,7 +1,8 @@
-import type { ReactElement } from 'react'
+import { Suspense, type ReactElement } from 'react'
 import { createBrowserRouter, Navigate } from 'react-router'
 import RequireRole from './auth/RequireRole'
 import { COMPANY_ROLES } from './auth/roles'
+import PageLoader from './components/PageLoader'
 import AppLayout from './layouts/AppLayout'
 import PageTitle, { CatalogTitle } from './layouts/PageTitle'
 import { ADMIN_NAV, COMPANY_NAV } from './layouts/navigation'
@@ -12,15 +13,17 @@ import PortsPage from './pages/admin/PortsPage'
 import UsersPage from './pages/admin/UsersPage'
 import CompanyProfilePage from './pages/company/CompanyProfilePage'
 import CompanyReservationDetailsPage from './pages/company/CompanyReservationDetailsPage'
-import CompanyReservationsPage from './pages/company/CompanyReservationsPage'
 import EmployeesPage from './pages/company/EmployeesPage'
-import FleetRoute from './pages/company/FleetRoute'
-import RequestsPage from './pages/company/RequestsPage'
+import {
+  CompanyReservationsPage,
+  FleetRoute,
+  RequestsPage,
+  VesselFormPage,
+} from './pages/company/lazyPages'
 import SchedulePage from './pages/company/SchedulePage'
 import ServicesPage from './pages/company/ServicesPage'
 import StatisticsPage from './pages/company/StatisticsPage'
 import UnavailabilityPage from './pages/company/UnavailabilityPage'
-import VesselFormPage from './pages/company/VesselFormPage'
 import NotFoundPage from './pages/errors/NotFoundPage'
 import RouteErrorPage from './pages/errors/RouteErrorPage'
 import CompanyPage from './pages/public/CompanyPage'
@@ -36,7 +39,7 @@ function page(title: string | ReactElement, element: ReactElement) {
   return (
     <>
       {typeof title === 'string' ? <PageTitle title={title} /> : title}
-      {element}
+      <Suspense fallback={<PageLoader />}>{element}</Suspense>
     </>
   )
 }

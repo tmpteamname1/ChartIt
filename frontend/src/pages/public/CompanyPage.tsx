@@ -22,6 +22,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useRef } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
+import { restoreVesselPosition } from '../../utils/vesselSearch'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
@@ -61,11 +62,11 @@ function CompanyVessels({ companyId }: { companyId: number }) {
           .closest('section')
           ?.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
       : null
-    const target = link ?? heading
-    target.focus({ preventScroll: true })
-    if (link && position.top >= 80 && position.top < window.innerHeight - link.offsetHeight) {
-      window.scrollBy(0, link.getBoundingClientRect().top - position.top)
-    } else target.scrollIntoView({ block: link ? 'center' : 'start' })
+    if (link) restoreVesselPosition(link, position.top)
+    else {
+      heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: 'start' })
+    }
   }, [key, position, isPending, fetchStatus])
 
   // A bookmarked page may no longer exist after vessels are deactivated.

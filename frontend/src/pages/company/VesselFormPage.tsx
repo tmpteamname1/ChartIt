@@ -23,6 +23,7 @@ import { useNavigate, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { catalogKeys, getCategories, getPorts } from '../../api/catalog'
 import { companyKeys, createVessel, type VesselCreate } from '../../api/company'
+import { UnavailablePage } from '../../components/UnavailablePage'
 import { LoadError } from '../../components/LoadError'
 import styles from './Fleet.module.css'
 
@@ -367,7 +368,7 @@ function NewVesselForm() {
 
 function VesselFormPage() {
   const { id } = useParams()
-  return id ? <Title order={1}>Plovilo</Title> : <NewVesselForm />
+  return id ? <UnavailablePage title="Plovilo" back="fleet" /> : <NewVesselForm />
 }
 
 export default VesselFormPage

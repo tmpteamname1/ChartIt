@@ -156,11 +156,13 @@
     display: flex;
     width: 100%;
     padding: 0 8px;
+    gap: 4px;
+    font-size: var(--mantine-font-size-sm);
     align-items: center;
     border-bottom: 1px solid var(--mantine-color-default-border);
   }
   .day span:last-child {
     margin-left: auto;
-    font-size: var(--mantine-font-size-sm);
+    text-align: right;
   }
 }

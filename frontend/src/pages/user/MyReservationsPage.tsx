@@ -29,7 +29,7 @@ import {
 import PageLoader from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { LoadError } from '../../components/LoadError'
-import { ReservationBadge } from './ReservationBadge'
+import { ReservationBadge } from '../../components/ReservationBadge'
 
 const statuses = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
   value,

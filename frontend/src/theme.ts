@@ -5,6 +5,7 @@ import {
   Card,
   Input,
   Modal,
+  NumberInput,
   Pagination,
   Skeleton,
   Table,
@@ -60,10 +61,18 @@ export const theme = createTheme({
   components: {
     AppShell: AppShell.extend({ styles: { main: { backgroundColor: 'var(--chartit-canvas)' } } }),
     Button: Button.extend({ defaultProps: { mih: 44 } }),
+    NumberInput: NumberInput.extend({ defaultProps: { hideControls: true } }),
     Input: Input.extend({ styles: { input: { minHeight: 44 } } }),
     Card: Card.extend({ defaultProps: { radius: 'md', withBorder: true, shadow: 'xs' } }),
     Table: Table.extend({ defaultProps: { horizontalSpacing: 'sm', verticalSpacing: 'sm' } }),
-    Modal: Modal.extend({ defaultProps: { radius: 'md', shadow: 'md', centered: true } }),
+    Modal: Modal.extend({
+      defaultProps: {
+        radius: 'md',
+        shadow: 'md',
+        centered: true,
+        attributes: { header: { role: 'presentation' } },
+      },
+    }),
     Skeleton: Skeleton.extend({ classNames: { root: styles.skeleton } }),
     Pagination: Pagination.extend({
       defaultProps: {
@@ -78,6 +87,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
   variables: {},
   light: {
     '--chartit-canvas': '#f5f8fb',
+    '--mantine-color-error': 'var(--mantine-color-red-9)',
     '--mantine-color-text': '#132e43',
     '--mantine-color-dimmed': '#4d6173',
     '--mantine-color-placeholder': '#586c7e',

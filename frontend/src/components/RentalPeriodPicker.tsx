@@ -179,9 +179,9 @@ export function RentalPeriodPicker({
               data-busy={!outside && occupied && !returnOnly && !activeSelection}
               onClick={() => select(date)}
             >
-              {i + 1}
+              {narrow ? formatDate(date) : i + 1}
               {!narrow && returnOnly && <IconArrowBackUp size={16} stroke={2.25} aria-hidden />}
-              <span>. {first.getUTCMonth() + 1}.</span>
+              {narrow && ' · '}
               <span>{status}</span>
             </UnstyledButton>
           )

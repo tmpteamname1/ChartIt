@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { type MyReservation, type Quote, type VesselService } from '../../api/reservations'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalAmount, rentalDays } from '../../utils/quote'
-import { ReservationBadge } from './ReservationBadge'
+import { ReservationBadge } from '../../components/ReservationBadge'
 import styles from './ReservationRequestPage.module.css'
 
 export function PriceBreakdown({

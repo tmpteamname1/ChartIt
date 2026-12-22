@@ -50,6 +50,8 @@ for (const [role, path, header, side] of [
       .getByRole('link', { name: 'Pretraga' })
       .waitFor({ state: 'detached' })
     await menu(page).waitFor({ state: 'hidden' })
+    if (role)
+      await page.getByRole('button', { name: /Izbornik računa.*Marija Kovačević-Horvat/ }).waitFor()
     await link(page, 'Pretraga').waitFor()
     assert.deepEqual(await nav.allInnerTexts(), ['Pretraga', ...header, ...side])
     await page.setViewportSize({ width: 375, height: 600 })
@@ -329,3 +331,20 @@ for (const path of ['/tvrtka/flota/', '/TVRTKA/FLOTA']) {
     assert.equal(await link(page, 'Pretraga').getAttribute('aria-current'), null)
   })
 }
+
+test('keyboard users can skip the header and sidebar and leave unfinished screens', async (t) => {
+  const page = await setup(t, session('VLASNIK'))
+  await page.goto('/tvrtka/raspored')
+  await page.getByText('Ova stranica još nije dostupna.').waitFor()
+  await page.keyboard.press('Tab')
+  await page
+    .getByRole('button', { name: 'Preskoči na sadržaj' })
+    .and(page.locator(':focus'))
+    .waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('main:focus').waitFor()
+  await page.keyboard.press('Tab')
+  await link(page, 'Na zahtjeve').and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Enter')
+  await page.waitForURL('/tvrtka/zahtjevi')
+})

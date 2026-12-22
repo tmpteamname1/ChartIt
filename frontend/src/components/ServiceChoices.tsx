@@ -6,12 +6,14 @@ import styles from './ServiceChoices.module.css'
 export function ServiceChoices({
   services,
   ids,
+  disabled,
   errorId,
   hideSelectedPrices,
   onChange,
 }: {
   services: VesselService[]
   ids: number[]
+  disabled?: boolean
   errorId?: string
   hideSelectedPrices: boolean
   onChange: (ids: number[]) => void
@@ -24,6 +26,7 @@ export function ServiceChoices({
       {services.map((service) => (
         <Checkbox
           key={service.id}
+          disabled={disabled}
           checked={ids.includes(service.id)}
           classNames={{
             body: styles.serviceRow,

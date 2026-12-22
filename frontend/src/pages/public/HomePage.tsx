@@ -1,7 +1,7 @@
 import {
   Alert,
   Button,
-  Container, //sirina stranice
+  Container,
   Grid,
   Group,
   Modal,
@@ -17,10 +17,9 @@ import {
 } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
-import { IconX, IconCalendar, IconAdjustmentsHorizontal, IconSearch } from '@tabler/icons-react'
+import { IconX, IconAdjustmentsHorizontal, IconSearch } from '@tabler/icons-react'
 import { hashKey, useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import 'dayjs/locale/hr'
 import {
   useEffect,
   useLayoutEffect,
@@ -31,10 +30,12 @@ import {
   type ReactNode,
 } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
+import { calendarProps } from '../../components/calendarProps'
+import { clearButtonProps } from '../../components/clearButtonProps'
 import { LoadError } from '../../components/LoadError'
 import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
-import { VesselCard } from '../../components/VesselCard' //react komponenta za prikaz pojedinog plovila
+import { VesselCard } from '../../components/VesselCard'
 import {
   type VesselListParams,
   catalogKeys,
@@ -52,6 +53,7 @@ import {
   type AppliedFilter,
   appliedFilters,
   resultSummary,
+  restoreVesselPosition,
   searchFilters,
 } from '../../utils/vesselSearch'
 import styles from './HomePage.module.css'
@@ -59,17 +61,15 @@ import styles from './HomePage.module.css'
 // Full rows in the three-column desktop and two-column tablet grids.
 const SEARCH_PAGE_SIZE = 24
 
-const ORDERING_VALUES: VesselOrdering[] = [
-  //nacini sortiranja
-  'name',
-  '-name',
-  'daily_price',
-  '-daily_price',
-  'length_m',
-  '-length_m',
-]
-//opcije sorttiranja
-const orderingOptions = [
+const priceInputProps = {
+  min: 0,
+  decimalScale: 2,
+  decimalSeparator: ',',
+  allowedDecimalSeparators: ['.', ','],
+  allowNegative: false,
+}
+
+const orderingOptions: { value: VesselOrdering; label: string }[] = [
   { value: 'name', label: 'Naziv: A–Ž' },
   { value: '-name', label: 'Naziv: Ž–A' },
   { value: 'daily_price', label: 'Cijena: najniža prvo' },
@@ -78,19 +78,16 @@ const orderingOptions = [
   { value: '-length_m', label: 'Duljina: najduža prvo' },
 ]
 
-//>0 i samo cijele brojeve
 function positiveInteger(value: string | null): number | undefined {
   if (value === null || value.trim() === '') {
-    return undefined //ako je null ili prazan znak vracamo undefined
+    return undefined
   }
-  const number = Number(value) //tekst u broj
+  const number = Number(value)
 
-  return Number.isInteger(number) && number > 0 ? number : undefined
-  //ako je intege i veccci od nule vrati 0 vrati ga inace ne
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined
 }
 
-//prihvaca >= 0 i svi konacni brojevi
-function NoNegativeNumber(value: string | null): number | undefined {
+function nonNegativeNumber(value: string | null): number | undefined {
   if (value === null || value.trim() === '') {
     return undefined
   }
@@ -98,29 +95,17 @@ function NoNegativeNumber(value: string | null): number | undefined {
   const number = Number(value)
 
   return Number.isFinite(number) && number >= 0 ? number : undefined
-} //zbog cijene moramo cijele i decimalne za provjeru min i max cijene
-
-//da li je odabrani nacin sortiranja dopusten
-//prima string ili null
-function validOrdering(value: string | null): value is VesselOrdering {
-  if (value === null) {
-    return false
-  }
-
-  if (ORDERING_VALUES.includes(value as VesselOrdering)) {
-    return true
-  }
-
-  return false
 }
-//vraca vesselFilters
-//http://localhost:5173/?port=1&people=6&ordering=name
-//searchParams sadrzi parametre iz URL adrese
+
+function validOrdering(value: string | null): value is VesselOrdering {
+  return orderingOptions.some((option) => option.value === value)
+}
+
 function readFilters(searchParams: URLSearchParams): VesselListParams {
   const ordering = searchParams.get('ordering')
-  //http://localhost:5173/?search=Adriana
+
   const search = searchParams.get('search')?.trim()
-  //ako nije null trimaj
+
   return {
     page_size: SEARCH_PAGE_SIZE,
     start_date: searchParams.get('start_date') ?? undefined,
@@ -129,9 +114,9 @@ function readFilters(searchParams: URLSearchParams): VesselListParams {
     category: positiveInteger(searchParams.get('category')),
     company: positiveInteger(searchParams.get('company')),
     people: positiveInteger(searchParams.get('people')),
-    min_price: NoNegativeNumber(searchParams.get('min_price')),
-    max_price: NoNegativeNumber(searchParams.get('max_price')),
-    search: search || undefined, //tekst pretrage
+    min_price: nonNegativeNumber(searchParams.get('min_price')),
+    max_price: nonNegativeNumber(searchParams.get('max_price')),
+    search: search || undefined,
     ordering: validOrdering(ordering) ? ordering : undefined,
     page: positiveInteger(searchParams.get('page')),
   }
@@ -198,11 +183,10 @@ function watchDayChange(check: () => void) {
 interface FilterDraft {
   key: string
   params: URLSearchParams
-  error?: { start?: string; end?: string }
+  error?: { start?: string; end?: string; price?: string }
 }
 
 function HomePage() {
-  //parametri url adrese, mijenjanje tih parametra
   const { key: locationKey, state } = useLocation()
   const [urlParams, setSearchParams] = useSearchParams()
   const today = useSyncExternalStore(watchDayChange, todayInZagreb)
@@ -211,8 +195,9 @@ function HomePage() {
   const [opened, panel] = useDisclosure()
   const filterForm = useRef<HTMLFormElement>(null)
   const startField = useRef<HTMLButtonElement>(null)
+  const maxPriceField = useRef<HTMLInputElement>(null)
   const endField = useRef<HTMLButtonElement>(null)
-  const filters = readFilters(searchParams) //spremamo aktivne filtere u filters
+  const filters = readFilters(searchParams)
   const ignoredPeriod =
     !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
   const [draftState, setDraftState] = useState<FilterDraft | null>(null)
@@ -221,49 +206,24 @@ function HomePage() {
   const draft = draftState?.key === searchKey ? draftState : null
   const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
+  // Preserve partial decimal input (such as "12,0") until the search is applied.
+  const priceValue = (field: 'min_price' | 'max_price') =>
+    draftFilters[field] === undefined ? '' : (draftSearchParams.get(field) ?? '')
   const start = draftFilters.start_date
   const end = draftFilters.end_date
   const earliestEnd = dayjs(start && start >= today ? start : today)
     .add(1, 'day')
     .format('YYYY-MM-DD')
-  const dateProps = {
-    locale: 'hr',
-    valueFormat: 'D. M. YYYY.',
-    placeholder: 'Odaberite datum',
-    clearable: true,
-    leftSection: <IconCalendar size={18} aria-hidden />,
-    getDayAriaLabel: formatDate,
-    ariaLabels: {
-      previousMonth: 'Prethodni mjesec',
-      nextMonth: 'Sljedeći mjesec',
-      previousYear: 'Prethodna godina',
-      nextYear: 'Sljedeća godina',
-      previousDecade: 'Prethodno desetljeće',
-      nextDecade: 'Sljedeće desetljeće',
-    },
-    withCellSpacing: !mobile,
-    popoverProps: {
-      withinPortal: !mobile,
-      classNames: { dropdown: styles.calendar },
-      transitionProps: { duration: 0 },
-      middlewares: { shift: { crossAxis: true } },
-    },
-    classNames: { day: styles.day },
-  }
 
-  //dohvacanje sa backenda
-  //pocetna luka sprem u portsQuery
   const portsQuery = useQuery({
     queryKey: catalogKeys.ports(),
     queryFn: ({ signal }) => getPorts(signal),
   })
-  //dohvacanje kategorije
+
   const categoriesQuery = useQuery({
     queryKey: catalogKeys.categories(),
     queryFn: ({ signal }) => getCategories(signal),
   })
-
-  //kompanija
 
   const companiesQuery = useQuery({
     queryKey: catalogKeys.companies(),
@@ -309,7 +269,10 @@ function HomePage() {
       if (field === 'start_date' && value && previousEnd && String(value) >= previousEnd) {
         next.delete('end_date')
       }
-      const error = field === 'start_date' || field === 'end_date' ? undefined : active?.error
+      const editingError = active?.error?.price
+        ? field === 'min_price' || field === 'max_price'
+        : field === 'start_date' || field === 'end_date'
+      const error = editingError ? undefined : active?.error
       return { key: searchKey, params: next, error }
     })
   }
@@ -347,8 +310,24 @@ function HomePage() {
       field.current?.focus()
       return
     }
+    const { min_price, max_price } = draftFilters
+    if (min_price !== undefined && max_price !== undefined && min_price > max_price) {
+      setDraftState({
+        key: searchKey,
+        params: draftSearchParams,
+        error: {
+          price: 'Najviša cijena mora biti jednaka najnižoj ili veća od nje.',
+        },
+      })
+      maxPriceField.current?.focus()
+      return
+    }
     const next = new URLSearchParams(draftSearchParams)
-    next.delete('page') //krecemo od prve stranice
+    for (const key of ['min_price', 'max_price'] as const) {
+      const amount = draftFilters[key]
+      if (amount !== undefined) next.set(key, String(amount))
+    }
+    next.delete('page')
     const search = next.get('search')?.trim()
     if (search) {
       next.set('search', search)
@@ -429,10 +408,7 @@ function HomePage() {
         ? section.querySelector<HTMLAnchorElement>(`[data-vessel-id="${position.id}"]`)
         : null
       if (link) {
-        link.focus({ preventScroll: true })
-        if (position.top >= 80 && position.top < window.innerHeight - link.offsetHeight) {
-          window.scrollBy(0, link.getBoundingClientRect().top - position.top)
-        } else link.scrollIntoView({ block: 'center' })
+        restoreVesselPosition(link, position.top)
       } else {
         section.focus({ preventScroll: true })
         section.scrollIntoView({ block: 'start' })
@@ -440,7 +416,7 @@ function HomePage() {
     })
     return () => cancelAnimationFrame(frame)
   }, [searchKey, state, position, waitingForResults, opened])
-  const pageCount = results ? Math.ceil(results.count / SEARCH_PAGE_SIZE) : 0 //ukupan broj stranica
+  const pageCount = results ? Math.ceil(results.count / SEARCH_PAGE_SIZE) : 0
   const failedLookups = [portsQuery, categoriesQuery, companiesQuery].filter(
     (query) => query.isError,
   )
@@ -495,10 +471,10 @@ function HomePage() {
               <Grid rowGap={{ base: 'md', sm: 'sm' }}>
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <DatePickerInput
-                    {...dateProps}
+                    {...calendarProps('Termin od', mobile, !mobile)}
+                    getDayAriaLabel={formatDate}
                     ref={startField}
-                    label="Termin od"
-                    clearButtonProps={{ 'aria-label': 'Ukloni datum početka' }}
+                    clearButtonProps={clearButtonProps('Ukloni datum početka')}
                     minDate={today}
                     defaultDate={today}
                     getDayProps={(date) => ({
@@ -511,10 +487,10 @@ function HomePage() {
                 </Grid.Col>
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <DatePickerInput
-                    {...dateProps}
+                    {...calendarProps('Termin do', mobile, !mobile)}
+                    getDayAriaLabel={formatDate}
                     ref={endField}
-                    label="Termin do"
-                    clearButtonProps={{ 'aria-label': 'Ukloni datum završetka' }}
+                    clearButtonProps={clearButtonProps('Ukloni datum završetka')}
                     minDate={earliestEnd}
                     defaultDate={earliestEnd}
                     getDayProps={(date) => ({
@@ -537,11 +513,13 @@ function HomePage() {
                   <Select
                     clearable
                     label="Polazna luka"
+                    rightSectionWidth={44}
+                    clearButtonProps={clearButtonProps('Poništi luku')}
                     placeholder={portsQuery.isPending ? 'Učitavanje luka…' : 'Sve luke'}
                     data={(portsQuery.data ?? []).map((port) => ({
                       value: String(port.id),
                       label: port.name,
-                    }))} //ako je undefined onda null inace dodijeli string
+                    }))}
                     value={draftFilters.port === undefined ? null : String(draftFilters.port)}
                     onChange={(value) => updateFilter('port', value)}
                     disabled={portsQuery.isPending || portsQuery.isError}
@@ -551,9 +529,11 @@ function HomePage() {
                   <Select
                     clearable
                     label="Kategorija plovila"
+                    rightSectionWidth={44}
+                    clearButtonProps={clearButtonProps('Poništi kategoriju')}
                     placeholder={
                       categoriesQuery.isPending ? 'Učitavanje kategorija…' : 'Sve kategorije'
-                    } //ako psotoje podaci o lukama koristi ih a ako ne postoje koristi prazan niz
+                    }
                     data={(categoriesQuery.data ?? []).map((category) => ({
                       value: String(category.id),
                       label: category.name,
@@ -569,11 +549,13 @@ function HomePage() {
                   <Select
                     clearable
                     label="Tvrtka"
+                    rightSectionWidth={44}
+                    clearButtonProps={clearButtonProps('Poništi tvrtku')}
                     placeholder={companiesQuery.isPending ? 'Učitavanje tvrtki…' : 'Sve tvrtke'}
                     data={(companiesQuery.data?.results ?? []).map((company) => ({
                       value: String(company.id),
                       label: company.name,
-                    }))} //ako ne postoji ta firma daj null a ako postoji id u string
+                    }))}
                     value={draftFilters.company === undefined ? null : String(draftFilters.company)}
                     onChange={(value) => updateFilter('company', value)}
                     disabled={companiesQuery.isPending || companiesQuery.isError}
@@ -592,7 +574,7 @@ function HomePage() {
                   />
                 </Grid.Col>
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                  <Select //select sortiranje
+                  <Select
                     label="Sortiranje"
                     data={orderingOptions}
                     value={draftFilters.ordering ?? 'name'}
@@ -602,10 +584,8 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <NumberInput
                     label="Najniža cijena (€ / dan)"
-                    min={0} //min cijena
-                    decimalScale={2}
-                    allowNegative={false}
-                    value={draftFilters.min_price ?? ''}
+                    {...priceInputProps}
+                    value={priceValue('min_price')}
                     onChange={(value) =>
                       updateFilter('min_price', value === '' ? null : String(value))
                     }
@@ -614,10 +594,10 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <NumberInput
                     label="Najviša cijena (€ / dan)"
-                    min={0}
-                    decimalScale={2}
-                    allowNegative={false}
-                    value={draftFilters.max_price ?? ''}
+                    ref={maxPriceField}
+                    error={draft?.error?.price}
+                    {...priceInputProps}
+                    value={priceValue('max_price')}
                     onChange={(value) =>
                       updateFilter('max_price', value === '' ? null : String(value))
                     }
@@ -760,7 +740,6 @@ function HomePage() {
             <>
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
                 {results.results.map((vessel, index) => (
-                  //za svako plovilo zovemo VesselCard
                   <VesselCard key={vessel.id} vessel={vessel} lazy={index >= 3} />
                 ))}
               </SimpleGrid>

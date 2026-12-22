@@ -48,11 +48,6 @@
   overflow-wrap: anywhere;
 }
 
-.calendar {
-  max-height: calc(100dvh - 12px);
-  overflow-y: auto;
-}
-
 .empty {
   background: var(--mantine-color-gray-0);
 }
@@ -104,15 +99,5 @@
 
   .actions button[type='submit'] {
     flex: 1;
-  }
-
-  .day {
-    width: 44px;
-    height: 44px;
-  }
-
-  .filters .calendar {
-    /* Leave room for seven 44px targets even at 320px. */
-    padding-inline: clamp(0px, 50vw - 160px, 16px);
   }
 }

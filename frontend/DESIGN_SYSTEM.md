@@ -32,6 +32,8 @@ Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim naziv
 
 [Komponenta](src/components/VesselListSkeleton.tsx) ima jednu statusnu poruku za cijeli popis. [Stil teme](src/theme.module.css) isključuje pulsiranje zamjenskih kartica kad je uključeno smanjeno kretanje. Nakon uspješnog dohvata bez plovila ponudite promjenu filtara ako su primijenjeni. Pri osvježavanju jasno označite provjeru dostupnosti prije potvrde termina.
 
+Na popisima i detaljima rezervacija koristite [ReservationBadge](src/components/ReservationBadge.tsx). Status uvijek ima isti naziv, boju i ikonu za korisnika i za osoblje. Radnju za odabranu rezervaciju prikažite uz odgovarajući redak ili unutar kartice. Nakon uspjeha usmjerite fokus na potvrdu.
+
 ### Obrazac
 
 U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vidljiv i nakon unosa.
@@ -42,7 +44,9 @@ U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vid
 
 Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
 
-Za dodatne usluge na detaljima i obrascu koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose.
+Za datume pretrage i rezervacija tvrtke koristite [calendarProps](src/components/calendarProps.tsx). Prvi argument, primjerice „Termin od”, služi kao oznaka polja i naziv otvorenog kalendara. U mobilnim filtrima kalendar ostaje unutar dijaloga. Za odabir prema zauzetosti koristite [RentalPeriodPicker](src/components/RentalPeriodPicker.tsx). Ispod 308 px širine sadržaja prikazuje datume i statuse u popisu. Za brisanje odabira koristite [clearButtonProps](src/components/clearButtonProps.ts) s nazivom radnje, primjerice `clearButtonProps('Poništi luku')`.
+
+Za dodatne usluge na detaljima i u oba obrasca koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose. Dok spremanje traje, onemogućite izmjene preko `disabled` ili zajedničkog `fieldset` elementa.
 
 ### Detalji i oporavak
 

@@ -1,7 +1,7 @@
-import { Title } from '@mantine/core'
+import { UnavailablePage } from '../../components/UnavailablePage'
 
 function SchedulePage() {
-  return <Title order={1}>Raspored preuzimanja i povrata</Title>
+  return <UnavailablePage title="Raspored preuzimanja i povrata" back="requests" />
 }
 
 export default SchedulePage
