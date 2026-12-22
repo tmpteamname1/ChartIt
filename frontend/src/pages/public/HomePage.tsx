@@ -6,6 +6,7 @@ import {
   Group,
   Modal,
   NumberInput,
+  Pagination,
   Paper,
   Select,
   SimpleGrid,
@@ -33,7 +34,6 @@ import { useLocation, useSearchParams } from 'react-router'
 import { calendarProps } from '../../components/calendarProps'
 import { clearButtonProps } from '../../components/clearButtonProps'
 import { LoadError } from '../../components/LoadError'
-import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import {
@@ -194,6 +194,8 @@ function HomePage() {
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const [opened, panel] = useDisclosure()
   const filterForm = useRef<HTMLFormElement>(null)
+  // Read-only Select inputs match :focus-visible even after a pointer selection.
+  const [pointerSelection, setPointerSelection] = useState(false)
   const startField = useRef<HTMLButtonElement>(null)
   const maxPriceField = useRef<HTMLInputElement>(null)
   const endField = useRef<HTMLButtonElement>(null)
@@ -467,7 +469,15 @@ function HomePage() {
           </header>
           <FilterPanel mobile={mobile} opened={opened} onClose={closeFilters}>
             {filtersInDialog && filterError}
-            <form ref={filterForm} onSubmit={applyFilters} className={styles.filters}>
+            <form
+              ref={filterForm}
+              onSubmit={applyFilters}
+              className={styles.filters}
+              data-pointer-selection={pointerSelection || undefined}
+              onClickCapture={(event) => setPointerSelection(event.detail > 0)}
+              onFocusCapture={() => setPointerSelection(false)}
+              onKeyDownCapture={() => setPointerSelection(false)}
+            >
               <Grid rowGap={{ base: 'md', sm: 'sm' }}>
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <DatePickerInput
@@ -512,6 +522,7 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <Select
                     clearable
+                    clearSectionMode="clear"
                     label="Polazna luka"
                     rightSectionWidth={44}
                     clearButtonProps={clearButtonProps('Poništi luku')}
@@ -528,6 +539,7 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <Select
                     clearable
+                    clearSectionMode="clear"
                     label="Kategorija plovila"
                     rightSectionWidth={44}
                     clearButtonProps={clearButtonProps('Poništi kategoriju')}
@@ -548,6 +560,7 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <Select
                     clearable
+                    clearSectionMode="clear"
                     label="Tvrtka"
                     rightSectionWidth={44}
                     clearButtonProps={clearButtonProps('Poništi tvrtku')}
@@ -576,6 +589,7 @@ function HomePage() {
                 <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
                   <Select
                     label="Sortiranje"
+                    rightSectionWidth={44}
                     data={orderingOptions}
                     value={draftFilters.ordering ?? 'name'}
                     onChange={(value) => updateFilter('ordering', value)}
@@ -744,15 +758,14 @@ function HomePage() {
                 ))}
               </SimpleGrid>
               {pageCount > 1 && (
-                <Group justify="center" mt="xl">
-                  <VesselPagination
-                    total={pageCount}
-                    value={filters.page ?? 1}
-                    onChange={updatePage}
-                    role="navigation"
-                    aria-label="Stranice rezultata"
-                  />
-                </Group>
+                <Pagination
+                  mt="xl"
+                  total={pageCount}
+                  value={filters.page ?? 1}
+                  onChange={updatePage}
+                  role="navigation"
+                  aria-label="Stranice rezultata"
+                />
               )}
             </>
           )}

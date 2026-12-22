@@ -3,6 +3,9 @@ export function clearButtonProps(label: string) {
     'aria-label': label,
     'aria-hidden': false,
     tabIndex: 0,
-    style: { minWidth: 44, minHeight: 44 },
+    size: 'xl',
+    iconSize: 18,
+    // The full hit area reaches the input border. Keep it clickable without painting over it.
+    style: { background: 'transparent', pointerEvents: 'auto' as const },
   }
 }

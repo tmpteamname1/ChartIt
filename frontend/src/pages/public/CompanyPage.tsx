@@ -1,10 +1,10 @@
 import {
   Anchor,
-  Box,
   Button,
   Container,
   EmptyState,
   Group,
+  Pagination,
   Paper,
   SimpleGrid,
   Stack,
@@ -26,7 +26,6 @@ import { restoreVesselPosition } from '../../utils/vesselSearch'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
-import { VesselPagination } from '../../components/VesselPagination'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
 import styles from './CompanyPage.module.css'
@@ -120,17 +119,17 @@ function CompanyVessels({ companyId }: { companyId: number }) {
             </SimpleGrid>
           )}
           {totalPages > 1 && (
-            <Box component="nav" aria-label="Stranice plovila tvrtke" mx="auto">
-              <VesselPagination
-                total={totalPages}
-                value={page}
-                onChange={(next) => {
-                  setSearchParams(next === 1 ? {} : { page: String(next) })
-                  headingRef.current?.focus({ preventScroll: true })
-                  headingRef.current?.scrollIntoView({ block: 'start' })
-                }}
-              />
-            </Box>
+            <Pagination
+              role="navigation"
+              aria-label="Stranice plovila tvrtke"
+              total={totalPages}
+              value={page}
+              onChange={(next) => {
+                setSearchParams(next === 1 ? {} : { page: String(next) })
+                headingRef.current?.focus({ preventScroll: true })
+                headingRef.current?.scrollIntoView({ block: 'start' })
+              }}
+            />
           )}
         </>
       )}

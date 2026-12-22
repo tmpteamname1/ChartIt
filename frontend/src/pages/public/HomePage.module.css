@@ -19,6 +19,17 @@
 .actionColumn {
   align-self: end;
 }
+
+/* Focus moves to the calendar days while the date field remains active. */
+.filters [data-dates-input][aria-expanded='true']:not([aria-invalid='true']) {
+  --input-bd: var(--input-bd-focus);
+}
+
+.filters [data-dates-input][aria-expanded='false']:focus:not(:focus-visible),
+.filters[data-pointer-selection] input[role='combobox']:read-only[aria-expanded='false']:focus {
+  --input-bd: inherit;
+}
+
 .results {
   scroll-margin-top: 85px;
 }

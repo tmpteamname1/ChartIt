@@ -544,13 +544,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
     <Pagination
       role="navigation"
       aria-label="Stranice zahtjeva za rezervaciju"
-      layout="responsive"
-      formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
-      size="xl"
       total={pageCount}
       value={page}
       onChange={(nextPage) => setSearchParams(nextPage === 1 ? {} : { page: String(nextPage) })}
-      getItemProps={(pageNumber) => ({ 'aria-label': `Stranica ${pageNumber}` })}
     />
   )
 

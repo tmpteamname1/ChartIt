@@ -207,13 +207,9 @@ export default function MyReservationsPage() {
               <Pagination
                 role="navigation"
                 aria-label="Stranice rezervacija"
-                layout="responsive"
-                size="xl"
                 total={pages}
-                formatLabel={({ page, totalPages }) => `${page} / ${totalPages}`}
                 value={page}
                 onChange={(page) => setParams(toQueryString({ status, page }))}
-                getItemProps={(page) => ({ 'aria-label': `Stranica ${page}` })}
               />
             )}
           </>

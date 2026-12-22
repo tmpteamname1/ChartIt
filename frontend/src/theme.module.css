@@ -3,3 +3,18 @@
     animation: none;
   }
 }
+
+.pagination > :global(.mantine-Group-root) {
+  justify-content: center;
+}
+
+/* Nine controls including arrows and ellipses can exceed Mantine's 400px breakpoint. */
+@container (width < 32rem) {
+  .pagination .pages {
+    display: none;
+  }
+
+  .pagination .pageLabel {
+    display: flex;
+  }
+}

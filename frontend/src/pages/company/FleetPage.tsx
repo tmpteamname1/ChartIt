@@ -6,6 +6,7 @@ import {
   Divider,
   EmptyState,
   Group,
+  Pagination,
   SimpleGrid,
   Stack,
   Table,
@@ -20,7 +21,6 @@ import { ApiError } from '../../api/client'
 import { companyKeys, getCompanyVessels, type CompanyVessel } from '../../api/company'
 import { LoadError } from '../../components/LoadError'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
-import { VesselPagination } from '../../components/VesselPagination'
 import { formatPrice } from '../../utils/format'
 import styles from './Fleet.module.css'
 
@@ -204,7 +204,7 @@ function VesselList({
         <VesselTable vessels={data.results} />
         <VesselCards vessels={data.results} />
       </Box>
-      <VesselPagination
+      <Pagination
         role="navigation"
         aria-label="Stranice flote"
         total={Math.ceil(data.count / PAGE_SIZE)}

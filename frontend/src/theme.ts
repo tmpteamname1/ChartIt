@@ -75,8 +75,13 @@ export const theme = createTheme({
     }),
     Skeleton: Skeleton.extend({ classNames: { root: styles.skeleton } }),
     Pagination: Pagination.extend({
+      classNames: { root: styles.pagination, items: styles.pages, label: styles.pageLabel },
       defaultProps: {
         radius: 'sm',
+        size: 'xl',
+        layout: 'responsive',
+        formatLabel: ({ page, totalPages }) => `${page} / ${totalPages}`,
+        getItemProps: (page) => ({ 'aria-label': `Stranica ${page}` }),
         getControlProps: (control) => ({ 'aria-label': paginationLabels[control] }),
       },
     }),

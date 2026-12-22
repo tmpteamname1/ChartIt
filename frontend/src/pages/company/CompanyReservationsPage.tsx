@@ -953,9 +953,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               <Pagination
                 role="navigation"
                 aria-label="Stranice rezervacija tvrtke"
-                layout="responsive"
-                size="xl"
-                formatLabel={({ page: current, totalPages }) => `${current} / ${totalPages}`}
                 total={pageCount}
                 value={page}
                 onChange={(nextPage) => {
@@ -965,7 +962,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                   )
                   window.scrollTo({ top: 0 })
                 }}
-                getItemProps={(itemPage) => ({ 'aria-label': `Stranica ${itemPage}` })}
                 hideWithOnePage
               />
             )}

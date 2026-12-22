@@ -14,7 +14,7 @@ Prije izrade ekrana pogledajte sličan prikaz u [pages](src/pages) i potražite 
 | Sadržaj | `Card` ima obrub i blagu sjenu. Za jednostavnu grupu polja koristite `Stack`. Na uskom zaslonu redak s radnjama postaje kartica.                                            |
 | Tekst   | Pišite na hrvatskom. Koristite [postojeće funkcije](src/utils/format.ts) za datume, kapacitet i eure. Uz boju statusa navedite što se dogodilo i što korisnik može učiniti. |
 
-Za popise plovila koristite [VesselPagination](src/components/VesselPagination.tsx). Ispod prijeloma `sm` prikaz je sažet, a na širim zaslonima uz trenutačnu stranicu prikazuju se i susjedne. Za ostale popise koristite Mantine `Pagination`. Tema već daje hrvatske nazive strelicama. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
+Za sve popise koristite Mantine `Pagination` u punoj širini. Tema ujednačava gumbe od 44 px, hrvatske nazive kontrola i sažeti prikaz poput `2 / 5` kad je navedenom popisu dostupno manje od `32rem` širine. Naziv navigacije prilagodite popisu, primjerice `role="navigation" aria-label="Stranice rezultata"`. Za nazive koje korisnici unose predvidite prijelom i kad nema razmaka (`overflow-wrap: anywhere`).
 
 Zadržite prijelome `sm` (48em) i `md` (62em). Raspored provjerite s dugim nazivima, povećanjem od 200 % i otvorenom tipkovnicom. Na 320 px mora biti moguće dovršiti radnju bez vodoravnog pomicanja stranice. Za galeriju ili široku tablicu ograničite pomicanje na vlastiti okvir.
 
