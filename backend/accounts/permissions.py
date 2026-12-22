@@ -51,3 +51,9 @@ class HasActiveCompany(BasePermission):
             return False
         company = user.company  # one query, cached on the user for the rest of the request
         return company is not None and company.is_active
+
+
+class IsCustomer(_HasRole):
+    """Customer who rents vessels (role KORISNIK)."""
+
+    roles = (User.Role.KORISNIK,)
