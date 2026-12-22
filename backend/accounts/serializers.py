@@ -2,11 +2,20 @@ from django.db import transaction
 from rest_framework import serializers
 
 from fleet.serializers import CompanyBriefSerializer
+from reservations.domain import ACTIVE_STATUSES
+from reservations.models import Reservation
 
 from .models import User
 
 PLATFORM_ROLES = (User.Role.KORISNIK, User.Role.ADMINISTRATOR)
 ROLE_ERROR = 'Vlasnika dodjeljuje obrazac tvrtke, a djelatnika vlasnik u panelu tvrtke.'
+LAST_ADMIN_ERROR = 'Sustav mora imati barem jednog aktivnog administratora.'
+ACTIVE_RESERVATIONS_ROLE_ERROR = (
+    'Korisnik ima aktivne rezervacije ili zahtjeve na čekanju i ne može postati administrator.'
+)
+ADMIN_DEACTIVATED_EMPLOYEE_ERROR = (
+    'Račun je deaktivirao administrator platforme i samo ga administrator može ponovno aktivirati.'
+)
 EMPLOYEE_NOT_REGISTERED_ERROR = (
     'Korisnik s tom adresom nije registriran. Osoba se prvo mora prijaviti Google računom.'
 )
@@ -28,16 +37,45 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
     )
     is_active = serializers.BooleanField()
 
+    def _other_active_admin_exists(self):
+        return (
+            User.objects.filter(role=User.Role.ADMINISTRATOR, is_active=True)
+            .exclude(pk=self.instance.pk)
+            .exists()
+        )
+
     def validate_role(self, value):
         if self.instance.role not in PLATFORM_ROLES:
             raise serializers.ValidationError(ROLE_ERROR)
         if self.instance.pk == self.context['request'].user.pk and value != self.instance.role:
             raise serializers.ValidationError('Ne možete promijeniti vlastitu ulogu.')
+        if (
+            self.instance.role == User.Role.ADMINISTRATOR
+            and self.instance.is_active
+            and value != User.Role.ADMINISTRATOR
+            and not self._other_active_admin_exists()
+        ):
+            raise serializers.ValidationError(LAST_ADMIN_ERROR)
+        if (
+            self.instance.role == User.Role.KORISNIK
+            and value == User.Role.ADMINISTRATOR
+            and Reservation.objects.filter(
+                customer=self.instance, status__in=ACTIVE_STATUSES
+            ).exists()
+        ):
+            raise serializers.ValidationError(ACTIVE_RESERVATIONS_ROLE_ERROR)
         return value
 
     def validate_is_active(self, value):
         if not value and self.instance.pk == self.context['request'].user.pk:
             raise serializers.ValidationError('Ne možete deaktivirati vlastiti račun.')
+        if (
+            not value
+            and self.instance.role == User.Role.ADMINISTRATOR
+            and self.instance.is_active
+            and not self._other_active_admin_exists()
+        ):
+            raise serializers.ValidationError(LAST_ADMIN_ERROR)
         return value
 
     def validate(self, attrs):
@@ -46,9 +84,13 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
         return attrs
 
     def update(self, instance, validated_data):
+        update_fields = list(validated_data)
         for field, value in validated_data.items():
             setattr(instance, field, value)
-        instance.save(update_fields=list(validated_data))
+        if 'is_active' in validated_data:
+            instance.deactivated_by_admin = not validated_data['is_active']
+            update_fields.append('deactivated_by_admin')
+        instance.save(update_fields=update_fields)
         return instance
 
     def to_representation(self, instance):
@@ -111,6 +153,16 @@ class CompanyEmployeeUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['first_name', 'last_name', 'is_active']
+
+    def validate_is_active(self, value):
+        if (
+            value
+            and self.instance is not None
+            and not self.instance.is_active
+            and self.instance.deactivated_by_admin
+        ):
+            raise serializers.ValidationError(ADMIN_DEACTIVATED_EMPLOYEE_ERROR)
+        return value
 
     def update(self, instance, validated_data):
         if validated_data:
