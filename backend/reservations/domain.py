@@ -53,6 +53,34 @@ class RentalPeriod:
             raise invalid('start_date', 'Početak najma ne može biti u prošlosti.')
 
 
+def price_rental(vessel, period, service_ids, services):
+    """The only place that calculates the amount, used by saving and by the quote (ADR-04).
+
+    `services` are the services found for the unique `service_ids`. Returns the daily price,
+    the unsaved selected services and the total.
+    """
+    found_ids = {service.pk for service in services}
+    if found_ids != set(service_ids) or any(
+        not service.is_active or service.company_id != vessel.company_id for service in services
+    ):
+        raise invalid('services', 'Odabrana usluga nije dostupna za ovo plovilo.')
+
+    selected = [
+        SelectedService(service=service, price_at_booking=service.price) for service in services
+    ]
+    daily_price = Decimal(vessel.daily_price)
+    total = daily_price * period.days() + sum(
+        (Decimal(item.price_at_booking) for item in selected), Decimal(0)
+    )
+    if total > MAX_TOTAL_PRICE:
+        # A very long period or a very high daily price; the column can't store it.
+        raise invalid(
+            'non_field_errors',
+            'Ukupni iznos rezervacije prelazi najveći dopušteni iznos. Odaberite kraće razdoblje.',
+        )
+    return daily_price, selected, total
+
+
 def build_reservation(
     *,
     customer,
@@ -76,25 +104,7 @@ def build_reservation(
     if not 1 <= number_of_people <= vessel.max_people:
         raise invalid('number_of_people', f'Broj osoba mora biti između 1 i {vessel.max_people}.')
 
-    found_ids = {service.pk for service in services}
-    if found_ids != set(service_ids) or any(
-        not service.is_active or service.company_id != vessel.company_id for service in services
-    ):
-        raise invalid('services', 'Odabrana usluga nije dostupna za ovo plovilo.')
-
-    selected = [
-        SelectedService(service=service, price_at_booking=service.price) for service in services
-    ]
-    daily_price = Decimal(vessel.daily_price)
-    total = daily_price * period.days() + sum(
-        (Decimal(item.price_at_booking) for item in selected), Decimal(0)
-    )
-    if total > MAX_TOTAL_PRICE:
-        # A very long period or a very high daily price; the column can't store it.
-        raise invalid(
-            'non_field_errors',
-            'Ukupni iznos rezervacije prelazi najveći dopušteni iznos. Odaberite kraće razdoblje.',
-        )
+    daily_price, selected, total = price_rental(vessel, period, service_ids, services)
     reservation = Reservation(
         customer=customer,
         vessel=vessel,

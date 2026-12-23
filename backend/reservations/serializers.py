@@ -1,6 +1,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from accounts.models import User
 from companies.models import Company
 from fleet.models import Port, Vessel
 
@@ -19,6 +20,54 @@ class ReservationRequestSerializer(serializers.Serializer):
         child=serializers.IntegerField(min_value=1), required=False, default=list
     )
     expected_total = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+
+
+# Largest id the database can hold; a bigger number must be a 400, not a database error.
+MAX_ID = 2**63 - 1
+
+
+class ReservationQuoteQuerySerializer(serializers.Serializer):
+    """Query parameters of GET /api/reservation-quotes/."""
+
+    vessel = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    services = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='',
+        help_text='Identifikatori usluga odvojeni zarezom, npr. 3,5.',
+    )
+
+    def validate_services(self, value):
+        parts = [part.strip() for part in value.split(',') if part.strip()]
+        if not all(
+            part.isascii() and part.isdigit() and len(part) <= 18 and int(part) > 0
+            for part in parts
+        ):
+            raise serializers.ValidationError('Unesite identifikatore usluga odvojene zarezom.')
+        return [int(part) for part in parts]
+
+
+class ReservationQuoteSerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    days = serializers.IntegerField()
+    daily_price = serializers.DecimalField(max_digits=10, decimal_places=2)
+    services_total = serializers.DecimalField(max_digits=10, decimal_places=2)
+    total = serializers.DecimalField(max_digits=10, decimal_places=2)
+
+
+class CustomerLookupQuerySerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class CustomerLookupSerializer(serializers.ModelSerializer):
+    """Only what the panel shows before saving; no other account data."""
+
+    class Meta:
+        model = User
+        fields = ['id', 'first_name', 'last_name', 'email']
+        read_only_fields = fields
 
 
 class CancelReservationSerializer(serializers.Serializer):
