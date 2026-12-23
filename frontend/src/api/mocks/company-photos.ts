@@ -12,7 +12,8 @@ const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 const PLACEHOLDERS = [1, 2, 3].map((n) => `/mock-photos/vessel-${n}.svg`)
 
 const photosByVessel = new Map<number, VesselPhoto[]>()
-let nextPhotoId = 9001
+// One counter for placeholder and uploaded photos, so every photo id is unique.
+let nextPhotoId = 1
 
 // Every vessel starts with 1–3 placeholder photos, the same count on every load.
 function photosOf(vesselId: number): VesselPhoto[] {
@@ -20,7 +21,7 @@ function photosOf(vesselId: number): VesselPhoto[] {
   if (!photos) {
     const count = (vesselId % PLACEHOLDERS.length) + 1
     photos = PLACEHOLDERS.slice(0, count).map((url, index) => ({
-      id: vesselId * 100 + index + 1,
+      id: nextPhotoId++,
       image: url,
       thumbnail: url,
       sort_order: index,
@@ -43,7 +44,7 @@ function notFound(): never {
   throw new ApiError(404, 'Traženi podaci nisu dostupni.', 'not_found')
 }
 
-function validateImage(file: File) {
+async function validateImage(file: File): Promise<void> {
   const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
   if (!ALLOWED_EXTENSIONS.includes(extension)) {
     invalid('image', `Dopuštene su samo datoteke ${ALLOWED_EXTENSIONS.join(', ')}.`)
@@ -54,6 +55,15 @@ function validateImage(file: File) {
   if (file.size > MAX_SIZE_MB * 1024 * 1024) {
     invalid('image', `Datoteka je prevelika. Najveća dopuštena veličina je ${MAX_SIZE_MB} MB.`)
   }
+  // The MIME type comes from the file name, so only decoding proves the content is an image,
+  // like Pillow's check on the backend.
+  let bitmap: ImageBitmap
+  try {
+    bitmap = await createImageBitmap(file)
+  } catch {
+    invalid('image', 'Datoteka nije ispravna slika.')
+  }
+  bitmap.close()
 }
 
 function copy(photos: VesselPhoto[]): VesselPhoto[] {
@@ -72,8 +82,8 @@ export const photoMock = {
     if (photos.length >= MAX_PHOTOS) {
       invalid('image', `Plovilo može imati najviše ${MAX_PHOTOS} fotografija.`)
     }
-    validateImage(file)
-    // The object URL shows the chosen file; it is never revoked, like a stored file.
+    await validateImage(file)
+    // The object URL shows the chosen file until the photo is removed.
     const url = URL.createObjectURL(file)
     const lastOrder = photos.reduce((max, photo) => Math.max(max, photo.sort_order), -1)
     const photo = { id: nextPhotoId++, image: url, thumbnail: url, sort_order: lastOrder + 1 }
@@ -86,7 +96,9 @@ export const photoMock = {
     const photos = photosOf(vesselId)
     const index = photos.findIndex((photo) => photo.id === photoId)
     if (index === -1) notFound()
-    photos.splice(index, 1)
+    const [removed] = photos.splice(index, 1)
+    // image and thumbnail share one object URL.
+    if (removed.image.startsWith('blob:')) URL.revokeObjectURL(removed.image)
   },
 
   async reorder(vesselId: number, ids: number[]): Promise<VesselPhoto[]> {
