@@ -156,6 +156,7 @@ type ReservationListProps = {
   selectedId: number | null
   onSelect: (id: number) => void
   cancelAction: ReactNode
+  reservationSearch: string
 }
 
 function ReservationRows({
@@ -163,6 +164,7 @@ function ReservationRows({
   selectedId,
   onSelect,
   cancelAction,
+  reservationSearch,
 }: ReservationListProps) {
   return (
     <Table highlightOnHover aria-label="Rezervacije tvrtke">
@@ -203,6 +205,7 @@ function ReservationRows({
                 <Button
                   component={Link}
                   to={`/tvrtka/rezervacije/${reservation.id}`}
+                  state={{ from: 'reservations', reservationSearch }}
                   variant="subtle"
                   mih={44}
                   aria-label={`Otvori rezervaciju #${reservation.id}`}
@@ -228,6 +231,7 @@ function ReservationCards({
   selectedId,
   onSelect,
   cancelAction,
+  reservationSearch,
 }: ReservationListProps) {
   return (
     <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -265,6 +269,7 @@ function ReservationCards({
               <Button
                 component={Link}
                 to={`/tvrtka/rezervacije/${reservation.id}`}
+                state={{ from: 'reservations', reservationSearch }}
                 variant="subtle"
                 mih={44}
                 aria-label={`Otvori rezervaciju #${reservation.id}`}
@@ -826,7 +831,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         {cancellationUnavailable(selectedReservation)}
       </Text>
     ))
-  const listProps = { selectedId, onSelect: chooseReservation, cancelAction }
+  const listProps = {
+    selectedId,
+    onSelect: chooseReservation,
+    cancelAction,
+    reservationSearch: searchParams.toString(),
+  }
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())
   return (
     <Container size="xl" px={0} style={{ overflowWrap: 'anywhere' }}>

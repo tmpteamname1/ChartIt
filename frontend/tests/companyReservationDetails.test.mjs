@@ -175,6 +175,7 @@ test('details show stored reservation data and pickup then return update from th
   await page.goto(detailPath)
 
   await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
+  await page.getByText('Iznos je spremljen pri podnošenju zahtjeva.').waitFor()
   for (const value of [
     'Adria 38',
     'Trogir',
@@ -211,7 +212,7 @@ test('a pickup conflict refreshes the detail and shows the actual server state',
   await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
   await page
     .getByRole('alert')
-    .getByText(/Preuzimanje je već evidentirano/)
+    .getByText(/Preuzimanje je već evidentirano.*Provjeravamo trenutačno stanje rezervacije/)
     .waitFor()
   await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
   assert.equal(await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).count(), 0)
@@ -280,13 +281,29 @@ test('details return to reservations by default and honor schedule navigation st
   await page.getByRole('link', { name: 'Povratak na rezervacije' }).waitFor()
 
   await page.evaluate(() => {
-    const state = { ...history.state, usr: { from: 'schedule' }, key: 'schedule-return' }
+    const state = {
+      ...history.state,
+      usr: { from: 'schedule', scheduleFrom: '2027-05-31' },
+      key: 'schedule-return',
+    }
     history.pushState(state, '', location.href)
     window.dispatchEvent(new PopStateEvent('popstate', { state }))
   })
   await page.getByRole('link', { name: 'Povratak na raspored' }).waitFor()
   assert.equal(
     await page.getByRole('link', { name: 'Povratak na raspored' }).getAttribute('href'),
-    '/tvrtka/raspored',
+    '/tvrtka/raspored?from=2027-05-31',
   )
+})
+
+test('a customer email is shown only once when the name is missing', async (t) => {
+  const app = await setup(t, {
+    booking: reservation({
+      customer: { id: 401, first_name: '', last_name: '', email: 'eva@example.com' },
+    }),
+  })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
+  assert.equal(await page.getByText('eva@example.com', { exact: true }).count(), 1)
 })

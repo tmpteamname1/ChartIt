@@ -173,6 +173,11 @@ async function setup(t, options = {}) {
         role: 'DJELATNIK',
       })
     }
+    if (/^\/api\/company\/reservations\/\d+\/$/.test(path) && route.request().method() === 'GET') {
+      const id = Number(path.split('/').at(-2))
+      const result = (bookingsByUser.get(sessionUserId) ?? []).find((item) => item.id === id)
+      return result ? send(result) : send({ detail: 'Not found', code: 'not_found' }, 404)
+    }
     if (path === '/api/company/reservations/' && route.request().method() === 'GET') {
       if (failNextListRequest) {
         failNextListRequest = false
@@ -417,6 +422,25 @@ test('URL filters, mobile cards and allowed cancellation work together', async (
     .getByText(/Rezervacija #241 je otkazana/)
     .waitFor()
   assert.equal(app.cancellationReason, 'Dvostruka rezervacija')
+})
+
+test('opening a reservation and returning preserves list filters and page', async (t) => {
+  const app = await setup(t, {
+    bookings: [reservation(242, 'REQUESTED')],
+    pageTwo: true,
+  })
+  const { page } = app
+  const search =
+    'status=REQUESTED&vessel=5&start_date_from=2027-06-01&start_date_to=2027-06-30&page=2'
+  await page.goto(`/tvrtka/rezervacije?${search}`)
+  await page.getByRole('link', { name: 'Otvori rezervaciju #242' }).waitFor()
+
+  await page.getByRole('link', { name: 'Otvori rezervaciju #242' }).click()
+  await page.getByRole('heading', { name: 'Detalji rezervacije #242' }).waitFor()
+  await page.getByRole('link', { name: 'Povratak na rezervacije' }).click()
+  await page.getByRole('heading', { name: 'Rezervacije tvrtke' }).waitFor()
+  assert.equal(new URL(page.url()).search, `?${search}`)
+  assert.equal(await page.getByRole('link', { name: 'Otvori rezervaciju #242' }).count(), 1)
 })
 
 test('new reservation requires a registered customer, an available quote and preserves data on conflict', async (t) => {

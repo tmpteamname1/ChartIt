@@ -54,7 +54,7 @@ function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnlin
   const actionName = action === 'pickup' ? 'preuzimanje' : 'povrat'
 
   if (error instanceof ApiError && error.code === 'invalid_status_transition') {
-    return `${error.message} Provjerili smo trenutačno stanje rezervacije.`
+    return `${error.message} Provjeravamo trenutačno stanje rezervacije.`
   }
   if (error instanceof TypeError && !startedOnline) {
     return `Mrežna veza nije dostupna. ${actionName[0].toUpperCase()}${actionName.slice(1)} nije poslano.`
@@ -249,7 +249,9 @@ function ReservationDetails({ id }: { id: number }) {
                     .filter(Boolean)
                     .join(' ') || reservation.customer.email}
                 </Text>
-                <Text className={styles.value}>{reservation.customer.email}</Text>
+                {[reservation.customer.first_name, reservation.customer.last_name].some(
+                  Boolean,
+                ) && <Text className={styles.value}>{reservation.customer.email}</Text>}
                 <Text>Broj putnika: {reservation.number_of_people}</Text>
               </Stack>
             </Card>
@@ -289,7 +291,7 @@ function ReservationDetails({ id }: { id: number }) {
                 </Text>
               </Group>
               <Text size="sm" c="dimmed">
-                Iznos je spremljen pri potvrdi rezervacije.
+                Iznos je spremljen pri podnošenju zahtjeva.
               </Text>
             </Stack>
           </Card>
@@ -341,7 +343,9 @@ function ReservationDetails({ id }: { id: number }) {
 }
 
 type DetailsLocationState = {
-  from?: 'schedule' | 'reservations' | '/tvrtka/raspored' | '/tvrtka/rezervacije'
+  from?: 'schedule' | 'reservations'
+  scheduleFrom?: string
+  reservationSearch?: string
 }
 
 export default function CompanyReservationDetailsPage() {
@@ -351,8 +355,16 @@ export default function CompanyReservationDetailsPage() {
   const reservationId = Number(id)
   const valid = /^[1-9]\d*$/.test(id ?? '') && Number.isSafeInteger(reservationId)
   const state = location.state as DetailsLocationState | null
-  const fromSchedule = state?.from === 'schedule' || state?.from === '/tvrtka/raspored'
-  const backTo = fromSchedule ? '/tvrtka/raspored' : '/tvrtka/rezervacije'
+  const fromSchedule = state?.from === 'schedule'
+  const scheduleFrom =
+    state?.scheduleFrom && /^\d{4}-\d{2}-\d{2}$/.test(state.scheduleFrom)
+      ? state.scheduleFrom
+      : null
+  const reservationSearch =
+    state?.from === 'reservations' && state.reservationSearch ? `?${state.reservationSearch}` : ''
+  const backTo = fromSchedule
+    ? `/tvrtka/raspored${scheduleFrom ? `?from=${encodeURIComponent(scheduleFrom)}` : ''}`
+    : `/tvrtka/rezervacije${reservationSearch}`
   const backLabel = fromSchedule ? 'Povratak na raspored' : 'Povratak na rezervacije'
 
   useEffect(() => {
