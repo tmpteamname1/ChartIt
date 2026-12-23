@@ -38,18 +38,48 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
   return response.json() as Promise<T>
 }
 
-// Returns undefined for an empty response (204 No Content).
-export async function apiPost<T>(path: string, data?: unknown): Promise<T> {
-  const response = await request('POST', path, {
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      // Django rejects changes from a logged-in session without the token (docs 4.9).
-      'X-CSRFToken': readCookie('csrftoken') ?? '',
-    },
+// Write helpers return undefined for an empty response (204 No Content).
+export function apiPost<T>(path: string, data?: unknown): Promise<T> {
+  return sendJson<T>('POST', path, data)
+}
+
+export function apiPatch<T>(path: string, data: unknown): Promise<T> {
+  return sendJson<T>('PATCH', path, data)
+}
+
+export function apiPut<T>(path: string, data: unknown): Promise<T> {
+  return sendJson<T>('PUT', path, data)
+}
+
+export async function apiDelete(path: string): Promise<void> {
+  await request('DELETE', path, { headers: writeHeaders() })
+}
+
+// Sends multipart/form-data, e.g. a file. Content-Type is left out on purpose:
+// the browser sets it together with the multipart boundary.
+export async function apiUpload<T>(path: string, data: FormData): Promise<T> {
+  const response = await request('POST', path, { headers: writeHeaders(), body: data })
+  return readBody<T>(response)
+}
+
+async function sendJson<T>(method: string, path: string, data: unknown): Promise<T> {
+  const response = await request(method, path, {
+    headers: { ...writeHeaders(), 'Content-Type': 'application/json' },
     body: data === undefined ? undefined : JSON.stringify(data),
   })
-  return (response.status === 204 ? undefined : response.json()) as Promise<T>
+  return readBody<T>(response)
+}
+
+function writeHeaders(): Record<string, string> {
+  return {
+    Accept: 'application/json',
+    // Django rejects changes from a logged-in session without the token (docs 4.9).
+    'X-CSRFToken': readCookie('csrftoken') ?? '',
+  }
+}
+
+function readBody<T>(response: Response): Promise<T> {
+  return (response.status === 204 ? Promise.resolve(undefined) : response.json()) as Promise<T>
 }
 
 // Called on every 401: the session has ended (logout in another tab, expired session).
