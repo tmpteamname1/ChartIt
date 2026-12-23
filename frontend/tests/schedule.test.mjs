@@ -146,9 +146,6 @@ async function setup(t, options = {}) {
     setScheduleStatus(value) {
       scheduleStatus = value
     },
-    setEvents(value) {
-      scheduleEvents = value
-    },
   }
 }
 
@@ -204,8 +201,8 @@ test('empty schedule can change week and uses cards on a narrow screen', async (
   await page.getByText('Nema preuzimanja ni povrata').waitFor()
   await page.getByText('Za odabrano razdoblje nema rezervacija.').waitFor()
   await page.getByRole('button', { name: 'Promijeni razdoblje' }).click()
-  await page.getByRole('button', { name: /14/ }).waitFor()
-  await page.getByRole('button', { name: /14/ }).click()
+  await page.getByRole('button', { name: '14 lipnja 2027', exact: true }).waitFor()
+  await page.getByRole('button', { name: '14 lipnja 2027', exact: true }).click()
   await page.getByRole('button', { name: 'Sljedeći tjedan' }).waitFor()
   assert.match(page.url(), /from=2027-06-14/)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
@@ -224,4 +221,35 @@ test('a schedule failure has a retry action', async (t) => {
   app.setScheduleStatus(200)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+})
+
+test('a later 403 removes cached schedule data and displays access denied', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+
+  app.setScheduleStatus(403)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.equal(await page.getByText('Adria 38').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Pokušaj ponovno' }).count(), 0)
+})
+
+test('same-day events sort by reservation ID and recorded dates show the full timestamp', async (t) => {
+  const sameDayEvents = [
+    scheduleEvent('2027-06-05', 'pickup', { id: 242 }),
+    scheduleEvent('2027-06-05', 'pickup', { id: 241 }),
+    scheduleEvent('2027-06-05', 'pickup', { id: 243, picked_up_at: '2027-06-06T06:10:00Z' }),
+  ]
+  const app = await setup(t, { events: sameDayEvents })
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  const links = page.getByRole('link', { name: /^Otvori rezervaciju/ })
+  await links.first().waitFor()
+  assert.deepEqual(
+    await links.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))),
+    ['Otvori rezervaciju #241', 'Otvori rezervaciju #242', 'Otvori rezervaciju #243'],
+  )
+  await page.getByText('Preuzeto 6. lip 2027. 08:10').first().waitFor()
 })

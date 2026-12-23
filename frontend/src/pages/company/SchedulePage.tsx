@@ -3,7 +3,6 @@ import {
   Card,
   Container,
   Group,
-  Loader,
   Paper,
   Popover,
   SimpleGrid,
@@ -14,13 +13,17 @@ import {
 } from '@mantine/core'
 import { DatePicker } from '@mantine/dates'
 import { IconCalendarEvent, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
+import 'dayjs/locale/hr'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { ApiError } from '../../api/client'
 import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
+import { calendarProps } from '../../components/calendarProps'
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
-import { formatDate } from '../../utils/format'
+import ForbiddenPage from '../errors/ForbiddenPage'
+import { formatDate, formatDateTime } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import styles from './SchedulePage.module.css'
 
@@ -61,6 +64,13 @@ const timeFormat = new Intl.DateTimeFormat('hr-HR', {
   timeZone: 'Europe/Zagreb',
 })
 
+const localDateFormat = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  timeZone: 'Europe/Zagreb',
+})
+
 function dayHeading(date: string) {
   const formatted = dayHeadingFormat.format(new Date(`${date}T00:00:00Z`))
   return formatted.charAt(0).toLocaleUpperCase('hr-HR') + formatted.slice(1)
@@ -73,8 +83,13 @@ function eventName(type: ScheduleEvent['type']) {
 function eventStatus(event: ScheduleEvent) {
   const timestamp =
     event.type === 'pickup' ? event.reservation.picked_up_at : event.reservation.returned_at
-  if (timestamp)
+  if (timestamp) {
+    const recordedDate = localDateFormat.format(new Date(timestamp))
+    if (recordedDate !== event.date) {
+      return `${event.type === 'pickup' ? 'Preuzeto' : 'Vraćeno'} ${formatDateTime(timestamp)}`
+    }
     return `${event.type === 'pickup' ? 'Preuzeto' : 'Vraćeno'} u ${timeFormat.format(new Date(timestamp))}`
+  }
   return event.type === 'pickup' ? 'Preuzimanje nije evidentirano' : 'Povrat nije evidentiran'
 }
 
@@ -187,13 +202,22 @@ function ScheduleEventTable({
 export default function SchedulePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [pickerOpened, setPickerOpened] = useState(false)
+  const queryClient = useQueryClient()
   const currentWeek = weekStartFor(todayInZagreb())
   const requestedFrom = searchParams.get('from')
   const from = weekStartFor(isDate(requestedFrom) ? requestedFrom : currentWeek)
   const to = addDays(from, 6)
   const query = useQuery({
     queryKey: reservationKeys.scheduleRange(from, to),
-    queryFn: ({ signal }) => getSchedule(from, to, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getSchedule(from, to, signal)
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 403)) throw error
+        queryClient.removeQueries({ queryKey: reservationKeys.schedule(), type: 'inactive' })
+        return null
+      }
+    },
     retry: false,
   })
 
@@ -207,9 +231,12 @@ export default function SchedulePage() {
 
   const days = useMemo(() => {
     const grouped = new Map<string, ScheduleEvent[]>()
-    const events = [...(query.data ?? [])].sort(
-      (a, b) => a.date.localeCompare(b.date) || (a.type === 'pickup' ? -1 : 1),
-    )
+    const events = [...(query.data ?? [])].sort((a, b) => {
+      const byDate = a.date.localeCompare(b.date)
+      if (byDate) return byDate
+      if (a.type !== b.type) return a.type === 'pickup' ? -1 : 1
+      return a.reservation.id - b.reservation.id
+    })
     for (const event of events) {
       const dayEvents = grouped.get(event.date) ?? []
       dayEvents.push(event)
@@ -217,6 +244,11 @@ export default function SchedulePage() {
     }
     return [...grouped.entries()]
   }, [query.data])
+
+  const isForbidden = query.data === null && !query.isError
+
+  if (query.isPending) return <PageLoader />
+  if (isForbidden) return <ForbiddenPage />
 
   function changeWeek(nextFrom: string, replace = false) {
     const nextParams = new URLSearchParams(searchParams)
@@ -258,7 +290,6 @@ export default function SchedulePage() {
           </Group>
         </Paper>
 
-        {query.isPending && <PageLoader />}
         {query.isError && !query.data && (
           <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
         )}
@@ -291,8 +322,7 @@ export default function SchedulePage() {
                 </Popover.Target>
                 <Popover.Dropdown>
                   <DatePicker
-                    aria-label="Odaberi datum u tjednu"
-                    locale="hr"
+                    {...calendarProps('Odaberi datum u tjednu', false, false)}
                     value={from}
                     onChange={(value) => {
                       if (value) {
@@ -325,13 +355,6 @@ export default function SchedulePage() {
               </SimpleGrid>
             </section>
           ))}
-
-        {query.data && query.isFetching && query.data.length === 0 && (
-          <Group role="status" gap="xs">
-            <Loader size="sm" />
-            <Text>Provjeravamo odabrani tjedan…</Text>
-          </Group>
-        )}
       </Stack>
     </Container>
   )
