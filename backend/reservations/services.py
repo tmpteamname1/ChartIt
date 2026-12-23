@@ -69,6 +69,9 @@ class FleetCatalog(Protocol):
     def get_vessel_for_update(self, vessel_id) -> Vessel | None:
         """Return the vessel with its company, locked until the end of the transaction."""
 
+    def get_services(self, service_ids) -> list[Service]:
+        """Like find_services, without locking the rows."""
+
     def find_services(self, service_ids) -> list[Service]:
         """Return the existing services among the ids, of any company and state, locked until commit."""
 
@@ -108,7 +111,7 @@ class ReservationService:
         period.ensure_not_in_past(self.today())
         service_ids = list(dict.fromkeys(service_ids))
         daily_price, selected, total = domain.price_rental(
-            vessel, period, service_ids, self._find_services(service_ids)
+            vessel, period, service_ids, self.catalog.get_services(service_ids)
         )
         return Quote(
             available=not self.repository.has_conflict(vessel.pk, period),
@@ -333,6 +336,9 @@ class DjangoFleetCatalog:
             .filter(pk=vessel_id)
             .first()
         )
+
+    def get_services(self, service_ids):
+        return list(Service.objects.filter(pk__in=service_ids).order_by('pk'))
 
     def find_services(self, service_ids):
         # Lock in deterministic pk order to serialize against concurrent service deactivation

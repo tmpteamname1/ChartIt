@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from accounts.models import User
@@ -215,3 +215,36 @@ class CustomerLookupApiTests(TestCase):
         Company.objects.filter(pk=self.company.pk).update(is_active=False)
         self.client.force_login(self.employee)
         self.assertEqual(self.lookup('ana@example.com').status_code, 403)
+
+
+class QuoteOutsideTransactionTests(TransactionTestCase):
+    """TestCase wraps every test in a transaction, which hides row locks taken without one."""
+
+    def test_quote_with_services(self):
+        company = make_company('Test d.o.o.', '12345678903')
+        vessel = Vessel.objects.create(
+            company=company,
+            category=Category.objects.create(name='Jedrilica'),
+            home_port=Port.objects.create(name='Split', latitude='43.5', longitude='16.4'),
+            name='Burin',
+            length_m='12.00',
+            max_people=6,
+            cabins=3,
+            year_built=2015,
+            daily_price='150.00',
+        )
+        skipper = Service.objects.create(company=company, name='Skiper', price='100.00')
+        start = timezone.localdate() + timedelta(days=30)
+
+        response = self.client.get(
+            QUOTE_URL,
+            {
+                'vessel': vessel.pk,
+                'start_date': start.isoformat(),
+                'end_date': (start + timedelta(days=7)).isoformat(),
+                'services': str(skipper.pk),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['total'], '1150.00')
