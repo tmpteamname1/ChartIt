@@ -83,12 +83,12 @@ function customerName(event: ScheduleEvent) {
   return [first_name, last_name].filter(Boolean).join(' ') || email
 }
 
-function ReservationLink({ id }: { id: number }) {
+function ReservationLink({ id, scheduleFrom }: { id: number; scheduleFrom: string }) {
   return (
     <Button
       component={Link}
       to={`/tvrtka/rezervacije/${id}`}
-      state={{ from: 'schedule' }}
+      state={{ from: 'schedule', scheduleFrom }}
       variant="subtle"
       size="compact-sm"
       aria-label={`Otvori rezervaciju #${id}`}
@@ -98,7 +98,13 @@ function ReservationLink({ id }: { id: number }) {
   )
 }
 
-function ScheduleEventCard({ event }: { event: ScheduleEvent }) {
+function ScheduleEventCard({
+  event,
+  scheduleFrom,
+}: {
+  event: ScheduleEvent
+  scheduleFrom: string
+}) {
   return (
     <Card withBorder className={styles.eventCard}>
       <Stack gap="xs">
@@ -128,13 +134,19 @@ function ScheduleEventCard({ event }: { event: ScheduleEvent }) {
           </Text>
           <Text className={styles.value}>{event.reservation.vessel.home_port.name}</Text>
         </div>
-        <ReservationLink id={event.reservation.id} />
+        <ReservationLink id={event.reservation.id} scheduleFrom={scheduleFrom} />
       </Stack>
     </Card>
   )
 }
 
-function ScheduleEventTable({ events }: { events: ScheduleEvent[] }) {
+function ScheduleEventTable({
+  events,
+  scheduleFrom,
+}: {
+  events: ScheduleEvent[]
+  scheduleFrom: string
+}) {
   return (
     <div className={styles.desktopTable}>
       <Table striped highlightOnHover withTableBorder withColumnBorders>
@@ -162,7 +174,7 @@ function ScheduleEventTable({ events }: { events: ScheduleEvent[] }) {
                 {event.reservation.vessel.home_port.name}
               </Table.Td>
               <Table.Td>
-                <ReservationLink id={event.reservation.id} />
+                <ReservationLink id={event.reservation.id} scheduleFrom={scheduleFrom} />
               </Table.Td>
             </Table.Tr>
           ))}
@@ -301,10 +313,14 @@ export default function SchedulePage() {
               <Title id={`schedule-day-${date}`} order={2} size="h3">
                 {dayHeading(date)}
               </Title>
-              <ScheduleEventTable events={events} />
+              <ScheduleEventTable events={events} scheduleFrom={from} />
               <SimpleGrid className={styles.mobileCards} cols={1} spacing="sm">
                 {events.map((event) => (
-                  <ScheduleEventCard key={`${event.reservation.id}-${event.type}`} event={event} />
+                  <ScheduleEventCard
+                    key={`${event.reservation.id}-${event.type}`}
+                    event={event}
+                    scheduleFrom={from}
+                  />
                 ))}
               </SimpleGrid>
             </section>

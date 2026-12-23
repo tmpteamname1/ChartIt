@@ -107,7 +107,7 @@ async function setup(t, options = {}) {
     assert.deepEqual(errors, [])
   })
   await page.setViewportSize({ width: options.width ?? 1280, height: options.height ?? 900 })
-  await page.clock.setFixedTime(new Date('2027-06-05T12:00:00Z'))
+  await page.clock.setFixedTime(new Date('2027-06-15T12:00:00Z'))
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname
@@ -155,7 +155,7 @@ async function setup(t, options = {}) {
 test('week is stored in the URL, events are grouped with status, and detail returns to schedule', async (t) => {
   const app = await setup(t)
   const { page } = app
-  await page.goto(schedulePath)
+  await page.goto(`${schedulePath}?from=2027-05-31`)
 
   await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
   assert.match(page.url(), /from=2027-05-31/)
@@ -179,6 +179,7 @@ test('week is stored in the URL, events are grouped with status, and detail retu
   await page.getByRole('heading', { name: 'Detalji rezervacije #241' }).waitFor()
   await page.getByRole('link', { name: 'Povratak na raspored' }).click()
   await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  assert.match(page.url(), /from=2027-05-31/)
   await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
   await page.getByText('Nema preuzimanja ni povrata').waitFor()
   assert.match(page.url(), /from=2027-06-07/)
