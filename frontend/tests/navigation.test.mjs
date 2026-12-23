@@ -432,7 +432,7 @@ for (const path of ['/tvrtka/flota/', '/TVRTKA/FLOTA']) {
 
 test('keyboard users can skip the header and sidebar and leave unfinished screens', async (t) => {
   const page = await setup(t, session('VLASNIK'))
-  await page.goto('/tvrtka/raspored')
+  await page.goto('/tvrtka/podaci')
   await page.getByText('Ova stranica još nije dostupna.').waitFor()
   await page.keyboard.press('Tab')
   await page

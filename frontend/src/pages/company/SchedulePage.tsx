@@ -21,7 +21,7 @@ import { ApiError } from '../../api/client'
 import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
 import { calendarProps } from '../../components/calendarProps'
 import { LoadError } from '../../components/LoadError'
-import PageLoader from '../../components/PageLoader'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import ForbiddenPage from '../errors/ForbiddenPage'
 import { formatDate, formatDateTime } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
@@ -247,8 +247,21 @@ export default function SchedulePage() {
 
   const isForbidden = query.data === null && !query.isError
 
-  if (query.isPending) return <PageLoader />
+  if (query.isPending && !query.isPaused) return <PageLoader />
   if (isForbidden) return <ForbiddenPage />
+
+  if (query.isPending) {
+    return (
+      <Container size="xl" px={0} className={styles.page}>
+        <Stack gap="md">
+          <Title order={1} className={styles.title}>
+            Raspored preuzimanja i povrata
+          </Title>
+          <PausedLoad />
+        </Stack>
+      </Container>
+    )
+  }
 
   function changeWeek(nextFrom: string, replace = false) {
     const nextParams = new URLSearchParams(searchParams)
