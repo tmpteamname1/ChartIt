@@ -86,22 +86,22 @@ Izvor „Odobreni zadatak” označava zahtjev iz projektnog zadatka. Izvor „O
 
 ## 2.6 Sljedivost zahtjeva
 
-Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *na čekanju* znači da je provedba preostala u trenutku predaje. Navedene klase upućuju na testove u datotekama `backend/<aplikacija>/tests.py`. Provedena ispitivanja, ishodi i odgovarajuće revizije navedeni su u poglavlju 5. [Revizija `9e6aea3`](https://github.com/tmpteamname1/ChartIt/tree/9e6aea3733ee369e7d8a7912374cae5e471e1b84) · [Ispitivanje](5-Ispitivanje.md)
+Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *na čekanju* znači da je provedba preostala u trenutku predaje. Navedene klase upućuju na testove u datotekama `backend/<aplikacija>/tests.py` i `backend/<aplikacija>/test_*.py`. Provedena ispitivanja, ishodi i odgovarajuće revizije navedeni su u poglavlju 5. [Revizija `9e6aea3`](https://github.com/tmpteamname1/ChartIt/tree/9e6aea3733ee369e7d8a7912374cae5e471e1b84) · [Ispitivanje](5-Ispitivanje.md)
 
 | ID zahtjeva | Obrazac uporabe / modul | Arhitekturna realizacija | Ispitivanje ili provjera |
 | --- | --- | --- | --- |
 | F-01 | UC-01 | Javni dio i REST API (`fleet`) | `VesselListApiTests`, `PublicApiTests` i ST-04 provjeravaju API. Ekran pretrage filtrirao je probne podatke, a filtar po terminu bio je planiran. |
 | F-02 | UC-11 | Javni API (`fleet`, `companies`) | `VesselDetailApiTests` i `PublicCompanyApiTests` provjeravaju dohvat. Cjelovit ekran detalja i prikaz termina bili su planirani. |
-| F-03 | UC-02, UC-05 | Korisnički dio; Usluga rezervacija (`reservations`) | *na čekanju* |
+| F-03 | UC-02, UC-05 | Korisnički dio; Usluga rezervacija (`reservations`). Korisnički API `POST /api/reservation-requests/` spojen je nakon predaje (#157); rezervacija iz panela tvrtke pripada F-11. | `CustomerApiTests` (`reservations/test_api.py`) provjerava da zahtjev nastaje u statusu „zahtjev” s iznosom koji računa poslužitelj, te greške `price_changed` i `period_unavailable`. Pravila stvaranja provjeravaju testovi domene i servisa (#155). Ekran zahtjeva u Reactu bio je planiran. |
 | F-04 | UC-02, UC-03, UC-05, UC-09, UC-12 | Usluga rezervacija i ograničenje isključivanja u bazi (ADR-03) | `DatabaseExtensionTests` provjerava proširenje `btree_gist`. Model rezervacije, ograničenje preklapanja i provjera istodobnih zahtjeva bili su planirani. |
 | F-05 | UC-02, UC-03, UC-05, UC-12, UC-13 | Usluga rezervacija | *na čekanju* |
-| F-06 | UC-03 | Korisnički dio; Usluga rezervacija | *na čekanju* |
+| F-06 | UC-03 | Korisnički dio; Usluga rezervacija. Korisnički API `GET /api/my-reservations/` i detalj spojeni su nakon predaje (#157). | `CustomerApiTests` provjerava da korisnik vidi samo vlastite rezervacije (tuđa daje 404), filtar po statusu, kontakt tvrtke i odabrane usluge (i za deaktiviranu tvrtku) te da broj upita ne raste s brojem rezervacija. Ekrani u Reactu bili su planirani. |
 | F-07 | UC-03, UC-05, UC-12 | Usluga obavijesti (`reservations/notifications.py`, Brevo) | `EmailNotificationTests` provjerava sadržaj potvrde (i za rezervaciju iz panela), odbijanja i otkazivanja te da greška pružatelja ne mijenja status i bilježi se u zapisima (#160). Dostava na javnoj instanci provjerava se ručno. |
 | F-08 | UC-04 | Panel tvrtke i upravljanje flotom (`fleet`) | `VesselTests`, `PhotoTests`, `VesselAdminTests` i `CompanyVesselApiTests` provjeravaju model, Django admin i dohvat flote (#101). Obrazac novog plovila radio je s probnim podacima. Stvaranje kroz API spojeno je nakon predaje (#102). |
 | F-09 | UC-04 | Panel tvrtke i upravljanje flotom | `VesselTests` pokriva pohranu dnevne cijene. Uređivanje cijena u panelu i cjenik dodatnih usluga bili su planirani. |
 | F-10 | UC-09 | Panel tvrtke; Upravljanje flotom | *na čekanju* |
 | F-11 | UC-05, UC-12 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
-| F-12 | UC-03 | Korisnički dio; Usluga rezervacija | *na čekanju* |
+| F-12 | UC-03 | Korisnički dio; Usluga rezervacija. `POST /api/my-reservations/<id>/cancel/` i polje `can_cancel` spojeni su nakon predaje (#157). | `CustomerApiTests` provjerava otkazivanje vlastite rezervacije, odbijanje na dan početka najma (`invalid_status_transition`) i `can_cancel` za sva stanja. Rok otkazivanja provjeravaju i testovi domene (#155). Ekran otkazivanja bio je planiran. |
 | F-13 | UC-06, UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
 | F-14 | UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
 | F-15 | UC-07 | Panel tvrtke; Statistika i izvještaj | *na čekanju* |

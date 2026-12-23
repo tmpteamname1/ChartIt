@@ -536,6 +536,7 @@ Uloga se provjerava na poslužitelju klasama dopuštenja iz `backend/accounts/pe
 | `IsCompanyOwner` | VLASNIK |
 | `IsCompanyEmployee` | DJELATNIK, VLASNIK (vlasnik može sve što i djelatnik) |
 | `HasActiveCompany` | Korisnik ima tvrtku i ta je tvrtka aktivna; `CompanyScopedMixin` je dodaje sam |
+| `IsCustomer` | KORISNIK |
 
 ```python
 from accounts.permissions import IsCompanyOwner
