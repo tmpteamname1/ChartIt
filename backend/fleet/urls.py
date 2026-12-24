@@ -25,17 +25,17 @@ router.register('company/services', CompanyServiceViewSet, basename='company-ser
 
 urlpatterns = [
     path(
-        'company/vessels/<int:vessel_id>/photos/',
+        'company/vessels/<int:id>/photos/',
         VesselPhotoUploadView.as_view(),
         name='company-vessel-photo-upload',
     ),
     path(
-        'company/vessels/<int:vessel_id>/photos/order/',
+        'company/vessels/<int:id>/photos/order/',
         VesselPhotoOrderView.as_view(),
         name='company-vessel-photo-order',
     ),
     path(
-        'company/vessels/<int:vessel_id>/photos/<int:photo_id>/',
+        'company/vessels/<int:id>/photos/<int:photo_id>/',
         VesselPhotoDetailView.as_view(),
         name='company-vessel-photo-detail',
     ),
