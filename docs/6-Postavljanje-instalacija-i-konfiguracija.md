@@ -243,6 +243,8 @@ Varijable koje su već postavljene u okruženju (Docker, Render ili naredbeni re
 | `GOOGLE_CLIENT_ID` | ne | nema | OAuth Client ID iz Google Cloud Consolea (`xxx.apps.googleusercontent.com`). Lokalno ID klijenta "ChartIt Web Client (lokalno)", na Renderu ID produkcijskog klijenta. |
 | `GOOGLE_CLIENT_SECRET` | da | nema | OAuth Client Secret (`GOCSPX-...`) istog klijenta. Lokalno secret lokalnog klijenta; produkcijski secret postoji samo na Renderu. |
 | `ENABLE_TEST_LOGIN` | ne | `False` | Uključuje testnu prijavu (odjeljak [Testna prijava](#testna-prijava)). Samo lokalno. |
+| `VITE_ENABLE_TEST_LOGIN` | ne | `false` | Prikazuje izbornik testne prijave. Za prijavu treba uključiti i `ENABLE_TEST_LOGIN`. |
+| `VITE_MOCK_COMPANY` | ne | `false` | U lokalnom razvoju uključuje probne podatke za djelatnike i profil tvrtke. |
 | `EMAIL_BACKEND` | ne | `django.core.mail.backends.console.EmailBackend` | Način slanja e-pošte (odjeljak [Slanje e-pošte](#slanje-e-pošte)). Lokalno se poruke ispisuju u konzoli backenda; na Renderu `anymail.backends.brevo.EmailBackend`. |
 | `DEFAULT_FROM_EMAIL` | ne | `ChartIt <noreply@localhost>` | Pošiljatelj obavijesti. Na Renderu timska adresa iz odjeljka [Registracija OAuth aplikacije](#registracija-oauth-aplikacije), potvrđena kod Breva. |
 | `BREVO_API_KEY` | da | prazno | API ključ Breva (`xkeysib-...`). Postoji samo na Renderu; lokalno nije potreban. |
@@ -252,7 +254,9 @@ Nove varijable upisuju se u ovu tablicu i u `.env.example` u istom PR-u u kojem 
 
 #### Frontend
 
-API se poziva relativnim putanjama (`/api/...`), koje u razvoju Vite prosljeđuje na Django, a u produkciji ih poslužuje Django s istog origina. Zato frontend ne treba adresu API-ja i ne postoji `frontend/.env.example`. Jedina varijabla frontenda je `VITE_ENABLE_TEST_LOGIN` (prikaz izbornika testne prijave), koju Vite čita iz istog `.env` u korijenu repozitorija.
+API se poziva relativnim putanjama (`/api/...`), koje u razvoju Vite prosljeđuje na Django, a u produkciji ih poslužuje Django s istog origina. Zato frontend ne treba adresu API-ja i ne postoji `frontend/.env.example`. Vite čita varijable iz datoteke `.env` u korijenu repozitorija. Nakon promjene ponovno pokrenite `npm run dev`.
+
+Djelatnici i profil tvrtke zadano koriste Django API. Za probu postavite `VITE_MOCK_COMPANY=true` i prijavite se kao vlasnik. Na stranici **Djelatnici** možete dodati `ana@example.com` ili pokušati aktivirati `iva@example.com`, čiji je račun deaktivirao administrator. Promjene probnih podataka vrijede samo do ponovnog učitavanja stranice. Postavka ne utječe na ostale module. Za prijavu je i dalje potreban Django. Produkcijska verzija zanemaruje ovu postavku.
 
 Sve varijable s prefiksom `VITE_` ugrađuju se u JavaScript koji preuzima preglednik, dakle javne su. U njih se nikad ne stavljaju tajne. Zbog toga se, na primjer, vremenska prognoza dohvaća preko poslužitelja, a ne izravno iz preglednika (ADR-05).
 
