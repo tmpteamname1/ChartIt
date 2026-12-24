@@ -51,9 +51,7 @@ class CompanyReservationApiTests(TestCase):
             'djelatnik-a2', Role.DJELATNIK, cls.company, first_name='Marko', last_name='Marić'
         )
         cls.other_owner = make_user('vlasnik-b', Role.VLASNIK, cls.other_company)
-        cls.customer = make_user(
-            'korisnik-a', Role.KORISNIK, first_name='Iva', last_name='Ivić'
-        )
+        cls.customer = make_user('korisnik-a', Role.KORISNIK, first_name='Iva', last_name='Ivić')
         cls.other_customer = make_user('korisnik-b', Role.KORISNIK)
         cls.administrator = make_user('administrator', Role.ADMINISTRATOR)
 
