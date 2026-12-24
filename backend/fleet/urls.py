@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .views import (
@@ -7,6 +8,9 @@ from .views import (
     PlatformCategoryViewSet,
     PlatformPortViewSet,
     PortViewSet,
+    VesselPhotoDetailView,
+    VesselPhotoOrderView,
+    VesselPhotoUploadView,
     VesselViewSet,
 )
 
@@ -19,4 +23,21 @@ router.register('vessels', VesselViewSet, basename='vessel')
 router.register('company/vessels', CompanyVesselViewSet, basename='company-vessel')
 router.register('company/services', CompanyServiceViewSet, basename='company-service')
 
-urlpatterns = router.urls
+urlpatterns = [
+    path(
+        'company/vessels/<int:vessel_id>/photos/',
+        VesselPhotoUploadView.as_view(),
+        name='company-vessel-photo-upload',
+    ),
+    path(
+        'company/vessels/<int:vessel_id>/photos/order/',
+        VesselPhotoOrderView.as_view(),
+        name='company-vessel-photo-order',
+    ),
+    path(
+        'company/vessels/<int:vessel_id>/photos/<int:photo_id>/',
+        VesselPhotoDetailView.as_view(),
+        name='company-vessel-photo-detail',
+    ),
+    *router.urls,
+]

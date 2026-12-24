@@ -14,6 +14,8 @@ from companies.serializers import COMPANY_MISMATCH_ERROR, matches_company_id
 
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
 
+MAX_PHOTOS = 10
+
 
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -328,3 +330,35 @@ class CompanyServiceSerializer(serializers.ModelSerializer):
         instance.save(update_fields=list(validated_data.keys()))
         instance.refresh_from_db()
         return instance
+
+
+class CompanyPhotoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Photo
+        fields = ['id', 'image', 'thumbnail', 'sort_order']
+        read_only_fields = ['id', 'thumbnail', 'sort_order']
+        # extra_kwargs, a ne ručna deklaracija polja: tako ostaju validatori
+        # iz modela (IMAGE_VALIDATORS: vrsta i veličina).
+        extra_kwargs = {
+            'image': {
+                'error_messages': {
+                    'required': 'Odaberite fotografiju.',
+                    'invalid': 'Priložena datoteka nije ispravna.',
+                    'empty': 'Priložena datoteka je prazna.',
+                    'invalid_image': 'Datoteka nije ispravna slika.',
+                }
+            }
+        }
+
+
+class CompanyVesselDetailSerializer(CompanyVesselSerializer):
+    """Detalji plovila u panelu: uz polja iz popisa i fotografije redom prikaza."""
+
+    photos = CompanyPhotoSerializer(many=True, read_only=True)
+
+    class Meta(CompanyVesselSerializer.Meta):
+        fields = [*CompanyVesselSerializer.Meta.fields, 'photos']
+
+
+class PhotoOrderSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=True)
