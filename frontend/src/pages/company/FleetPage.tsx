@@ -45,6 +45,10 @@ const LIST_HEADING_ID = 'fleet-list-heading'
 // Only names get it: on headers or prices it would split words and amounts when space is short.
 const WRAP_ANYWHERE = { overflowWrap: 'anywhere' } as const
 
+function isUncertainOutcome(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500
+}
+
 // The page lives in the URL (?page=2) so it survives a reload; anything else is the first page.
 function pageFromSearch(searchParams: URLSearchParams): number {
   const page = Number(searchParams.get('page') ?? 1)
@@ -94,7 +98,7 @@ function VesselName({ vessel }: { vessel: CompanyVessel }) {
 interface RowActionsProps {
   vessel: CompanyVessel
   returnTo: string
-  togglePending: boolean
+  actionsDisabled: boolean
   activatingId: number | null
   onDeactivate: (vessel: CompanyVessel) => void
   onActivate: (vessel: CompanyVessel) => void
@@ -103,12 +107,12 @@ interface RowActionsProps {
 function VesselActions({
   vessel,
   returnTo,
-  togglePending,
+  actionsDisabled,
   activatingId,
   onDeactivate,
   onActivate,
 }: RowActionsProps) {
-  const activatingThis = togglePending && activatingId === vessel.id
+  const activatingThis = activatingId === vessel.id
   return (
     <>
       <Button
@@ -134,7 +138,7 @@ function VesselActions({
           size="sm"
           variant="outline"
           color="red.9"
-          disabled={togglePending}
+          disabled={actionsDisabled}
           onClick={() => onDeactivate(vessel)}
         >
           Deaktiviraj
@@ -144,7 +148,7 @@ function VesselActions({
           type="button"
           size="sm"
           variant="light"
-          disabled={togglePending}
+          disabled={actionsDisabled}
           leftSection={activatingThis && <Loader size="xs" color="currentColor" />}
           aria-busy={activatingThis}
           onClick={() => onActivate(vessel)}
@@ -159,7 +163,7 @@ function VesselActions({
 interface ListViewProps {
   vessels: CompanyVessel[]
   returnTo: string
-  togglePending: boolean
+  actionsDisabled: boolean
   activatingId: number | null
   onDeactivate: (vessel: CompanyVessel) => void
   onActivate: (vessel: CompanyVessel) => void
@@ -168,7 +172,7 @@ interface ListViewProps {
 function VesselTable({
   vessels,
   returnTo,
-  togglePending,
+  actionsDisabled,
   activatingId,
   onDeactivate,
   onActivate,
@@ -207,7 +211,7 @@ function VesselTable({
                   <VesselActions
                     vessel={vessel}
                     returnTo={returnTo}
-                    togglePending={togglePending}
+                    actionsDisabled={actionsDisabled}
                     activatingId={activatingId}
                     onDeactivate={onDeactivate}
                     onActivate={onActivate}
@@ -225,7 +229,7 @@ function VesselTable({
 function VesselCards({
   vessels,
   returnTo,
-  togglePending,
+  actionsDisabled,
   activatingId,
   onDeactivate,
   onActivate,
@@ -266,7 +270,7 @@ function VesselCards({
             <VesselActions
               vessel={vessel}
               returnTo={returnTo}
-              togglePending={togglePending}
+              actionsDisabled={actionsDisabled}
               activatingId={activatingId}
               onDeactivate={onDeactivate}
               onActivate={onActivate}
@@ -283,7 +287,7 @@ function VesselList({
   query,
   onPageChange,
   returnTo,
-  togglePending,
+  actionsDisabled,
   activatingId,
   onDeactivate,
   onActivate,
@@ -292,7 +296,7 @@ function VesselList({
   query: UseQueryResult<Paginated<CompanyVessel>>
   onPageChange: (page: number) => void
   returnTo: string
-  togglePending: boolean
+  actionsDisabled: boolean
   activatingId: number | null
   onDeactivate: (vessel: CompanyVessel) => void
   onActivate: (vessel: CompanyVessel) => void
@@ -342,7 +346,7 @@ function VesselList({
         <VesselTable
           vessels={data.results}
           returnTo={returnTo}
-          togglePending={togglePending}
+          actionsDisabled={actionsDisabled}
           activatingId={activatingId}
           onDeactivate={onDeactivate}
           onActivate={onActivate}
@@ -350,7 +354,7 @@ function VesselList({
         <VesselCards
           vessels={data.results}
           returnTo={returnTo}
-          togglePending={togglePending}
+          actionsDisabled={actionsDisabled}
           activatingId={activatingId}
           onDeactivate={onDeactivate}
           onActivate={onActivate}
@@ -375,12 +379,17 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   const page = pageFromSearch(searchParams)
   const queryClient = useQueryClient()
   const toggling = useRef(false)
+  const errorSeqRef = useRef(0)
   const pageErrorRef = useRef<HTMLDivElement>(null)
   const modalErrorRef = useRef<HTMLDivElement>(null)
   const [deactivating, setDeactivating] = useState<CompanyVessel | null>(null)
+  const [returnFocus, setReturnFocus] = useState(true)
   const [activatingId, setActivatingId] = useState<number | null>(null)
-  const [modalError, setModalError] = useState<string | null>(null)
-  const [pageError, setPageError] = useState<string | null>(null)
+  const [modalError, setModalError] = useState<{ id: number; message: string } | null>(null)
+  const [pageError, setPageError] = useState<{ id: number; message: string } | null>(null)
+
+  const showPageError = (message: string) => setPageError({ id: ++errorSeqRef.current, message })
+  const showModalError = (message: string) => setModalError({ id: ++errorSeqRef.current, message })
 
   const query = useQuery({
     queryKey: companyKeys.vessels(page),
@@ -398,18 +407,21 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
     networkMode: 'always',
     retry: false,
     onSuccess: (updated, { active }) => {
-      queryClient.setQueryData<Paginated<CompanyVessel>>(companyKeys.vessels(page), (current) =>
-        current
-          ? {
-              ...current,
-              results: current.results.map((item) => (item.id === updated.id ? updated : item)),
-            }
-          : current,
+      queryClient.setQueriesData<Paginated<CompanyVessel>>(
+        { queryKey: companyKeys.vesselLists() },
+        (current) =>
+          current
+            ? {
+                ...current,
+                results: current.results.map((item) => (item.id === updated.id ? updated : item)),
+              }
+            : current,
       )
       void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
       void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(updated.id) })
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
       void queryClient.invalidateQueries({ queryKey: reservationKeys.companyVessels() })
+      setReturnFocus(false)
       setDeactivating(null)
       setModalError(null)
       setPageError(null)
@@ -418,24 +430,45 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
         body: updated.name,
       })
     },
-    onError: (err, { active }) => {
+    onError: (err, { vessel, active }) => {
       const notFound = err instanceof ApiError && err.status === 404
       if (notFound) {
         void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
+        void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
+        if (!active) {
+          setReturnFocus(false)
+          setDeactivating(null)
+          setModalError(null)
+        }
+        showPageError('Plovilo više nije dostupno.')
+        return
       }
-      const message = notFound
-        ? 'Plovilo više nije dostupno.'
-        : active
-          ? 'Plovilo nije moguće aktivirati. Pokušajte ponovno.'
-          : 'Plovilo nije moguće deaktivirati. Pokušajte ponovno.'
-      if (active) setPageError(message)
-      else setModalError(message)
+      if (isUncertainOutcome(err)) {
+        void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
+        void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
+        void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+        void queryClient.invalidateQueries({ queryKey: reservationKeys.companyVessels() })
+      }
+      const message = active
+        ? 'Plovilo nije moguće aktivirati. Pokušajte ponovno.'
+        : 'Plovilo nije moguće deaktivirati. Pokušajte ponovno.'
+      if (active) showPageError(message)
+      else showModalError(message)
     },
     onSettled: () => {
       toggling.current = false
       setActivatingId(null)
     },
   })
+
+  if (deactivating && !toggleMutation.isPending && !query.isPlaceholderData && query.data) {
+    const refreshed = query.data.results.find((item) => item.id === deactivating.id)
+    if (refreshed && !refreshed.is_active) {
+      setReturnFocus(false)
+      setDeactivating(null)
+      setModalError(null)
+    }
+  }
 
   useEffect(() => {
     if (pageError) {
@@ -457,7 +490,8 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   }
 
   const openDeactivate = (vessel: CompanyVessel) => {
-    if (toggling.current || toggleMutation.isPending) return
+    if (query.isPlaceholderData || toggling.current || toggleMutation.isPending) return
+    setReturnFocus(true)
     setModalError(null)
     setPageError(null)
     setDeactivating(vessel)
@@ -472,8 +506,9 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   const confirmDeactivate = () => {
     if (!deactivating || toggling.current || toggleMutation.isPending) return
     setModalError(null)
+    onNotice?.(null)
     if (!navigator.onLine) {
-      setModalError(
+      showModalError(
         'Mrežna veza je prekinuta. Plovilo nije deaktivirano. Nakon povratka veze pokušajte ponovno.',
       )
       return
@@ -483,10 +518,11 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   }
 
   const activateVessel = (vessel: CompanyVessel) => {
-    if (toggling.current || toggleMutation.isPending) return
+    if (query.isPlaceholderData || toggling.current || toggleMutation.isPending) return
     setPageError(null)
+    onNotice?.(null)
     if (!navigator.onLine) {
-      setPageError(
+      showPageError(
         'Mrežna veza je prekinuta. Plovilo nije aktivirano. Nakon povratka veze pokušajte ponovno.',
       )
       return
@@ -497,6 +533,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   }
 
   const deactivatingPending = toggleMutation.isPending && activatingId === null
+  const actionsDisabled = toggleMutation.isPending || query.isPlaceholderData
 
   return (
     <Stack>
@@ -515,7 +552,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
           closeButtonLabel="Zatvori poruku"
           onClose={() => setPageError(null)}
         >
-          {pageError}
+          {pageError.message}
         </Alert>
       )}
       {query.data && query.data.count > 0 && (
@@ -528,7 +565,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
         query={query}
         onPageChange={changePage}
         returnTo={returnTo}
-        togglePending={toggleMutation.isPending}
+        actionsDisabled={actionsDisabled}
         activatingId={activatingId}
         onDeactivate={openDeactivate}
         onActivate={activateVessel}
@@ -539,6 +576,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
         title={
           deactivating ? `Deaktivirati plovilo ${deactivating.name}?` : 'Deaktivirati plovilo?'
         }
+        returnFocus={returnFocus}
         closeOnEscape={!deactivatingPending}
         closeOnClickOutside={!deactivatingPending}
         withCloseButton={!deactivatingPending}
@@ -552,7 +590,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
           </Stack>
           {modalError && (
             <Alert ref={modalErrorRef} tabIndex={-1} color="red" role="alert">
-              {modalError}
+              {modalError.message}
             </Alert>
           )}
           <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end" gap="sm">

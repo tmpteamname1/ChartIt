@@ -60,7 +60,9 @@ function formatDecimalInput(value: string): string {
 
 function readReturnTo(state: unknown): string {
   const target = (state as { returnTo?: unknown } | null)?.returnTo
-  return typeof target === 'string' && target.startsWith(fleetPath) ? target : fleetPath
+  return typeof target === 'string' && (target === fleetPath || target.startsWith(`${fleetPath}?`))
+    ? target
+    : fleetPath
 }
 
 function readVesselForm(form: HTMLFormElement) {
@@ -203,22 +205,25 @@ function mapServerErrors(error: ApiError, values: VesselCreate) {
 
 function VesselNotFound() {
   return (
-    <Stack gap="md" maw={840}>
-      <Title order={1}>Izmjena plovila</Title>
-      <Alert role="alert" title="Plovilo nije pronađeno">
-        Traženi podaci nisu dostupni.
-      </Alert>
-      <div>
-        <Button
-          component={Link}
-          to={fleetPath}
-          variant="light"
-          leftSection={<IconArrowLeft size={18} aria-hidden />}
-        >
-          Povratak na flotu
-        </Button>
-      </div>
-    </Stack>
+    <>
+      <PageTitle title="Izmjena plovila" />
+      <Stack gap="md" maw={840}>
+        <Title order={1}>Izmjena plovila</Title>
+        <Alert role="alert" title="Plovilo nije pronađeno">
+          Traženi podaci nisu dostupni.
+        </Alert>
+        <div>
+          <Button
+            component={Link}
+            to={fleetPath}
+            variant="light"
+            leftSection={<IconArrowLeft size={18} aria-hidden />}
+          >
+            Povratak na flotu
+          </Button>
+        </div>
+      </Stack>
+    </>
   )
 }
 
@@ -459,6 +464,7 @@ function useFocusFormErrors(
   formErrorRef: React.RefObject<HTMLDivElement | null>,
   fieldErrors: Partial<Record<keyof VesselCreate, string>>,
   formError: ReactNode,
+  errorSeq: number,
   isPending: boolean,
 ) {
   useEffect(() => {
@@ -471,7 +477,7 @@ function useFocusFormErrors(
       formErrorRef.current?.focus({ preventScroll: true })
       formErrorRef.current?.scrollIntoView({ block: 'center' })
     }
-  }, [fieldErrors, formError, formErrorRef, formRef, isPending])
+  }, [errorSeq, fieldErrors, formError, formErrorRef, formRef, isPending])
 }
 
 function NewVesselForm() {
@@ -482,6 +488,7 @@ function NewVesselForm() {
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
+  const [errorSeq, setErrorSeq] = useState(0)
   const categories = useQuery({
     queryKey: catalogKeys.categories(),
     queryFn: ({ signal }) => getCategories(signal),
@@ -510,7 +517,7 @@ function NewVesselForm() {
   const optionsEmpty =
     !loadingOptions && !optionsError && (!categories.data?.length || !ports.data?.length)
 
-  useFocusFormErrors(formRef, formErrorRef, fieldErrors, formError, isPending)
+  useFocusFormErrors(formRef, formErrorRef, fieldErrors, formError, errorSeq, isPending)
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -519,11 +526,15 @@ function NewVesselForm() {
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
     setFormError(null)
-    if (Object.keys(errors).length > 0) return
+    if (Object.keys(errors).length > 0) {
+      setErrorSeq((n) => n + 1)
+      return
+    }
     if (!navigator.onLine) {
       setFormError(
         'Mrežna veza je prekinuta. Zahtjev nije poslan. Unos je sačuvan u obrascu. Nakon povratka veze pokušajte ponovno.',
       )
+      setErrorSeq((n) => n + 1)
       return
     }
 
@@ -547,6 +558,7 @@ function NewVesselForm() {
               .
             </>,
           )
+          setErrorSeq((n) => n + 1)
           return
         }
         if (error instanceof ApiError && error.status === 400) {
@@ -557,6 +569,7 @@ function NewVesselForm() {
           setFieldErrors({})
           setFormError('Plovilo nije moguće spremiti. Pokušajte ponovno.')
         }
+        setErrorSeq((n) => n + 1)
       },
     })
   }
@@ -604,6 +617,7 @@ function EditVesselForm({
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
+  const [errorSeq, setErrorSeq] = useState(0)
 
   const { mutate, isPending } = useMutation({
     mutationFn: (patch: VesselUpdate) => updateVessel(vessel.id, patch),
@@ -620,7 +634,7 @@ function EditVesselForm({
     },
   })
 
-  useFocusFormErrors(formRef, formErrorRef, fieldErrors, formError, isPending)
+  useFocusFormErrors(formRef, formErrorRef, fieldErrors, formError, errorSeq, isPending)
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -629,11 +643,15 @@ function EditVesselForm({
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
     setFormError(null)
-    if (Object.keys(errors).length > 0) return
+    if (Object.keys(errors).length > 0) {
+      setErrorSeq((n) => n + 1)
+      return
+    }
     if (!navigator.onLine) {
       setFormError(
         'Mrežna veza je prekinuta. Promjene nisu poslane. Unos je sačuvan u obrascu. Nakon povratka veze pokušajte ponovno.',
       )
+      setErrorSeq((n) => n + 1)
       return
     }
 
@@ -655,18 +673,20 @@ function EditVesselForm({
             <>
               Ne možemo potvrditi jesu li promjene spremljene. Unos je sačuvan u obrascu. Prije
               ponovnog slanja{' '}
-              <Anchor href={fleetPath} target="_blank" rel="noopener" underline="always" inherit>
+              <Anchor href={returnTo} target="_blank" rel="noopener" underline="always" inherit>
                 provjerite flotu (nova kartica)
               </Anchor>
               .
             </>,
           )
+          setErrorSeq((n) => n + 1)
           return
         }
         if (error instanceof ApiError && error.status === 404) {
           void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
           setFieldErrors({})
           setFormError('Traženo plovilo više nije dostupno.')
+          setErrorSeq((n) => n + 1)
           return
         }
         if (error instanceof ApiError && error.status === 400) {
@@ -677,34 +697,36 @@ function EditVesselForm({
           setFieldErrors({})
           setFormError('Promjene nije moguće spremiti. Pokušajte ponovno.')
         }
+        setErrorSeq((n) => n + 1)
       },
     })
   }
 
   return (
-    <>
-      <PageTitle title={`Izmjena plovila – ${vessel.name}`} />
-      <VesselFormView
-        title="Izmjena plovila"
-        submitLabel="Spremi promjene"
-        returnTo={returnTo}
-        initialVessel={vessel}
-        categories={categories}
-        ports={ports}
-        loadingOptions={false}
-        optionsError={false}
-        optionsPaused={false}
-        optionsFetching={false}
-        onRetryOptions={() => {}}
-        isPending={isPending}
-        fieldErrors={fieldErrors}
-        formError={formError}
-        formRef={formRef}
-        formErrorRef={formErrorRef}
-        onSubmit={submit}
-      />
-    </>
+    <VesselFormView
+      title="Izmjena plovila"
+      submitLabel="Spremi promjene"
+      returnTo={returnTo}
+      initialVessel={vessel}
+      categories={categories}
+      ports={ports}
+      loadingOptions={false}
+      optionsError={false}
+      optionsPaused={false}
+      optionsFetching={false}
+      onRetryOptions={() => {}}
+      isPending={isPending}
+      fieldErrors={fieldErrors}
+      formError={formError}
+      formRef={formRef}
+      formErrorRef={formErrorRef}
+      onSubmit={submit}
+    />
   )
+}
+
+function shouldRetryLoad(failureCount: number, err: unknown) {
+  return failureCount < 3 && !(err instanceof ApiError && err.status < 500)
 }
 
 function EditVesselPage({ vesselId }: { vesselId: number }) {
@@ -714,18 +736,19 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
     queryKey: companyKeys.vessel(vesselId),
     queryFn: ({ signal }) => getCompanyVessel(vesselId, signal),
     refetchOnWindowFocus: false,
-    retry: (failureCount, err) =>
-      failureCount < 3 && !(err instanceof ApiError && err.status < 500),
+    retry: shouldRetryLoad,
   })
   const categories = useQuery({
     queryKey: catalogKeys.categories(),
     queryFn: ({ signal }) => getCategories(signal),
     refetchOnWindowFocus: false,
+    retry: shouldRetryLoad,
   })
   const ports = useQuery({
     queryKey: catalogKeys.ports(),
     queryFn: ({ signal }) => getPorts(signal),
     refetchOnWindowFocus: false,
+    retry: shouldRetryLoad,
   })
 
   // Freeze the initial snapshot once all three resources have loaded so a background
@@ -736,14 +759,20 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
     ports: NamedRef[]
   } | null>(null)
 
-  const hasAllData = Boolean(vesselQuery.data && categories.data && ports.data)
   const isInitialFetching = vesselQuery.isFetching || categories.isFetching || ports.isFetching
+  const isInitialPaused = vesselQuery.isPaused || categories.isPaused || ports.isPaused
+  const isReady =
+    vesselQuery.isSuccess &&
+    categories.isSuccess &&
+    ports.isSuccess &&
+    !isInitialFetching &&
+    !isInitialPaused
 
-  if (!snapshot && hasAllData && !isInitialFetching) {
+  if (!snapshot && isReady) {
     setSnapshot({
-      vessel: vesselQuery.data!,
-      categories: categories.data!,
-      ports: ports.data!,
+      vessel: vesselQuery.data,
+      categories: categories.data,
+      ports: ports.data,
     })
   }
 
@@ -751,53 +780,70 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
     return <VesselNotFound />
   }
 
+  const pageTitle = snapshot ? `Izmjena plovila – ${snapshot.vessel.name}` : 'Izmjena plovila'
+
   if (snapshot) {
     return (
-      <EditVesselForm
-        vessel={snapshot.vessel}
-        categories={snapshot.categories}
-        ports={snapshot.ports}
-        returnTo={returnTo}
-      />
+      <>
+        <PageTitle title={pageTitle} />
+        <EditVesselForm
+          vessel={snapshot.vessel}
+          categories={snapshot.categories}
+          ports={snapshot.ports}
+          returnTo={returnTo}
+        />
+      </>
     )
   }
 
-  if ((vesselQuery.isPaused || categories.isPaused || ports.isPaused) && !hasAllData) {
+  if (isInitialPaused) {
     return (
-      <Stack gap="md" maw={840}>
-        <Title order={1}>Izmjena plovila</Title>
-        <PausedLoad />
-      </Stack>
+      <>
+        <PageTitle title="Izmjena plovila" />
+        <Stack gap="md" maw={840}>
+          <Title order={1}>Izmjena plovila</Title>
+          <PausedLoad />
+        </Stack>
+      </>
     )
   }
 
   if (vesselQuery.isError || categories.isError || ports.isError) {
     return (
-      <Stack gap="md" maw={840}>
-        <Title order={1}>Izmjena plovila</Title>
-        <LoadError
-          message="Podatke o plovilu nije moguće učitati."
-          pending={isInitialFetching}
-          retry={() => {
-            if (vesselQuery.isError) void vesselQuery.refetch()
-            if (categories.isError) void categories.refetch()
-            if (ports.isError) void ports.refetch()
-          }}
-        />
-      </Stack>
+      <>
+        <PageTitle title="Izmjena plovila" />
+        <Stack gap="md" maw={840}>
+          <Title order={1}>Izmjena plovila</Title>
+          <LoadError
+            message="Podatke o plovilu nije moguće učitati."
+            pending={isInitialFetching}
+            retry={() => {
+              if (vesselQuery.isError) void vesselQuery.refetch()
+              if (categories.isError) void categories.refetch()
+              if (ports.isError) void ports.refetch()
+            }}
+          />
+        </Stack>
+      </>
     )
   }
 
   return (
-    <Stack gap="md" maw={840}>
-      <Title order={1}>Izmjena plovila</Title>
-      <PageLoader />
-    </Stack>
+    <>
+      <PageTitle title="Izmjena plovila" />
+      <Stack gap="md" maw={840}>
+        <Title order={1}>Izmjena plovila</Title>
+        <PageLoader />
+      </Stack>
+    </>
   )
 }
 
 function VesselFormPage() {
   const { id } = useParams()
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [id])
   if (!id) return <NewVesselForm />
   const vesselId = Number(id)
   const validId = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(vesselId)

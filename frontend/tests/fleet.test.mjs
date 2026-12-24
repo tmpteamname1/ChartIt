@@ -352,9 +352,17 @@ test('switching fleet pages offline shows the paused notice instead of loading',
   const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
   await paused.waitFor()
   assert.equal(await page.getByText('Učitavanje stranice…').count(), 0)
+  assert.equal(
+    await page.getByRole('table').getByRole('button', { name: 'Deaktiviraj' }).first().isDisabled(),
+    true,
+  )
   await page.context().setOffline(false)
   await page.getByRole('table').getByText('Flota 21', { exact: true }).waitFor()
   assert.equal(await paused.count(), 0)
+  assert.equal(
+    await page.getByRole('table').getByRole('button', { name: 'Deaktiviraj' }).first().isDisabled(),
+    false,
+  )
 })
 
 const companyVessel = (id, overrides = {}) => ({
@@ -618,6 +626,11 @@ test('deactivation confirms with focus on Odustani and activation runs without c
   await cancel.click()
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(patches.length, 0)
+  await page
+    .getByRole('article', { name: 'Adria 38' })
+    .getByRole('button', { name: 'Deaktiviraj' })
+    .and(page.locator(':focus'))
+    .waitFor()
 
   await page
     .getByRole('article', { name: 'Adria 38' })
@@ -643,4 +656,63 @@ test('deactivation confirms with focus on Odustani and activation runs without c
   await activatedNotice.and(page.locator(':focus')).waitFor()
   assert.deepEqual(patches, [{ is_active: false }, { is_active: true }])
   await card.getByText('Aktivno', { exact: true }).waitFor()
+})
+
+test('cached edit revisit shows load error instead of stale data and resets title on 404', async (t) => {
+  let current = companyVessel(1, { name: 'Adria 1' })
+  let failDetail = false
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    '/api/company/vessels/1/': (send) =>
+      failDetail ? send({ code: 'forbidden', detail: 'Greška.' }, 403) : send(current),
+    '/api/company/vessels/99/': (send) =>
+      send({ code: 'not_found', detail: 'Nije pronađeno.' }, 404),
+  })
+  await page.goto('/tvrtka/flota/1')
+  await field(page, 'name').waitFor()
+  assert.equal(await page.title(), 'Izmjena plovila – Adria 1 – ChartIt')
+
+  await button(page, 'Odustani').click()
+  await page.waitForURL(fleet)
+
+  failDetail = true
+  await page.getByRole('table').getByRole('link', { name: 'Izmijeni' }).first().click()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Podatke o plovilu nije moguće učitati.' })
+    .waitFor()
+  assert.equal(await field(page, 'name').count(), 0)
+  assert.equal(await page.title(), 'Izmjena plovila – ChartIt')
+
+  failDetail = false
+  current = companyVessel(1, { name: 'Adria Osvježena' })
+  await button(page, 'Pokušaj ponovno').click()
+  assert.equal(await field(page, 'name').inputValue(), 'Adria Osvježena')
+  assert.equal(await page.title(), 'Izmjena plovila – Adria Osvježena – ChartIt')
+
+  await page.evaluate(() => {
+    window.history.pushState({}, '', '/tvrtka/flota/99')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await page.getByRole('alert').filter({ hasText: 'Traženi podaci nisu dostupni.' }).waitFor()
+  assert.equal(await page.title(), 'Izmjena plovila – ChartIt')
+})
+
+test('404 during deactivation closes the modal and shows a focused page error', async (t) => {
+  const vesselState = companyVessel(1, { name: 'Adria 38', is_active: true })
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([vesselState])),
+    '/api/company/vessels/1/': (send) =>
+      send({ code: 'not_found', detail: 'Nije pronađeno.' }, 404),
+  })
+  await page.goto(fleet)
+  await page.getByRole('table').getByRole('button', { name: 'Deaktiviraj' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Deaktivirati plovilo Adria 38?' })
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  const alert = page.getByRole('alert').filter({ hasText: 'Plovilo više nije dostupno.' })
+  await alert.and(page.locator(':focus')).waitFor()
 })
