@@ -100,7 +100,8 @@ async function setup(t, options = {}) {
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
-    if (/same key/.test(message.text())) errors.push(message.text())
+    if (/same key|React does not recognize|non-boolean attribute/.test(message.text()))
+      errors.push(message.text())
   })
   t.after(async () => {
     await page.close()
@@ -201,7 +202,12 @@ test('empty schedule can change week and uses cards on a narrow screen', async (
   await page.getByText('Nema preuzimanja ni povrata').waitFor()
   await page.getByText('Za odabrano razdoblje nema rezervacija.').waitFor()
   await page.getByRole('button', { name: 'Promijeni razdoblje' }).click()
-  await page.getByRole('button', { name: '14 lipnja 2027', exact: true }).waitFor()
+  const calendar = page.getByRole('group', { name: 'Odaberi datum u tjednu' })
+  await calendar.getByRole('button', { name: 'Sljedeći mjesec' }).waitFor()
+  const day = await calendar
+    .getByRole('button', { name: '14 lipnja 2027', exact: true })
+    .boundingBox()
+  assert(day.width >= 44 && day.height >= 44, JSON.stringify(day))
   await page.getByRole('button', { name: '14 lipnja 2027', exact: true }).click()
   await page.getByRole('button', { name: 'Sljedeći tjedan' }).waitFor()
   assert.match(page.url(), /from=2027-06-14/)
@@ -252,4 +258,20 @@ test('same-day events sort by reservation ID and recorded dates show the full ti
     ['Otvori rezervaciju #241', 'Otvori rezervaciju #242', 'Otvori rezervaciju #243'],
   )
   await page.getByText('Preuzeto 6. lip 2027. 08:10').first().waitFor()
+})
+
+test('week buttons show their whole label on phone widths', async (t) => {
+  for (const width of [320, 375, 430]) {
+    await t.test(`${width}px`, async (subtest) => {
+      const { page } = await setup(subtest, { width })
+      await page.goto(`${schedulePath}?from=2027-05-31`)
+      for (const name of ['Prethodni tjedan', 'Sljedeći tjedan']) {
+        const clipped = await page
+          .getByRole('button', { name })
+          .locator('.mantine-Button-label')
+          .evaluate((label) => label.scrollWidth > label.clientWidth)
+        assert.equal(clipped, false, name)
+      }
+    })
+  }
 })
