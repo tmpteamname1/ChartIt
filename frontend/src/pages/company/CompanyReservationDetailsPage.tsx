@@ -26,7 +26,7 @@ import {
 import { useAuth } from '../../auth/AuthContext'
 import { LoadError } from '../../components/LoadError'
 import PageLoader from '../../components/PageLoader'
-import { formatDateRange, formatDateTime, formatPrice } from '../../utils/format'
+import { formatDate, formatDateTime, formatPrice } from '../../utils/format'
 import { ReservationBadge } from '../../components/ReservationBadge'
 import styles from './CompanyReservationDetailsPage.module.css'
 
@@ -37,8 +37,21 @@ type HandoffFeedback = {
   message: string
 }
 
+const SUCCESS_MESSAGES: Record<HandoffAction, string> = {
+  pickup: 'Preuzimanje je evidentirano.',
+  return: 'Povrat je evidentiran. Najam je završen.',
+}
+
 function isUnavailable(error: unknown) {
   return error instanceof ApiError && (error.status === 403 || error.status === 404)
+}
+
+function isUncertain(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    (error instanceof ApiError &&
+      (error.status >= 500 || error.code === 'invalid_status_transition'))
+  )
 }
 
 function statusText(reservation: CompanyReservation) {
@@ -51,19 +64,56 @@ function statusText(reservation: CompanyReservation) {
 }
 
 function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnline: boolean) {
-  const actionName = action === 'pickup' ? 'preuzimanje' : 'povrat'
+  const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
 
   if (error instanceof ApiError && error.code === 'invalid_status_transition') {
     return `${error.message} Provjeravamo trenutačno stanje rezervacije.`
   }
   if (error instanceof TypeError && !startedOnline) {
-    return `Mrežna veza nije dostupna. ${actionName[0].toUpperCase()}${actionName.slice(1)} nije poslano.`
+    return action === 'pickup'
+      ? 'Mrežna veza nije dostupna. Preuzimanje nije poslano.'
+      : 'Mrežna veza nije dostupna. Povrat nije poslan.'
   }
   if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
-    return `Nije moguće potvrditi je li ${actionName} evidentirano. Provjeravamo trenutačno stanje rezervacije.`
+    return `Nije moguće potvrditi je li ${recorded}. Provjeravamo trenutačno stanje rezervacije.`
   }
   if (error instanceof ApiError) return error.message
   return `Radnju nije moguće završiti. Provjerite stanje rezervacije i pokušajte ponovno.`
+}
+
+// After a lost or rejected response, only the refreshed reservation tells what really happened.
+function checkedFeedback(
+  error: unknown,
+  action: HandoffAction,
+  refreshed: CompanyReservation | null,
+): HandoffFeedback {
+  const conflict = error instanceof ApiError && error.code === 'invalid_status_transition'
+  const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
+
+  if (!refreshed) {
+    return {
+      color: 'red',
+      message: conflict
+        ? `${error.message} Trenutačno stanje rezervacije nije moguće provjeriti.`
+        : `Nije moguće potvrditi je li ${recorded}. Provjerite stanje rezervacije prije ponovnog pokušaja.`,
+    }
+  }
+  if (conflict) {
+    return {
+      color: 'red',
+      message: `${error.message} Prikazano je trenutačno stanje rezervacije.`,
+    }
+  }
+  if (action === 'pickup' ? refreshed.picked_up_at : refreshed.returned_at) {
+    return { color: 'teal', message: SUCCESS_MESSAGES[action] }
+  }
+  return {
+    color: 'red',
+    message:
+      action === 'pickup'
+        ? 'Preuzimanje nije evidentirano. Pokušajte ponovno.'
+        : 'Povrat nije evidentiran. Pokušajte ponovno.',
+  }
 }
 
 function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
@@ -106,6 +156,8 @@ function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
 function ReservationDetails({ id }: { id: number }) {
   const client = useQueryClient()
   const feedbackRef = useRef<HTMLDivElement>(null)
+  // State updates only on the next render, so a fast second click needs a synchronous guard.
+  const sendingRef = useRef(false)
   const [feedback, setFeedback] = useState<HandoffFeedback | null>(null)
   const [checkingState, setCheckingState] = useState(false)
   const detailKey = reservationKeys.companyDetail(id)
@@ -126,10 +178,7 @@ function ReservationDetails({ id }: { id: number }) {
       client.setQueryData<CompanyReservation>(detailKey, updated)
       setFeedback({
         color: 'teal',
-        message:
-          variables.kind === 'pickup'
-            ? 'Preuzimanje je evidentirano.'
-            : 'Povrat je evidentiran. Najam je završen.',
+        message: SUCCESS_MESSAGES[variables.kind],
       })
       invalidateBooking(client, updated.vessel.id)
     },
@@ -157,14 +206,30 @@ function ReservationDetails({ id }: { id: number }) {
             : []),
         ]
         await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })))
+        if (isUncertain(error)) {
+          const state = client.getQueryState<CompanyReservation>(detailKey)
+          const refreshed = state?.status === 'success' && !state.isInvalidated ? state.data : null
+          setFeedback(checkedFeedback(error, variables.kind, refreshed ?? null))
+        }
       } finally {
         setCheckingState(false)
       }
+    },
+    onSettled: () => {
+      sendingRef.current = false
     },
   })
   const reservation = query.data
   const unavailable = isUnavailable(query.error)
   const busy = action.isPending || pending || checkingState
+
+  function startHandoff(kind: HandoffAction) {
+    if (sendingRef.current || busy || query.isError || query.fetchStatus !== 'idle') return
+    sendingRef.current = true
+    action.reset()
+    setFeedback(null)
+    action.mutate({ kind, startedOnline: navigator.onLine })
+  }
 
   useEffect(() => {
     if (feedback && !checkingState) {
@@ -197,7 +262,6 @@ function ReservationDetails({ id }: { id: number }) {
           </Alert>
         </div>
       )}
-      {checkingState && <Text role="status">Provjeravamo trenutačno stanje rezervacije…</Text>}
 
       {reservation && (
         <>
@@ -232,9 +296,15 @@ function ReservationDetails({ id }: { id: number }) {
                 </Text>
                 <Text>
                   <Text component="span" c="dimmed">
-                    Termin:{' '}
+                    Datum preuzimanja:{' '}
                   </Text>
-                  {formatDateRange(reservation.start_date, reservation.end_date)}
+                  {formatDate(reservation.start_date)}
+                </Text>
+                <Text>
+                  <Text component="span" c="dimmed">
+                    Datum povrata:{' '}
+                  </Text>
+                  {formatDate(reservation.end_date)}
                 </Text>
               </Stack>
             </Card>
@@ -305,12 +375,7 @@ function ReservationDetails({ id }: { id: number }) {
                   mih={44}
                   loading={busy && action.variables?.kind === 'pickup'}
                   disabled={busy || query.isError || query.isFetching}
-                  onClick={() => {
-                    if (busy || query.isError || query.fetchStatus !== 'idle') return
-                    action.reset()
-                    setFeedback(null)
-                    action.mutate({ kind: 'pickup', startedOnline: navigator.onLine })
-                  }}
+                  onClick={() => startHandoff('pickup')}
                 >
                   {busy && action.variables?.kind !== 'pickup'
                     ? 'Radnja se obrađuje…'
@@ -322,12 +387,7 @@ function ReservationDetails({ id }: { id: number }) {
                   mih={44}
                   loading={busy && action.variables?.kind === 'return'}
                   disabled={busy || query.isError || query.isFetching}
-                  onClick={() => {
-                    if (busy || query.isError || query.fetchStatus !== 'idle') return
-                    action.reset()
-                    setFeedback(null)
-                    action.mutate({ kind: 'return', startedOnline: navigator.onLine })
-                  }}
+                  onClick={() => startHandoff('return')}
                 >
                   {busy && action.variables?.kind !== 'return'
                     ? 'Radnja se obrađuje…'
