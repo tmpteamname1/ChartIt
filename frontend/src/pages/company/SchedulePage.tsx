@@ -19,7 +19,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
-import { calendarProps } from '../../components/calendarProps'
+import { calendarDropdownClass, inlineCalendarProps } from '../../components/calendarProps'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import ForbiddenPage from '../errors/ForbiddenPage'
@@ -106,6 +106,7 @@ function ReservationLink({ id, scheduleFrom }: { id: number; scheduleFrom: strin
       state={{ from: 'schedule', scheduleFrom }}
       variant="subtle"
       size="compact-sm"
+      mih={44}
       aria-label={`Otvori rezervaciju #${id}`}
     >
       #{id} <span aria-hidden="true">→</span>
@@ -333,9 +334,13 @@ export default function SchedulePage() {
                     Promijeni razdoblje
                   </Button>
                 </Popover.Target>
-                <Popover.Dropdown>
+                <Popover.Dropdown className={calendarDropdownClass}>
                   <DatePicker
-                    {...calendarProps('Odaberi datum u tjednu', false, false)}
+                    {...inlineCalendarProps}
+                    role="group"
+                    aria-label="Odaberi datum u tjednu"
+                    withCellSpacing={false}
+                    defaultDate={from}
                     value={from}
                     onChange={(value) => {
                       if (value) {
