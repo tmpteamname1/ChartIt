@@ -141,6 +141,8 @@ async function setup(t, options = {}) {
       booking = reservation({ picked_up_at: '2027-06-05T12:00:00Z' })
       if (losePickupResponse) {
         losePickupResponse = false
+        if (options.pickupNotSaved) booking = reservation()
+        detailStatus = options.statusAfterLoss ?? detailStatus
         return route.abort('connectionreset')
       }
       return send(booking)
@@ -179,7 +181,8 @@ test('details show stored reservation data and pickup then return update from th
   for (const value of [
     'Adria 38',
     'Trogir',
-    '12. lip 2027. – 15. lip 2027.',
+    'Datum preuzimanja: 12. lip 2027.',
+    'Datum povrata: 15. lip 2027.',
     'Eva Test',
     'eva@example.com',
     'Broj putnika: 4',
@@ -212,7 +215,7 @@ test('a pickup conflict refreshes the detail and shows the actual server state',
   await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
   await page
     .getByRole('alert')
-    .getByText(/Preuzimanje je već evidentirano.*Provjeravamo trenutačno stanje rezervacije/)
+    .getByText('Preuzimanje je već evidentirano. Prikazano je trenutačno stanje rezervacije.')
     .waitFor()
   await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
   assert.equal(await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).count(), 0)
@@ -227,13 +230,54 @@ test('a lost pickup response refreshes status without resending the action', asy
   await page.goto(detailPath)
   await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
   await page
-    .getByRole('alert')
-    .getByText(/Nije moguće potvrditi je li preuzimanje evidentirano/)
+    .getByRole('status')
+    .getByText('Preuzimanje je evidentirano.', { exact: true })
     .waitFor()
   await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  assert.equal(await page.getByText(/Provjeravamo|Nije moguće potvrditi/).count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).count(), 0)
   assert.equal(app.posts.pickup, 1)
   assert(app.calls.filter((call) => call.method === 'GET' && call.path === apiPath).length >= 2)
+})
+
+test('a lost request that was not saved says so and allows another attempt', async (t) => {
+  const app = await setup(t, { losePickupResponse: true, pickupNotSaved: true })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await page
+    .getByRole('alert')
+    .getByText('Preuzimanje nije evidentirano. Pokušajte ponovno.')
+    .waitFor()
+  await page.getByText('Potvrđena · Čeka preuzimanje').waitFor()
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  assert.equal(app.posts.pickup, 2)
+})
+
+test('a lost response with a failed refresh does not claim any result', async (t) => {
+  const app = await setup(t, { losePickupResponse: true, statusAfterLoss: 500 })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await page.getByText(/Provjerite stanje rezervacije prije ponovnog pokušaja/).waitFor()
+  assert(await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).isDisabled())
+  app.setDetailStatus(200)
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  assert.equal(app.posts.pickup, 1)
+})
+
+test('a double click sends the pickup only once', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).evaluate((button) => {
+    button.click()
+    button.click()
+  })
+  await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  assert.equal(app.posts.pickup, 1)
 })
 
 test('a temporary detail error can be retried and an inaccessible reservation is hidden', async (t) => {
