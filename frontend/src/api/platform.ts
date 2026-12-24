@@ -134,8 +134,12 @@ export const platformKeys = {
   ports: () => [...platformKeys.all, 'ports'] as const,
 }
 
-function listQuery(params: { page?: number }): string {
-  return toQueryString({ ...params, page: params.page === 1 ? undefined : params.page })
+function listQuery(params: { page?: number; search?: string }): string {
+  return toQueryString({
+    ...params,
+    search: params.search?.trim() || undefined,
+    page: params.page === 1 ? undefined : params.page,
+  })
 }
 
 // GET /api/platform/companies/?search=&is_active=&page=&page_size= (#228).

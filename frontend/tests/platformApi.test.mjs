@@ -132,17 +132,19 @@ test('getPlatformUsers and updatePlatformUser call real #229 endpoints and surfa
   })
 
   await api.getPlatformUsers({ search: 'ana', role: 'KORISNIK', is_active: false, page: 1 })
+  await api.getPlatformUsers({ search: '   ', page: 1 })
   await api.getPlatformUsers({ page: 2 })
   const updated = await api.updatePlatformUser(7, { role: 'ADMINISTRATOR', is_active: true })
   assert.deepEqual(updated, sampleUser)
 
   assert.equal(calls[0].url, '/api/platform/users/?search=ana&role=KORISNIK&is_active=false')
   assert.equal(calls[0].method, 'GET')
-  assert.equal(calls[1].url, '/api/platform/users/?page=2')
-  assert.equal(calls[2].url, '/api/platform/users/7/')
-  assert.equal(calls[2].method, 'PATCH')
-  assert.equal(calls[2].headers['X-CSRFToken'], 'test-csrf-token')
-  assert.deepEqual(JSON.parse(calls[2].body), { role: 'ADMINISTRATOR', is_active: true })
+  assert.equal(calls[1].url, '/api/platform/users/')
+  assert.equal(calls[2].url, '/api/platform/users/?page=2')
+  assert.equal(calls[3].url, '/api/platform/users/7/')
+  assert.equal(calls[3].method, 'PATCH')
+  assert.equal(calls[3].headers['X-CSRFToken'], 'test-csrf-token')
+  assert.deepEqual(JSON.parse(calls[3].body), { role: 'ADMINISTRATOR', is_active: true })
 
   const error = await api.updatePlatformUser(8, { role: 'ADMINISTRATOR' }).catch((e) => e)
   assert.equal(error.status, 400)
@@ -420,4 +422,136 @@ test('mocked deactivateCompany and activateCompany are idempotent and preserve f
   assert.equal(missingDeactivate.status, 404)
   const missingActivate = await api.activateCompany(9999).catch((e) => e)
   assert.equal(missingActivate.status, 404)
+})
+
+test('mocked company list ignores invalid page_size values and respects AbortSignal', async () => {
+  for (const page_size of [Number.NaN, 0, -5, 2.5]) {
+    const res = await api.getPlatformCompanies({ page_size })
+    assert.equal(res.results.length, 20)
+    assert.equal(res.count, 24)
+  }
+
+  const capped = await api.getPlatformCompanies({ page_size: 500 })
+  assert.equal(capped.results.length, 24)
+  assert.equal(capped.next, null)
+
+  const controller = new AbortController()
+  controller.abort()
+  const abortErr = await api.getPlatformCompanies({}, controller.signal).catch((e) => e)
+  assert.equal(abortErr.name, 'AbortError')
+})
+
+test('mocked assignOwner prevents ID/company collisions, avoids stale fallback cache, and propagates 401/403', async (t) => {
+  let delayedActive = false
+  let authStatus = 0
+  let delayedLookups = 0
+
+  stubBrowser(t, (url) => {
+    if (authStatus) {
+      return jsonResponse({ detail: 'Auth error', code: 'auth_error', errors: null }, authStatus)
+    }
+    if (url.startsWith('/api/platform/users/?search=real-id-one%40example.com')) {
+      return jsonResponse({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: 1,
+            first_name: 'Real',
+            last_name: 'User',
+            email: 'real-id-one@example.com',
+            role: 'KORISNIK',
+            company: null,
+            is_active: true,
+          },
+        ],
+      })
+    }
+    if (url.startsWith('/api/platform/users/?search=test-djelatnik%40example.com')) {
+      return jsonResponse({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: 2,
+            first_name: 'Test',
+            last_name: 'Djelatnik',
+            email: 'test-djelatnik@example.com',
+            role: 'DJELATNIK',
+            company: { id: 1, name: 'Testna tvrtka d.o.o.' },
+            is_active: true,
+          },
+        ],
+      })
+    }
+    if (url.startsWith('/api/platform/users/?search=delayed%40example.com')) {
+      delayedLookups++
+      return jsonResponse({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: 700,
+            first_name: 'Delayed',
+            last_name: 'User',
+            email: 'delayed@example.com',
+            role: 'KORISNIK',
+            company: null,
+            is_active: delayedActive,
+          },
+        ],
+      })
+    }
+    return jsonResponse({ count: 0, next: null, previous: null, results: [] })
+  })
+
+  // Fallback user with numeric id=1 (same as Marko Kovač) must not overwrite Marko.
+  const assigned5 = await api.assignOwner(5, 'real-id-one@example.com')
+  assert.equal(assigned5.owner?.email, 'real-id-one@example.com')
+
+  // Replacing company #1's owner must still demote Marko and keep company #5 intact.
+  const replaced1 = await api.assignOwner(1, 'matej.grgic@example.com', true)
+  assert.equal(replaced1.owner?.email, 'matej.grgic@example.com')
+  assert.equal((await api.getPlatformCompany(5)).owner?.email, 'real-id-one@example.com')
+  const reassignedMarko = await api.assignOwner(12, 'marko.kovac@example.com')
+  assert.equal(reassignedMarko.owner?.email, 'marko.kovac@example.com')
+
+  // Direct replacement of company #1's owner with an id=1 fallback user must also demote Marko.
+  api.resetPlatformMock()
+  const directReplace = await api.assignOwner(1, 'real-id-one@example.com', true)
+  assert.equal(directReplace.owner?.email, 'real-id-one@example.com')
+  const markoAfterDirect = await api.assignOwner(12, 'marko.kovac@example.com')
+  assert.equal(markoAfterDirect.owner?.email, 'marko.kovac@example.com')
+
+  // External Django company id=1 must not match mock company #1.
+  const externalCompanyErr = await api
+    .assignOwner(1, 'test-djelatnik@example.com', true)
+    .catch((e) => e)
+  assert.equal(externalCompanyErr.status, 400)
+  assert.deepEqual(externalCompanyErr.errors, { email: ['Korisnik već pripada drugoj tvrtki.'] })
+
+  // Same-company mock employee (igor.djelatnik@example.com, company #1) can be promoted.
+  api.resetPlatformMock()
+  const promotedEmployee = await api.assignOwner(1, 'igor.djelatnik@example.com', true)
+  assert.equal(promotedEmployee.owner?.email, 'igor.djelatnik@example.com')
+
+  // Initially inactive fallback user is re-queried and accepted once activated.
+  const inactiveFirst = await api.assignOwner(5, 'delayed@example.com').catch((e) => e)
+  assert.equal(inactiveFirst.status, 400)
+  assert.deepEqual(inactiveFirst.errors, { email: ['Nema korisnika s tom adresom e-pošte.'] })
+  delayedActive = true
+  const activeSecond = await api.assignOwner(5, 'delayed@example.com')
+  assert.equal(activeSecond.owner?.email, 'delayed@example.com')
+  assert.equal(delayedLookups, 2)
+
+  // Auth errors from the fallback lookup propagate instead of turning into 400 email errors.
+  authStatus = 401
+  const err401 = await api.assignOwner(12, 'unauth@example.com').catch((e) => e)
+  assert.equal(err401.status, 401)
+  authStatus = 403
+  const err403 = await api.assignOwner(12, 'forbidden@example.com').catch((e) => e)
+  assert.equal(err403.status, 403)
 })

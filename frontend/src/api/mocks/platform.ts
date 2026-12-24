@@ -36,6 +36,16 @@ interface MockCompanyRecord extends PlatformCompanyDetail {
   pending_requests_count: number
 }
 
+interface MockUserRecord extends PlatformUser {
+  // True only when loaded from the real backend users endpoint with an existing company,
+  // whose numeric ID belongs to Django's ID space rather than mock COMPANY_SEEDS.
+  externalCompany?: boolean
+}
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase()
+}
+
 // ISO 7064 (MOD 11,10) check digit generator, matching backend/fleet/seed.py.
 function oibWithCheckDigit(firstTen: string): string {
   let remainder = 10
@@ -192,7 +202,7 @@ const COMPANY_SEEDS: CompanySeed[] = [
     id: 10,
     name: 'Istra Blue d.o.o.',
     oibPrefix: '1000000010',
-    address: 'Obala marsala Tita 14, 52210 Rovinj',
+    address: 'Obala Maršala Tita 14, 52210 Rovinj',
     email: 'info@istra-blue.example',
     phone: '+38552000010',
     is_active: true,
@@ -363,7 +373,7 @@ const COMPANY_SEEDS: CompanySeed[] = [
     id: 23,
     name: 'Valamar Sea d.o.o.',
     oibPrefix: '1000000023',
-    address: 'Obala matka Laginje 13, 52440 Poreč',
+    address: 'Obala Matka Laginje 13, 52440 Poreč',
     email: 'info@valamar-sea.example',
     phone: '+38552000023',
     is_active: false,
@@ -485,7 +495,7 @@ const EXTRA_USERS: PlatformUser[] = [
 ]
 
 let companies = new Map<number, MockCompanyRecord>()
-let users = new Map<number, PlatformUser>()
+let users = new Map<string, MockUserRecord>()
 let nextCompanyId = 1
 
 export function resetPlatformMock(): void {
@@ -508,7 +518,7 @@ export function resetPlatformMock(): void {
     companies.set(record.id, record)
 
     if (seed.owner) {
-      users.set(seed.owner.id, {
+      users.set(normalizeEmail(seed.owner.email), {
         id: seed.owner.id,
         first_name: seed.owner.first_name,
         last_name: seed.owner.last_name,
@@ -521,7 +531,7 @@ export function resetPlatformMock(): void {
   }
 
   for (const user of EXTRA_USERS) {
-    users.set(user.id, {
+    users.set(normalizeEmail(user.email), {
       ...user,
       company: user.company ? { ...user.company } : null,
     })
@@ -648,26 +658,26 @@ function buildPageUrl(params: PlatformCompanyFilters, page: number, pageSize: nu
   return `/api/platform/companies/${query}`
 }
 
-async function resolveOwnerCandidate(normalizedEmail: string): Promise<PlatformUser | null> {
-  for (const user of users.values()) {
-    if (user.email.trim().toLowerCase() === normalizedEmail) {
-      return user
-    }
+async function resolveOwnerCandidate(normalizedEmail: string): Promise<MockUserRecord | null> {
+  const existing = users.get(normalizedEmail)
+  if (existing) {
+    return existing
   }
 
   // Fallback to the merged users endpoint (#229) so real seed_test_users accounts can be
   // assigned during local development alongside Django while staying offline-safe in tests.
+  // Do not cache the fetched record before assignment succeeds, so status changes via #233
+  // are picked up on the next attempt.
   try {
     const query = toQueryString({ search: normalizedEmail })
     const result = await apiGet<Paginated<PlatformUser>>(`/api/platform/users/${query}`)
-    const match = result.results.find((user) => user.email.trim().toLowerCase() === normalizedEmail)
+    const match = result.results.find((user) => normalizeEmail(user.email) === normalizedEmail)
     if (!match) return null
-    const stored: PlatformUser = {
+    return {
       ...match,
       company: match.company ? { ...match.company } : null,
+      externalCompany: match.company !== null,
     }
-    users.set(stored.id, stored)
-    return stored
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       throw error
@@ -699,7 +709,11 @@ export const platformCompanyMock = {
       .sort((a, b) => a.name.localeCompare(b.name, 'hr') || a.id - b.id)
 
     const page = params.page ?? 1
-    const pageSize = Math.min(Math.max(params.page_size ?? PAGE_SIZE, 1), MAX_PAGE_SIZE)
+    const rawPageSize = params.page_size
+    const pageSize =
+      typeof rawPageSize === 'number' && Number.isInteger(rawPageSize) && rawPageSize >= 1
+        ? Math.min(rawPageSize, MAX_PAGE_SIZE)
+        : PAGE_SIZE
     const count = filtered.length
     const start = (page - 1) * pageSize
 
@@ -786,13 +800,15 @@ export const platformCompanyMock = {
   },
 
   async assignOwner(id: number, email: string, replace = false): Promise<PlatformCompany> {
-    const record = requireCompany(id)
+    requireCompany(id)
     const errors: Record<string, string[]> = {}
     const trimmedEmail = validateEmail(errors, 'email', email)
     throwInvalid(errors)
 
-    const normalizedEmail = trimmedEmail.toLowerCase()
+    const normalizedEmail = normalizeEmail(trimmedEmail)
     const candidate = await resolveOwnerCandidate(normalizedEmail)
+    // Re-read after awaiting the fallback lookup so checks and mutations use current state.
+    const record = requireCompany(id)
     if (!candidate || !candidate.is_active) {
       throw new ApiError(400, 'Uneseni podaci nisu ispravni.', 'invalid', {
         email: [OWNER_NOT_FOUND_ERROR],
@@ -803,7 +819,10 @@ export const platformCompanyMock = {
         email: [OWNER_ADMIN_ERROR],
       })
     }
-    if (candidate.company !== null && candidate.company.id !== record.id) {
+    if (
+      candidate.externalCompany ||
+      (candidate.company !== null && candidate.company.id !== record.id)
+    ) {
       throw new ApiError(400, 'Uneseni podaci nisu ispravni.', 'invalid', {
         email: [OWNER_OTHER_COMPANY_ERROR],
       })
@@ -812,16 +831,19 @@ export const platformCompanyMock = {
       throw new ApiError(409, OWNER_EXISTS_DETAIL, 'owner_exists', null)
     }
 
-    if (record.owner !== null && record.owner.id !== candidate.id) {
-      const previousOwner = users.get(record.owner.id)
+    if (record.owner !== null && normalizeEmail(record.owner.email) !== normalizedEmail) {
+      const previousOwner = users.get(normalizeEmail(record.owner.email))
       if (previousOwner) {
         previousOwner.role = 'KORISNIK'
         previousOwner.company = null
+        previousOwner.externalCompany = false
       }
     }
 
     candidate.role = 'VLASNIK'
     candidate.company = { id: record.id, name: record.name }
+    candidate.externalCompany = false
+    users.set(normalizedEmail, candidate)
     record.owner = {
       id: candidate.id,
       first_name: candidate.first_name,
