@@ -356,3 +356,291 @@ test('switching fleet pages offline shows the paused notice instead of loading',
   await page.getByRole('table').getByText('Flota 21', { exact: true }).waitFor()
   assert.equal(await paused.count(), 0)
 })
+
+const companyVessel = (id, overrides = {}) => ({
+  id,
+  name: `Adria ${id}`,
+  manufacturer: 'Bavaria',
+  model_name: 'Cruiser 37',
+  description: 'Opis plovila',
+  equipment: 'GPS, autopilot',
+  category: { id: 3, name: 'Jedrilica' },
+  home_port: { id: 7, name: 'Split' },
+  length_m: '11.60',
+  max_people: 8,
+  cabins: 3,
+  berths: 6,
+  year_built: 2021,
+  daily_price: '190.00',
+  is_active: true,
+  ...overrides,
+})
+
+const ownerWithCatalog = {
+  ...owner,
+  '/api/categories/': (send) =>
+    send([
+      { id: 3, name: 'Jedrilica' },
+      { id: 4, name: 'Katamaran' },
+    ]),
+  '/api/ports/': (send) =>
+    send([
+      { id: 7, name: 'Split' },
+      { id: 8, name: 'Trogir' },
+    ]),
+}
+
+test('creating a vessel sends manufacturer, model_name and berths and validates invalid berths', async (t) => {
+  const posts = []
+  const saved = companyVessel(10, {
+    name: 'Školjić',
+    manufacturer: 'Beneteau',
+    model_name: 'Oceanis 40',
+    berths: 8,
+  })
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(list([saved]))
+      posts.push(route.request().postDataJSON())
+      return send(saved, 201)
+    },
+  })
+  await page.goto(form)
+  await fillForm(page)
+  await field(page, 'manufacturer').fill('Beneteau')
+  await field(page, 'model_name').fill('Oceanis 40')
+  await field(page, 'berths').fill('-2')
+  await save(page).click()
+  const berths = field(page, 'berths')
+  await berths.and(page.locator(':focus')).waitFor()
+  await page.getByText('Unesite cijeli broj od 0 do 32767.').waitFor()
+  assert.equal(posts.length, 0)
+
+  await berths.fill('8')
+  await save(page).click()
+  await page.waitForURL(fleet)
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].manufacturer, 'Beneteau')
+  assert.equal(posts[0].model_name, 'Oceanis 40')
+  assert.equal(posts[0].berths, 8)
+})
+
+test('fleet rows link to edit and unavailability and toggle active/inactive across breakpoints', async (t) => {
+  const results = [
+    companyVessel(1, { name: 'Adria 38', is_active: true }),
+    companyVessel(2, { name: 'Val 30', is_active: false }),
+  ]
+  const page = await setup(t, { ...ownerWithCatalog, [api]: (send) => send(list(results)) })
+  await page.goto(fleet)
+  await page.getByRole('heading', { name: 'Plovila vaše tvrtke (2)' }).waitFor()
+
+  for (const width of [320, 375, 767, 768, 820, 991, 992, 1280]) {
+    await page.setViewportSize({ width, height: 640 })
+    const rows =
+      width < 992
+        ? page.getByRole('article')
+        : page.getByRole('table').getByRole('rowgroup').last().getByRole('row')
+    const activeRow = rows.first()
+    const inactiveRow = rows.last()
+    assert.equal(
+      await activeRow.getByRole('link', { name: 'Izmijeni' }).getAttribute('href'),
+      '/tvrtka/flota/1',
+    )
+    assert.equal(
+      await activeRow.getByRole('link', { name: 'Nedostupnost' }).getAttribute('href'),
+      '/tvrtka/flota/1/nedostupnost',
+    )
+    await activeRow.getByRole('button', { name: 'Deaktiviraj', exact: true }).waitFor()
+    assert.equal(await activeRow.getByRole('button', { name: 'Aktiviraj', exact: true }).count(), 0)
+    await inactiveRow.getByRole('button', { name: 'Aktiviraj', exact: true }).waitFor()
+    assert.equal(
+      await inactiveRow.getByRole('button', { name: 'Deaktiviraj', exact: true }).count(),
+      0,
+    )
+    await noOverflow(page)
+  }
+
+  await page.getByRole('table').getByRole('link', { name: 'Nedostupnost' }).first().click()
+  await page.waitForURL('/tvrtka/flota/1/nedostupnost')
+})
+
+test('editing a vessel prefills fields, sends only changed fields and shows updated data after reload', async (t) => {
+  let current = companyVessel(1)
+  const patches = []
+  const pending = Promise.withResolvers()
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    '/api/company/vessels/1/': async (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      const body = route.request().postDataJSON()
+      patches.push(body)
+      await pending.promise
+      current = {
+        ...current,
+        ...body,
+        home_port: body.home_port === 8 ? { id: 8, name: 'Trogir' } : current.home_port,
+      }
+      return send(current)
+    },
+  })
+  await page.goto('/tvrtka/flota/1')
+  await field(page, 'name').waitFor()
+  assert.equal(await page.title(), 'Izmjena plovila – Adria 1 – ChartIt')
+  assert.equal(await field(page, 'name').inputValue(), 'Adria 1')
+  assert.equal(await field(page, 'manufacturer').inputValue(), 'Bavaria')
+  assert.equal(await field(page, 'model_name').inputValue(), 'Cruiser 37')
+  assert.equal(await field(page, 'category').inputValue(), '3')
+  assert.equal(await field(page, 'home_port').inputValue(), '7')
+  assert.equal(await field(page, 'daily_price').inputValue(), '190,00')
+  assert.equal(await field(page, 'length_m').inputValue(), '11,60')
+  assert.equal(await field(page, 'berths').inputValue(), '6')
+
+  await field(page, 'daily_price').fill('215,50')
+  await field(page, 'model_name').fill('Cruiser 40')
+  await field(page, 'home_port').selectOption('8')
+  await field(page, 'berths').fill('')
+  await button(page, 'Spremi promjene').click()
+  const saving = button(page, 'Spremanje…')
+  await saving.waitFor()
+  assert(await saving.isDisabled())
+  pending.resolve()
+
+  await page.waitForURL(fleet)
+  const notice = page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' })
+  await notice.and(page.locator(':focus')).waitFor()
+  assert.match(await notice.innerText(), /Adria 1/)
+  assert.deepEqual(patches, [
+    {
+      model_name: 'Cruiser 40',
+      home_port: 8,
+      berths: null,
+      daily_price: '215.50',
+    },
+  ])
+
+  await page.reload()
+  const row = page.getByRole('table').getByRole('rowgroup').last().getByRole('row').first()
+  await row.getByText('215,50 €').waitFor()
+  await row.getByText('Trogir').waitFor()
+  assert.equal(await notice.count(), 0)
+})
+
+test('edit form shows client and server field errors without losing user input', async (t) => {
+  const current = companyVessel(1)
+  const patches = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    '/api/company/vessels/1/': (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      patches.push(route.request().postDataJSON())
+      return send(
+        {
+          code: 'validation_error',
+          detail: 'Provjerite unos.',
+          errors: { daily_price: ['Dnevna cijena nije dopuštena.'] },
+        },
+        400,
+      )
+    },
+  })
+  await page.goto('/tvrtka/flota/1')
+  await field(page, 'name').fill('Adria Nova')
+  await field(page, 'daily_price').fill('-10,00')
+  await button(page, 'Spremi promjene').click()
+  const price = field(page, 'daily_price')
+  await price.and(page.locator(':focus')).waitFor()
+  await page.getByText('Unesite cijenu od 0 € ili više.').waitFor()
+  assert.equal(await field(page, 'name').inputValue(), 'Adria Nova')
+  assert.equal(patches.length, 0)
+
+  await price.fill('999,00')
+  await button(page, 'Spremi promjene').click()
+  await page.getByText('Dnevna cijena nije dopuštena.').waitFor()
+  await price.and(page.locator(':focus')).waitFor()
+  assert.equal(await field(page, 'name').inputValue(), 'Adria Nova')
+  assert.equal(await price.inputValue(), '999,00')
+  assert.equal(patches.length, 1)
+})
+
+test('nonexistent or foreign vessel (404) and invalid id show not found state', async (t) => {
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    '/api/company/vessels/99/': (send) =>
+      send({ code: 'not_found', detail: 'Nije pronađeno.' }, 404),
+  })
+  await page.goto('/tvrtka/flota/99')
+  await page.getByRole('alert').filter({ hasText: 'Traženi podaci nisu dostupni.' }).waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: 'Povratak na flotu' }).getAttribute('href'),
+    fleet,
+  )
+
+  await page.goto('/tvrtka/flota/abc')
+  await page.getByRole('alert').filter({ hasText: 'Traženi podaci nisu dostupni.' }).waitFor()
+  await page.getByRole('link', { name: 'Povratak na flotu' }).click()
+  await page.waitForURL(fleet)
+})
+
+test('deactivation confirms with focus on Odustani and activation runs without confirmation', async (t) => {
+  let vesselState = companyVessel(1, { name: 'Adria 38', is_active: true })
+  const patches = []
+  const deactivatePending = Promise.withResolvers()
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([vesselState])),
+    '/api/company/vessels/1/': async (send, _, route) => {
+      if (route.request().method() === 'GET') return send(vesselState)
+      const body = route.request().postDataJSON()
+      patches.push(body)
+      if (body.is_active === false) await deactivatePending.promise
+      vesselState = { ...vesselState, is_active: body.is_active }
+      return send(vesselState)
+    },
+  })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(fleet)
+  await page
+    .getByRole('article', { name: 'Adria 38' })
+    .getByRole('button', { name: 'Deaktiviraj' })
+    .click()
+
+  const dialog = page.getByRole('dialog', { name: 'Deaktivirati plovilo Adria 38?' })
+  await dialog.waitFor()
+  await dialog.getByText('Plovilo se više neće nuditi u javnoj pretrazi.').waitFor()
+  await dialog.getByText('Postojeće rezervacije i povijest ostaju dostupne.').waitFor()
+  const cancel = dialog.getByRole('button', { name: 'Odustani' })
+  await cancel.and(page.locator(':focus')).waitFor()
+  await noOverflow(page)
+
+  await cancel.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(patches.length, 0)
+
+  await page
+    .getByRole('article', { name: 'Adria 38' })
+    .getByRole('button', { name: 'Deaktiviraj' })
+    .click()
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
+  const busy = dialog.getByRole('button', { name: 'Deaktivacija…' })
+  await busy.waitFor()
+  assert(await busy.isDisabled())
+  deactivatePending.resolve()
+
+  await dialog.waitFor({ state: 'hidden' })
+  const deactivatedNotice = page.getByRole('status').filter({ hasText: 'Plovilo je deaktivirano.' })
+  await deactivatedNotice.and(page.locator(':focus')).waitFor()
+  assert.deepEqual(patches, [{ is_active: false }])
+  const card = page.getByRole('article', { name: 'Adria 38' })
+  await card.getByText('Neaktivno', { exact: true }).waitFor()
+
+  await card.getByRole('button', { name: 'Aktiviraj', exact: true }).click()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  const activatedNotice = page.getByRole('status').filter({ hasText: 'Plovilo je aktivirano.' })
+  await activatedNotice.and(page.locator(':focus')).waitFor()
+  assert.deepEqual(patches, [{ is_active: false }, { is_active: true }])
+  await card.getByText('Aktivno', { exact: true }).waitFor()
+})
