@@ -1,25 +1,88 @@
 from django.db.models import Prefetch
+from django.http import HttpResponse
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import HasActiveCompany, IsCompanyEmployee, IsCustomer
+from accounts.permissions import HasActiveCompany, IsCompanyEmployee, IsCompanyOwner, IsCustomer
 
 from .domain import RentalPeriod
 from .models import Reservation, SelectedService
 from .serializers import (
     CancelReservationSerializer,
+    CompanyStatisticsSerializer,
     CustomerLookupQuerySerializer,
     CustomerLookupSerializer,
     ReservationQuoteQuerySerializer,
     ReservationQuoteSerializer,
     ReservationRequestSerializer,
     ReservationSerializer,
+    StatisticsPeriodSerializer,
 )
 from .services import default_service
+from .statistics import company_statistics, write_statistics_csv
+
+
+class CompanyStatisticsView(APIView):
+    permission_classes = [IsCompanyOwner, HasActiveCompany]
+
+    def get_report(self, request):
+        query = StatisticsPeriodSerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        dates = query.validated_data
+        return company_statistics(request.user.company, dates['from'], dates['to'])
+
+    @extend_schema(
+        summary='Statistika tvrtke',
+        description=company_statistics.__doc__,
+        parameters=[StatisticsPeriodSerializer],
+        responses={
+            200: CompanyStatisticsSerializer,
+            400: OpenApiResponse(description='Neispravno razdoblje (greške po poljima).'),
+            403: OpenApiResponse(description='Potreban je vlasnik aktivne tvrtke.'),
+        },
+    )
+    def get(self, request):
+        return Response(self.get_report(request))
+
+
+class StatisticsCsvRenderer(JSONRenderer):
+    """Prihvati Accept: text/csv. Uspješan izvoz vraća HttpResponse, a greške ostaju JSON."""
+
+    media_type = 'text/csv'
+    format = 'csv'
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        renderer_context['response']['Content-Type'] = 'application/json'
+        return super().render(data, accepted_media_type, renderer_context)
+
+
+class CompanyStatisticsExportView(CompanyStatisticsView):
+    renderer_classes = [JSONRenderer, StatisticsCsvRenderer]
+
+    @extend_schema(
+        summary='Izvezi statistiku tvrtke u CSV',
+        description=company_statistics.__doc__
+        + '\nCSV u UTF-8 s BOM-om, razdjelnikom ; i decimalnim zarezom.',
+        parameters=[StatisticsPeriodSerializer],
+        responses={
+            (200, 'text/csv'): OpenApiTypes.BINARY,
+            400: OpenApiResponse(description='Neispravno razdoblje (greške po poljima).'),
+            403: OpenApiResponse(description='Potreban je vlasnik aktivne tvrtke.'),
+        },
+    )
+    def get(self, request):
+        report = self.get_report(request)
+        filename = f'statistika-{report["from"]}-{report["to"]}.csv'
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        write_statistics_csv(response, report)
+        return response
 
 
 def reservations_with_details():

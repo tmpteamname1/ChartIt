@@ -1,0 +1,184 @@
+import csv
+from datetime import date
+from io import StringIO
+
+from django.test import TestCase
+
+from accounts.models import User
+from companies.models import Company
+from fleet.models import Category, Port, Service, Vessel
+
+from .models import Reservation, SelectedService
+from .statistics import company_statistics
+from .test_api import make_user
+
+Status = Reservation.Status
+URL = '/api/company/statistics/'
+EXPORT = URL + 'export/'
+PERIOD = {'from': '2027-06-10', 'to': '2027-06-14'}
+
+
+class StatisticsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.company = Company.objects.create(name='A', oib='12345678903', email='a@example.com')
+        cls.other = Company.objects.create(name='B', oib='98765432106', email='b@example.com')
+        cls.owner = make_user('owner', User.Role.VLASNIK, cls.company)
+        cls.customer = make_user('customer', User.Role.KORISNIK)
+        cls.port = Port.objects.create(name='Split', latitude=43, longitude=16)
+        cls.category = Category.objects.create(name='Jedrilica')
+        cls.boat = cls.vessel(cls.company, 'Burin')
+        cls.service = Service.objects.create(company=cls.company, name='Čišćenje; "plus"', price=5)
+
+    @classmethod
+    def vessel(cls, company, name, **kwargs):
+        return Vessel.objects.create(
+            company=company,
+            name=name,
+            category=cls.category,
+            home_port=cls.port,
+            length_m=10,
+            max_people=5,
+            cabins=2,
+            year_built=2020,
+            daily_price=100,
+            **kwargs,
+        )
+
+    def setUp(self):
+        self.client.force_login(self.owner)
+
+    def reserve(self, start, end, status=Status.CONFIRMED, vessel=None):
+        return Reservation.objects.create(
+            customer=self.customer,
+            vessel=vessel or self.boat,
+            pickup_port=self.port,
+            start_date=date(2027, 6, start),
+            end_date=date(2027, 6, end),
+            status=status,
+            daily_price=100,
+            total_price='105.25',
+            number_of_people=1,
+        )
+
+    def test_company_status_price_and_period_boundaries(self):
+        second = self.vessel(self.company, 'Jugo')
+        self.vessel(self.company, 'Maestral', is_active=False)
+        self.reserve(8, 11)
+        self.reserve(11, 13, Status.COMPLETED)
+        self.reserve(14, 17)
+        self.reserve(10, 15, vessel=self.vessel(self.other, 'Bura'))
+        for status in (Status.REJECTED, Status.CANCELLED, Status.REQUESTED):
+            self.reserve(10, 15, status, second)
+        self.boat.daily_price = 999
+        self.boat.save()
+        # 1 + 2 + 1 dan od 10. U prihod ulaze samo dva najma započeta u razdoblju.
+        self.assertEqual(
+            self.client.get(URL, {**PERIOD, 'company': self.other.pk}).json(),
+            {
+                **PERIOD,
+                'occupancy_percent': 40,
+                'reservation_count': 2,
+                'revenue': '210.50',
+                'categories': [{'name': 'Jedrilica', 'count': 2}],
+                'services': [],
+            },
+        )
+
+    def test_csv_matches_json(self):
+        extra = Service.objects.create(company=self.company, name='=1+2', price=1)
+        for day in (10, 12):
+            booking = self.reserve(day, day + 1)
+            SelectedService.objects.create(
+                reservation=booking, service=self.service, price_at_booking=5
+            )
+        SelectedService.objects.create(reservation=booking, service=extra, price_at_booking=1)
+        report = self.client.get(URL, PERIOD).json()
+        self.assertEqual(
+            report['services'],
+            [{'name': self.service.name, 'count': 2}, {'name': extra.name, 'count': 1}],
+        )
+        response = self.client.get(EXPORT, PERIOD, HTTP_ACCEPT='text/csv')
+        self.assertEqual(response['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertEqual(
+            response['Content-Disposition'],
+            'attachment; filename="statistika-2027-06-10-2027-06-14.csv"',
+        )
+        self.assertTrue(response.content.startswith(b'\xef\xbb\xbf'))
+        rows = list(csv.reader(StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
+        self.assertEqual(
+            rows,
+            [
+                ['Pokazatelj', 'Vrijednost'],
+                ['Zauzetost plovila (%)', str(report['occupancy_percent'])],
+                ['Broj rezervacija', str(report['reservation_count'])],
+                ['Ostvareni prihod (EUR)', report['revenue'].replace('.', ',')],
+                [],
+                ['Usluga', 'Broj odabira'],
+                [self.service.name, '2'],
+                ["'=1+2", '1'],
+                [],
+                ['Kategorija', 'Broj rezervacija'],
+                ['Jedrilica', '2'],
+            ],
+        )
+
+    def test_empty_and_no_active_vessels(self):
+        self.reserve(8, 10)
+        self.reserve(15, 16)
+        Vessel.objects.update(is_active=False)
+        self.assertEqual(
+            self.client.get(URL, PERIOD).json(),
+            {
+                **PERIOD,
+                'occupancy_percent': 0,
+                'reservation_count': 0,
+                'revenue': '0.00',
+                'categories': [],
+                'services': [],
+            },
+        )
+
+    def test_query_count_and_full_overlap(self):
+        def report():
+            with self.assertNumQueries(5):
+                return company_statistics(self.company, date(2027, 6, 10), date(2027, 6, 14))
+
+        report()
+        self.reserve(9, 16)
+        for day in range(10, 15):
+            self.reserve(day, day + 1, vessel=self.vessel(self.company, f'Brod {day}'))
+        self.assertEqual(report()['occupancy_percent'], 33)
+
+    def test_return_day_is_free(self):
+        self.reserve(9, 10)
+        self.assertEqual(self.client.get(URL, PERIOD).json()['occupancy_percent'], 0)
+        for day in range(10, 15):
+            self.reserve(day, day + 1)
+        self.assertEqual(self.client.get(URL, PERIOD).json()['occupancy_percent'], 100)
+
+    def test_validation(self):
+        for url in (URL, EXPORT):
+            for params, field in [
+                ({'to': PERIOD['to']}, 'from'),
+                ({**PERIOD, 'from': 'invalid'}, 'from'),
+                ({**PERIOD, 'to': '2027-06-09'}, 'to'),
+                ({**PERIOD, 'to': '2028-06-10'}, 'to'),
+            ]:
+                response = self.client.get(url, params)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+            if url == EXPORT:
+                self.assertIn('from', self.client.get(url, HTTP_ACCEPT='text/csv').json()['errors'])
+            for end in ('2027-06-10', '2028-06-09'):
+                self.assertEqual(self.client.get(url, {**PERIOD, 'to': end}).status_code, 200)
+
+    def test_only_active_company_owner(self):
+        employee = make_user('staff', User.Role.DJELATNIK, self.company)
+        for user in (employee, self.customer, self.owner):
+            if user == self.owner:
+                self.company.is_active = False
+                self.company.save()
+            self.client.force_login(user)
+            for url in (URL, EXPORT):
+                self.assertEqual(self.client.get(url, PERIOD).status_code, 403)
