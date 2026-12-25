@@ -256,6 +256,12 @@ class CompanyVesselViewSet(
     ordering_fields = ['name']
     ordering = ['name', 'id']
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == 'retrieve':
+            return queryset.prefetch_related('photos')  # order from Photo.Meta.ordering
+        return queryset
+
     def get_serializer_class(self):
         if self.action == 'create':
             return CompanyVesselCreateSerializer
@@ -386,14 +392,14 @@ class VesselPhotoUploadView(_CompanyPhotoView):
             404: OpenApiResponse(description='Plovilo ne postoji ili nije vaše.'),
         },
     )
-    def post(self, request, vessel_id):
-        get_object_or_404(_own_vessels(request), pk=vessel_id)  # 404 prije validacije
+    def post(self, request, id):
+        get_object_or_404(_own_vessels(request), pk=id)  # 404 prije validacije
         serializer = CompanyPhotoSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             # Zaključani redak plovila: dva istodobna prijenosa ne mogu prijeći
             # granicu od 10 ni dobiti isti sort_order.
-            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=vessel_id)
+            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=id)
             if vessel.photos.count() >= MAX_PHOTOS:
                 raise exceptions.ValidationError(
                     {'image': [f'Plovilo može imati najviše {MAX_PHOTOS} fotografija.']}
@@ -414,9 +420,9 @@ class VesselPhotoDetailView(_CompanyPhotoView):
             404: OpenApiResponse(description='Plovilo ili fotografija ne postoje ili nisu vaši.'),
         },
     )
-    def delete(self, request, vessel_id, photo_id):
+    def delete(self, request, id, photo_id):
         photo = get_object_or_404(
-            Photo.objects.filter(vessel__company=request.user.company, vessel_id=vessel_id),
+            Photo.objects.filter(vessel__company=request.user.company, vessel_id=id),
             pk=photo_id,
         )
         photo.delete()  # signal post_delete briše original i minijaturu
@@ -433,12 +439,12 @@ class VesselPhotoOrderView(_CompanyPhotoView):
             404: OpenApiResponse(description='Plovilo ne postoji ili nije vaše.'),
         },
     )
-    def put(self, request, vessel_id):
+    def put(self, request, id):
         body = PhotoOrderSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         ids = body.validated_data['ids']
         with transaction.atomic():
-            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=vessel_id)
+            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=id)
             photos = {photo.pk: photo for photo in vessel.photos.all()}
             if len(ids) != len(set(ids)) or set(ids) != set(photos):
                 raise exceptions.ValidationError(
@@ -452,22 +458,3 @@ class VesselPhotoOrderView(_CompanyPhotoView):
         return Response(
             CompanyPhotoSerializer(ordered, many=True, context={'request': request}).data
         )
-
-
-def get_queryset(self):
-    queryset = super().get_queryset()
-    if self.action == 'retrieve':
-        return queryset.prefetch_related('photos')  # redoslijed iz Photo.Meta.ordering
-    return queryset
-
-
-def get_serializer_class(self):
-    if self.action == 'create':
-        return CompanyVesselCreateSerializer
-    if self.action == 'partial_update':
-        return CompanyVesselUpdateSerializer
-    if self.action == 'unavailabilities':
-        return UnavailabilitySerializer
-    if self.action == 'retrieve':
-        return CompanyVesselDetailSerializer
-    return CompanyVesselSerializer
