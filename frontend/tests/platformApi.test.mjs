@@ -555,3 +555,69 @@ test('mocked assignOwner prevents ID/company collisions, avoids stale fallback c
   const err403 = await api.assignOwner(12, 'forbidden@example.com').catch((e) => e)
   assert.equal(err403.status, 403)
 })
+
+test('mocked assignOwner re-reads user after await for concurrent calls and propagates 500/network errors', async (t) => {
+  let concurrentFetches = 0
+  let releaseConcurrent
+  const concurrentBarrier = new Promise((resolve) => {
+    releaseConcurrent = resolve
+  })
+
+  stubBrowser(t, async (url) => {
+    if (url.startsWith('/api/platform/users/?search=concurrent%40example.com')) {
+      concurrentFetches += 1
+      if (concurrentFetches === 2) {
+        releaseConcurrent()
+      }
+      await concurrentBarrier
+      return jsonResponse({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: 801,
+            first_name: 'Istodobni',
+            last_name: 'Korisnik',
+            email: 'concurrent@example.com',
+            role: 'KORISNIK',
+            company: null,
+            is_active: true,
+          },
+        ],
+      })
+    }
+    if (url.startsWith('/api/platform/users/?search=server-err%40example.com')) {
+      return jsonResponse({ detail: 'Server error', code: 'error', errors: null }, 500)
+    }
+    if (url.startsWith('/api/platform/users/?search=offline%40example.com')) {
+      throw new TypeError('Failed to fetch')
+    }
+    return jsonResponse({ count: 0, next: null, previous: null, results: [] })
+  })
+
+  const [res1, res2] = await Promise.allSettled([
+    api.assignOwner(5, 'concurrent@example.com'),
+    api.assignOwner(12, 'concurrent@example.com'),
+  ])
+  const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled')
+  const rejected = [res1, res2].filter((r) => r.status === 'rejected')
+  assert.equal(fulfilled.length, 1)
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0].reason.status, 400)
+  assert.equal(rejected[0].reason.code, 'invalid')
+  assert.deepEqual(rejected[0].reason.errors, { email: ['Korisnik već pripada drugoj tvrtki.'] })
+
+  const company5 = await api.getPlatformCompany(5)
+  const company12 = await api.getPlatformCompany(12)
+  const owners = [company5.owner?.email ?? null, company12.owner?.email ?? null]
+  assert.equal(owners.filter((email) => email === 'concurrent@example.com').length, 1)
+  assert.equal(owners.filter((email) => email === null).length, 1)
+
+  const err500 = await api.assignOwner(12, 'server-err@example.com').catch((e) => e)
+  assert.equal(err500.status, 500)
+
+  const netErr = await api.assignOwner(12, 'offline@example.com').catch((e) => e)
+  assert.ok(netErr instanceof TypeError)
+  assert.equal(netErr.message, 'Failed to fetch')
+})

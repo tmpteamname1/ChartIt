@@ -665,24 +665,18 @@ async function resolveOwnerCandidate(normalizedEmail: string): Promise<MockUserR
   }
 
   // Fallback to the merged users endpoint (#229) so real seed_test_users accounts can be
-  // assigned during local development alongside Django while staying offline-safe in tests.
-  // Do not cache the fetched record before assignment succeeds, so status changes via #233
-  // are picked up on the next attempt.
-  try {
-    const query = toQueryString({ search: normalizedEmail })
-    const result = await apiGet<Paginated<PlatformUser>>(`/api/platform/users/${query}`)
-    const match = result.results.find((user) => normalizeEmail(user.email) === normalizedEmail)
-    if (!match) return null
-    return {
-      ...match,
-      company: match.company ? { ...match.company } : null,
-      externalCompany: match.company !== null,
-    }
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      throw error
-    }
-    return null
+  // assigned during local development alongside Django. Errors from the lookup propagate to
+  // the caller so server/network failures are not disguised as a missing user; only an empty
+  // successful search returns null. Do not cache the fetched record before assignment succeeds,
+  // so status changes via #233 are picked up on the next attempt.
+  const query = toQueryString({ search: normalizedEmail })
+  const result = await apiGet<Paginated<PlatformUser>>(`/api/platform/users/${query}`)
+  const match = result.results.find((user) => normalizeEmail(user.email) === normalizedEmail)
+  if (!match) return null
+  return {
+    ...match,
+    company: match.company ? { ...match.company } : null,
+    externalCompany: match.company !== null,
   }
 }
 
@@ -806,9 +800,11 @@ export const platformCompanyMock = {
     throwInvalid(errors)
 
     const normalizedEmail = normalizeEmail(trimmedEmail)
-    const candidate = await resolveOwnerCandidate(normalizedEmail)
-    // Re-read after awaiting the fallback lookup so checks and mutations use current state.
+    const fetchedCandidate = await resolveOwnerCandidate(normalizedEmail)
+    // Re-read both company and user after awaiting the fallback lookup so concurrent calls
+    // see the latest ownership state instead of a stale fetched copy.
     const record = requireCompany(id)
+    const candidate = users.get(normalizedEmail) ?? fetchedCandidate
     if (!candidate || !candidate.is_active) {
       throw new ApiError(400, 'Uneseni podaci nisu ispravni.', 'invalid', {
         email: [OWNER_NOT_FOUND_ERROR],
