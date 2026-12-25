@@ -14,6 +14,7 @@ import {
 } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, type SubmitEvent, useEffect, useRef, useState } from 'react'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { catalogKeys } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
@@ -83,10 +84,12 @@ function mapServerErrors(error: ApiError) {
 }
 
 function CompanyProfileForm({
+  userId,
   profile,
   isBackgroundPaused,
   refreshError,
 }: {
+  userId?: number
   profile: CompanyProfile
   isBackgroundPaused: boolean
   refreshError: ReactNode
@@ -111,6 +114,36 @@ function CompanyProfileForm({
     mutationFn: updateCompanyProfile,
     networkMode: 'always',
     retry: false,
+    onMutate: () => ({
+      expectedUserId: userId,
+      expectedCompanyId: profile.id,
+    }),
+    onSuccess: (updated, _variables, context) => {
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+      const currentUser = queryClient.getQueryData<CurrentUser | null>(authKeys.me())
+      const currentProfile = queryClient.getQueryData<CompanyProfile>(companyKeys.profile())
+      const sameUser =
+        context?.expectedUserId !== undefined && currentUser?.id === context.expectedUserId
+      const sameCompany =
+        context?.expectedCompanyId !== undefined &&
+        updated.id === context.expectedCompanyId &&
+        currentProfile?.id === context.expectedCompanyId
+      if (sameUser && sameCompany) {
+        void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
+        queryClient.setQueryData(companyKeys.profile(), updated)
+      } else if (sameUser && currentProfile === undefined) {
+        void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
+      }
+    },
+    onError: (error, _variables, context) => {
+      if (isUncertainOutcome(error)) {
+        void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+        const currentUser = queryClient.getQueryData<CurrentUser | null>(authKeys.me())
+        if (context?.expectedUserId !== undefined && currentUser?.id === context.expectedUserId) {
+          void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
+        }
+      }
+    },
     onSettled: () => {
       submittingRef.current = false
     },
@@ -200,10 +233,7 @@ function CompanyProfileForm({
 
     submittingRef.current = true
     mutate(patch, {
-      onSuccess: (updated) => {
-        void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
-        queryClient.setQueryData(companyKeys.profile(), updated)
-        void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+      onSuccess: () => {
         setDraft({})
         setFieldErrors({})
         setFormError(null)
@@ -224,8 +254,6 @@ function CompanyProfileForm({
               : 'Nemate dopuštenje za izmjenu podataka tvrtke.',
           )
         } else if (isUncertainOutcome(error)) {
-          void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
-          void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
           setFieldErrors({})
           setFormError(
             'Ne možemo potvrditi jesu li promjene spremljene. Unos je sačuvan u obrascu. Osvježite stranicu ili pokušajte ponovno.',
@@ -379,6 +407,7 @@ function CompanyProfilePage() {
     content = (
       <CompanyProfileForm
         key={`${user?.id ?? ''}-${profileQuery.data.id}`}
+        userId={user?.id}
         profile={profileQuery.data}
         isBackgroundPaused={profileQuery.isPaused}
         refreshError={refreshError}

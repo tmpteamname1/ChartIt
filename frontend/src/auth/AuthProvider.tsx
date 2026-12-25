@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
+import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
 import { setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
 
 // The login state is not stored in the browser; the server session decides (4.4.3).
-const ME_KEY = ['auth', 'me'] as const
+const ME_KEY = authKeys.me()
 
 function toUser({ id, first_name, last_name, email, role }: CurrentUser): User {
   const name = `${first_name} ${last_name}`.trim()

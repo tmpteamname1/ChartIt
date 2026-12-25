@@ -402,3 +402,173 @@ test('Keyboard Enter submission and responsive layout with long values', async (
     )
   }
 })
+
+test('Leaving the form before PATCH finishes still invalidates public company data and updates profile cache', async (t) => {
+  let profile = { ...initialProfile }
+  let publicCompanyFetches = 0
+  const patchStarted = Promise.withResolvers()
+  const releasePatch = Promise.withResolvers()
+
+  const page = await setup(t, {
+    ...owner,
+    [profileApi]: async (send, _, route) => {
+      if (route.request().method() === 'GET') {
+        return send(profile)
+      }
+      const body = route.request().postDataJSON()
+      patchStarted.resolve()
+      await releasePatch.promise
+      profile = { ...profile, ...body }
+      return send(profile)
+    },
+    '/api/companies/58/': (send) => {
+      publicCompanyFetches += 1
+      return send({
+        id: profile.id,
+        name: profile.name,
+        address: profile.address,
+        email: profile.email,
+        phone: profile.phone,
+      })
+    },
+    '/api/vessels/': (send) => send({ count: 0, next: null, previous: null, results: [] }),
+  })
+
+  await page.goto('/tvrtke/58')
+  await page.getByText(initialProfile.address).waitFor()
+
+  await page.getByRole('link', { name: 'Panel tvrtke' }).click()
+  await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await page.waitForURL(path)
+  await page.getByLabel('Adresa').fill('Riva 5, 21000 Split')
+  await page.getByRole('button', { name: 'Spremi promjene' }).click()
+  await patchStarted.promise
+
+  // Leave the form while PATCH is still in flight and verify stale public data is shown first.
+  await page.evaluate(() => {
+    window.history.go(-2)
+  })
+  await page.waitForURL('/tvrtke/58')
+  await page.getByText(initialProfile.address).waitFor()
+  const fetchesBeforeRelease = publicCompanyFetches
+
+  releasePatch.resolve()
+
+  await page.getByText('Riva 5, 21000 Split').waitFor()
+  assert.ok(publicCompanyFetches > fetchesBeforeRelease)
+
+  await page.getByRole('link', { name: 'Panel tvrtke' }).click()
+  await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await page.waitForURL(path)
+  await page.getByLabel('Adresa').waitFor()
+  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Riva 5, 21000 Split')
+})
+
+test('Delayed PATCH response from previous user does not overwrite new user company profile cache', async (t) => {
+  let profile58 = { ...initialProfile }
+  const profile99 = {
+    id: 99,
+    name: 'Druga Charter',
+    oib: '11111111119',
+    address: 'Druga obala 99, 51000 Rijeka',
+    email: 'druga@example.com',
+    phone: '+385 51 999 111',
+  }
+  let currentUser = {
+    id: 42,
+    first_name: 'Ana',
+    last_name: 'Anić',
+    email: 'ana@example.com',
+    role: 'VLASNIK',
+  }
+  let authChecksForNewUser = 0
+  let publicCompanyFetches = 0
+  const patchStarted = Promise.withResolvers()
+  const releasePatch = Promise.withResolvers()
+  const newUserChecked = Promise.withResolvers()
+
+  const page = await setup(t, {
+    '/api/auth/me/': (send) => {
+      if (currentUser.id === 99) {
+        authChecksForNewUser += 1
+        newUserChecked.resolve()
+      }
+      return send(currentUser)
+    },
+    [profileApi]: async (send, _, route) => {
+      if (route.request().method() === 'GET') {
+        return send(currentUser.id === 99 ? profile99 : profile58)
+      }
+      const body = route.request().postDataJSON()
+      patchStarted.resolve()
+      await releasePatch.promise
+      profile58 = { ...profile58, ...body }
+      return send(profile58)
+    },
+    '/api/companies/58/': (send) => {
+      publicCompanyFetches += 1
+      return send({
+        id: profile58.id,
+        name: profile58.name,
+        address: profile58.address,
+        email: profile58.email,
+        phone: profile58.phone,
+      })
+    },
+    '/api/vessels/': (send) => send({ count: 0, next: null, previous: null, results: [] }),
+  })
+
+  await page.goto('/tvrtke/58')
+  await page.getByText(initialProfile.address).waitFor()
+
+  await page.getByRole('link', { name: 'Panel tvrtke' }).click()
+  await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await page.waitForURL(path)
+  await page.getByLabel('Adresa').fill('Riva 5, 21000 Split')
+  await page.getByRole('button', { name: 'Spremi promjene' }).click()
+  await patchStarted.promise
+
+  // Navigate away and switch session in another tab to owner #99 (company #99).
+  await page.evaluate(() => {
+    window.history.go(-2)
+  })
+  await page.waitForURL('/tvrtke/58')
+  currentUser = {
+    id: 99,
+    first_name: 'Drugi',
+    last_name: 'Vlasnik',
+    email: 'drugi@example.com',
+    role: 'VLASNIK',
+  }
+  const authRefetch = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/auth/me/' && response.status() === 200,
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await newUserChecked.promise
+  const authBody = await (await authRefetch).json()
+  assert.equal(authBody.id, 99)
+  assert.ok(authChecksForNewUser >= 1)
+
+  // Open company profile for user #99 and verify company #99 is displayed.
+  await page.getByRole('link', { name: 'Panel tvrtke' }).click()
+  await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await page.waitForURL(path)
+  await page.getByLabel('Naziv tvrtke').waitFor()
+  assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), 'Druga Charter')
+  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Druga obala 99, 51000 Rijeka')
+
+  // Release user #42's delayed PATCH response; company #99 stays intact in the cache and UI.
+  const fetchesBeforeRelease = publicCompanyFetches
+  releasePatch.resolve()
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), 'Druga Charter')
+  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Druga obala 99, 51000 Rijeka')
+
+  // Public company #58 page still reflects the saved update because catalogKeys.all was invalidated.
+  await page.evaluate(() => {
+    window.history.go(-2)
+  })
+  await page.waitForURL('/tvrtke/58')
+  await page.getByText('Riva 5, 21000 Split').waitFor()
+  assert.ok(publicCompanyFetches > fetchesBeforeRelease)
+})
