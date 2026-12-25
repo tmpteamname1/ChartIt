@@ -25,6 +25,7 @@
 
 .desktopTable {
   min-width: 0;
+  overflow-x: auto;
 }
 
 .mobileCards {
@@ -52,7 +53,10 @@
   .weekControls > button {
     flex: 1 1 11rem;
   }
+}
 
+/* The side menu opens at 48em, so five columns fit only from 62em. */
+@media (max-width: 61.99em) {
   .desktopTable {
     display: none;
   }
