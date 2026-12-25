@@ -192,6 +192,87 @@ test('Client and server validation (G-01) preserve input and focus the invalid f
   assert.equal(patchCount, 1)
 })
 
+test('Editing invalid fields preserves focus across multiple client/server errors, length limit and PATCH 403', async (t) => {
+  let patchMode = 'validation'
+  let patchCount = 0
+  const page = await setup(t, {
+    ...owner,
+    [profileApi]: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(initialProfile)
+      patchCount += 1
+      if (patchMode === 'forbidden') {
+        return send({ code: 'permission_denied', detail: 'Zabranjeno.' }, 403)
+      }
+      return send(
+        {
+          code: 'invalid',
+          detail: 'Uneseni podaci nisu ispravni.',
+          errors: {
+            phone: ['Broj telefona nije dopušten.'],
+            non_field_errors: ['Provjerite kontaktne podatke tvrtke.'],
+          },
+        },
+        400,
+      )
+    },
+  })
+
+  await page.goto(path)
+  const addressInput = page.getByLabel('Adresa')
+  const emailInput = page.getByLabel('E-pošta')
+  const phoneInput = page.getByLabel('Telefon')
+  const submitButton = page.getByRole('button', { name: 'Spremi promjene' })
+
+  // Two invalid fields at once: typing in the first must not steal focus to the second.
+  await addressInput.fill('')
+  await emailInput.fill('ured@')
+  await submitButton.click()
+  await page.locator('input[name="address"]:focus').waitFor()
+  await page.keyboard.type('Nova')
+  assert.equal(await addressInput.inputValue(), 'Nova')
+  assert.equal(await emailInput.inputValue(), 'ured@')
+  await page.locator('input[name="address"]:focus').waitFor()
+  assert.equal(await addressInput.getAttribute('aria-invalid'), null)
+  assert.equal(await emailInput.getAttribute('aria-invalid'), 'true')
+  assert.equal(patchCount, 0)
+
+  // Length limit on phone (> 30 characters).
+  await addressInput.fill('Nova adresa 10, Split')
+  await emailInput.fill('novi@example.com')
+  const longPhone = '1'.repeat(31)
+  await phoneInput.fill(longPhone)
+  await submitButton.click()
+  await page.getByText('Unesite najviše 30 znakova.').waitFor()
+  await page.locator('input[name="phone"]:focus').waitFor()
+  assert.equal(await phoneInput.inputValue(), longPhone)
+  assert.equal(patchCount, 0)
+
+  // Server 400 with field error + non_field_errors: typing in phone keeps focus on phone.
+  await phoneInput.fill('+385 21 999 000')
+  await submitButton.click()
+  await page.getByText('Broj telefona nije dopušten.').waitFor()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Provjerite kontaktne podatke tvrtke.' })
+    .waitFor()
+  await page.locator('input[name="phone"]:focus').waitFor()
+  await page.keyboard.type('1')
+  assert.equal(await phoneInput.inputValue(), '+385 21 999 0001')
+  await page.locator('input[name="phone"]:focus').waitFor()
+  assert.equal(await phoneInput.getAttribute('aria-invalid'), null)
+  assert.equal(patchCount, 1)
+
+  // Server 403 on PATCH shows forbidden alert and preserves entered values.
+  patchMode = 'forbidden'
+  await submitButton.click()
+  await page.getByRole('alert').filter({ hasText: 'Zabranjeno.' }).waitFor()
+  await page.locator('[role="alert"]:focus').waitFor()
+  assert.equal(await addressInput.inputValue(), 'Nova adresa 10, Split')
+  assert.equal(await emailInput.inputValue(), 'novi@example.com')
+  assert.equal(await phoneInput.inputValue(), '+385 21 999 0001')
+  assert.equal(patchCount, 2)
+})
+
 test('Loading U-01, G-02 retry, 403 block, failed background refresh, offline submit and 500 error', async (t) => {
   // 1. U-01 loading and G-02 error with retry.
   let getStatus = 500

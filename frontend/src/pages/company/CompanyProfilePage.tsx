@@ -96,6 +96,8 @@ function CompanyProfileForm({
   const formErrorRef = useRef<HTMLDivElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const submittingRef = useRef(false)
+  const handledErrorSeqRef = useRef(0)
+  const handledNoticeSeqRef = useRef(0)
 
   const [draft, setDraft] = useState<Partial<Record<EditableField, string>>>({})
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -115,7 +117,8 @@ function CompanyProfileForm({
   })
 
   useEffect(() => {
-    if (isPending || errorSeq === 0) return
+    if (isPending || errorSeq === 0 || errorSeq === handledErrorSeqRef.current) return
+    handledErrorSeqRef.current = errorSeq
     if (Object.keys(fieldErrors).length > 0) {
       const firstInvalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
       firstInvalid?.focus({ preventScroll: true })
@@ -127,7 +130,10 @@ function CompanyProfileForm({
   }, [errorSeq, fieldErrors, formError, isPending])
 
   useEffect(() => {
-    if (isPending || noticeSeq === 0 || !notice) return
+    if (isPending || noticeSeq === 0 || noticeSeq === handledNoticeSeqRef.current || !notice) {
+      return
+    }
+    handledNoticeSeqRef.current = noticeSeq
     noticeRef.current?.focus({ preventScroll: true })
     noticeRef.current?.scrollIntoView({ block: 'center' })
   }, [isPending, notice, noticeSeq])
@@ -195,6 +201,7 @@ function CompanyProfileForm({
     submittingRef.current = true
     mutate(patch, {
       onSuccess: (updated) => {
+        void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
         queryClient.setQueryData(companyKeys.profile(), updated)
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
         setDraft({})
@@ -371,7 +378,7 @@ function CompanyProfilePage() {
     ) : null
     content = (
       <CompanyProfileForm
-        key={user?.id}
+        key={`${user?.id ?? ''}-${profileQuery.data.id}`}
         profile={profileQuery.data}
         isBackgroundPaused={profileQuery.isPaused}
         refreshError={refreshError}
