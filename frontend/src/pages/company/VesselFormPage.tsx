@@ -161,29 +161,41 @@ function readVesselForm(form: HTMLFormElement) {
   return { values, errors }
 }
 
-function diffVesselUpdate(initial: CompanyVessel, values: VesselCreate): VesselUpdate {
-  const initialValues: VesselCreate = {
-    name: initial.name,
-    manufacturer: initial.manufacturer,
-    model_name: initial.model_name,
-    category: initial.category.id,
-    home_port: initial.home_port.id,
-    length_m: normalizeDecimal(initial.length_m),
-    max_people: initial.max_people,
-    cabins: initial.cabins,
-    berths: initial.berths ?? null,
-    year_built: initial.year_built,
-    daily_price: normalizeDecimal(initial.daily_price),
-    description: initial.description,
-    equipment: initial.equipment,
+function toVesselFormValues(vessel: CompanyVessel): VesselCreate {
+  return {
+    name: vessel.name,
+    manufacturer: vessel.manufacturer,
+    model_name: vessel.model_name,
+    category: vessel.category.id,
+    home_port: vessel.home_port.id,
+    length_m: normalizeDecimal(vessel.length_m),
+    max_people: vessel.max_people,
+    cabins: vessel.cabins,
+    berths: vessel.berths ?? null,
+    year_built: vessel.year_built,
+    daily_price: normalizeDecimal(vessel.daily_price),
+    description: vessel.description,
+    equipment: vessel.equipment,
   }
+}
+
+function diffVesselUpdate(baseline: VesselCreate, values: VesselCreate): VesselUpdate {
   const patch: VesselUpdate = {}
   for (const key of Object.keys(values) as (keyof VesselCreate)[]) {
-    if (values[key] !== initialValues[key]) {
+    if (values[key] !== baseline[key]) {
       Object.assign(patch, { [key]: values[key] })
     }
   }
   return patch
+}
+
+class ReconcileError extends Error {
+  cause: unknown
+
+  constructor(cause: unknown) {
+    super('Failed to reconcile vessel state before retry.')
+    this.cause = cause
+  }
 }
 
 function mapServerErrors(error: ApiError, values: VesselCreate) {
@@ -615,17 +627,51 @@ function EditVesselForm({
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
+  const baselineRef = useRef<VesselCreate>(toVesselFormValues(vessel))
+  const uncertainFieldsRef = useRef<Set<keyof VesselCreate>>(new Set())
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
   const [errorSeq, setErrorSeq] = useState(0)
 
   const { mutate, isPending } = useMutation({
-    mutationFn: (patch: VesselUpdate) => updateVessel(vessel.id, patch),
+    mutationFn: async (values: VesselCreate) => {
+      if (uncertainFieldsRef.current.size > 0) {
+        let fresh: CompanyVessel
+        try {
+          fresh = await getCompanyVessel(vessel.id)
+        } catch (error) {
+          throw new ReconcileError(error)
+        }
+        const freshValues = toVesselFormValues(fresh)
+        const nextBaseline: VesselCreate = { ...baselineRef.current }
+        // Only reconcile fields from prior uncertain PATCH requests so concurrent edits to
+        // untouched fields elsewhere are not accidentally overwritten.
+        for (const key of uncertainFieldsRef.current) {
+          Object.assign(nextBaseline, { [key]: freshValues[key] })
+        }
+        baselineRef.current = nextBaseline
+        uncertainFieldsRef.current = new Set()
+        queryClient.setQueryData(companyKeys.vessel(fresh.id), fresh)
+      }
+
+      const patch = diffVesselUpdate(baselineRef.current, values)
+      try {
+        return await updateVessel(vessel.id, patch)
+      } catch (error) {
+        if (isUncertainOutcome(error)) {
+          for (const key of Object.keys(patch) as (keyof VesselCreate)[]) {
+            uncertainFieldsRef.current.add(key)
+          }
+        }
+        throw error
+      }
+    },
     networkMode: 'always',
     retry: false,
     onSettled: (_, error) => {
       submitting.current = false
-      if (!error || isUncertainOutcome(error)) {
+      const actualError = error instanceof ReconcileError ? error.cause : error
+      if (!actualError || isUncertainOutcome(actualError)) {
         void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
         void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
         void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
@@ -655,10 +701,11 @@ function EditVesselForm({
       return
     }
 
-    const patch = diffVesselUpdate(vessel, values)
     submitting.current = true
-    mutate(patch, {
+    mutate(values, {
       onSuccess: (updated) => {
+        baselineRef.current = toVesselFormValues(updated)
+        uncertainFieldsRef.current = new Set()
         queryClient.setQueryData(companyKeys.vessel(updated.id), (current: unknown) =>
           current && typeof current === 'object' ? { ...current, ...updated } : updated,
         )
@@ -668,7 +715,9 @@ function EditVesselForm({
         })
       },
       onError: (error) => {
-        if (isUncertainOutcome(error)) {
+        const isReconcileError = error instanceof ReconcileError
+        const actualError = isReconcileError ? error.cause : error
+        if (isUncertainOutcome(actualError)) {
           setFormError(
             <>
               Ne možemo potvrditi jesu li promjene spremljene. Unos je sačuvan u obrascu. Prije
@@ -682,15 +731,15 @@ function EditVesselForm({
           setErrorSeq((n) => n + 1)
           return
         }
-        if (error instanceof ApiError && error.status === 404) {
+        if (actualError instanceof ApiError && actualError.status === 404) {
           void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
           setFieldErrors({})
           setFormError('Traženo plovilo više nije dostupno.')
           setErrorSeq((n) => n + 1)
           return
         }
-        if (error instanceof ApiError && error.status === 400) {
-          const { fieldMessages, generalMessages } = mapServerErrors(error, values)
+        if (!isReconcileError && actualError instanceof ApiError && actualError.status === 400) {
+          const { fieldMessages, generalMessages } = mapServerErrors(actualError, values)
           setFieldErrors(fieldMessages)
           setFormError(generalMessages.join(' '))
         } else {

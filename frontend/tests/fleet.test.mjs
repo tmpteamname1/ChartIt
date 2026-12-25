@@ -716,3 +716,79 @@ test('404 during deactivation closes the modal and shows a focused page error', 
   const alert = page.getByRole('alert').filter({ hasText: 'Plovilo više nije dostupno.' })
   await alert.and(page.locator(':focus')).waitFor()
 })
+
+test('reconciles uncertain PATCH fields against fresh GET before retrying edit', async (t) => {
+  let current = companyVessel(1, {
+    name: 'Adria 1',
+    daily_price: '190.00',
+    description: 'Početni opis',
+  })
+  const patches = []
+  let failGet = false
+  let firstPatch = true
+
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    '/api/company/vessels/1/': (send, _, route) => {
+      if (route.request().method() === 'GET') {
+        if (failGet) {
+          return send({ code: 'error', detail: 'Poslužitelj nije dostupan.' }, 500)
+        }
+        return send(current)
+      }
+      const body = route.request().postDataJSON()
+      patches.push(body)
+      if (firstPatch) {
+        firstPatch = false
+        // Server saves the new price and another tab updates description, then returns 500.
+        current = { ...current, ...body, description: 'Opis s druge kartice' }
+        return send({ code: 'error', detail: 'Neočekivana pogreška.' }, 500)
+      }
+      current = { ...current, ...body }
+      return send(current)
+    },
+  })
+
+  await page.goto('/tvrtka/flota/1')
+  await field(page, 'daily_price').waitFor()
+  await field(page, 'daily_price').fill('215,50')
+  await button(page, 'Spremi promjene').click()
+
+  const uncertainAlert = page
+    .getByRole('alert')
+    .filter({ hasText: 'Ne možemo potvrditi jesu li promjene spremljene.' })
+  await uncertainAlert.and(page.locator(':focus')).waitFor()
+  assert.equal(new URL(page.url()).pathname, '/tvrtka/flota/1')
+  assert.equal(await field(page, 'daily_price').inputValue(), '215,50')
+  assert.deepEqual(patches, [{ daily_price: '215.50' }])
+
+  // Revert price to original value and change name.
+  await field(page, 'daily_price').fill('190,00')
+  await field(page, 'name').fill('Adria 2')
+
+  // If the reconciliation GET fails, no second PATCH is sent and save is not confirmed.
+  failGet = true
+  await button(page, 'Spremi promjene').click()
+  await uncertainAlert.and(page.locator(':focus')).waitFor()
+  assert.equal(patches.length, 1)
+  assert.equal(new URL(page.url()).pathname, '/tvrtka/flota/1')
+  assert.equal(
+    await page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' }).count(),
+    0,
+  )
+  assert.equal(await field(page, 'name').inputValue(), 'Adria 2')
+  assert.equal(await field(page, 'daily_price').inputValue(), '190,00')
+
+  // Once GET succeeds, retry sends both name and reverted daily_price without touching description.
+  failGet = false
+  await button(page, 'Spremi promjene').click()
+  await page.waitForURL(fleet)
+  const notice = page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' })
+  await notice.and(page.locator(':focus')).waitFor()
+  assert.deepEqual(patches, [{ daily_price: '215.50' }, { name: 'Adria 2', daily_price: '190.00' }])
+  const row = page.getByRole('table').getByRole('rowgroup').last().getByRole('row').first()
+  await row.getByText('Adria 2').waitFor()
+  await row.getByText('190,00 €').waitFor()
+  assert.equal(current.description, 'Opis s druge kartice')
+})

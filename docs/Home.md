@@ -79,7 +79,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 
 | Alat | Inačica ili model | Koristio/la | Glavna svrha |
 | --- | --- | --- | --- |
-| Google Antigravity | Gemini 4 Neon | Rušev | Izrada i provjera ekrana izmjene i deaktivacije plovila (#215), regresijski testovi i priprema pull requesta. |
+| Google Antigravity | Gemini 4 Neon | Rušev | Izrada i provjera ekrana izmjene i deaktivacije plovila (#215), regresijski testovi i priprema pull requesta. Nakon Nikolićeva pregleda PR-a #261 dodano je usklađivanje osnove PATCH-a sa svježim GET-om za polja iz prethodnog neizvjesnog spremanja, odbijanje potvrde kad dohvat ne uspije te regresijski test. |
 | OpenAI Codex | GPT-6 | Rušev | Izrada i provjera API-ja cjenika dodatnih usluga tvrtke, testova i opisa pull requesta (#212). |
 | Google Antigravity | Gemini 4 Neon | Rušev | Ispravci i dopune nakon pregleda PR-a #250 (javni popis aktivnih usluga plovila, odbijanje tuđeg identifikatora tvrtke, zaključavanje usluga pri rezervaciji, prazan PATCH) i regresijski testovi (#212). |
 | OpenAI Codex | GPT-6.1 Sol | Nikolić | Izrada i dorada skica sučelja (#54, #55, #57) i zajedničkih stanja sučelja (#58); izrada i provjera klijentskog koda (#91, #113, #115) |
