@@ -97,6 +97,7 @@ async function setup(t, options = {}) {
   const calls = []
   let scheduleStatus = options.scheduleStatus ?? 200
   let scheduleEvents = options.events ?? events
+  let pendingSchedule
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -133,6 +134,7 @@ async function setup(t, options = {}) {
     }
     if (path === '/api/company/schedule/' && route.request().method() === 'GET') {
       const from = url.searchParams.get('from')
+      await pendingSchedule
       return send(from === '2027-05-31' ? scheduleEvents : [], scheduleStatus)
     }
     if (path === '/api/company/reservations/241/' && route.request().method() === 'GET') {
@@ -146,6 +148,16 @@ async function setup(t, options = {}) {
     calls,
     setScheduleStatus(value) {
       scheduleStatus = value
+    },
+    holdSchedule() {
+      const { promise, resolve } = Promise.withResolvers()
+      pendingSchedule = promise
+      return resolve
+    },
+    async refresh() {
+      const response = page.waitForResponse((item) => item.url().includes('/company/schedule/'))
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await response
     },
   }
 }
@@ -273,5 +285,122 @@ test('week buttons show their whole label on phone widths', async (t) => {
         assert.equal(clipped, false, name)
       }
     })
+  }
+})
+
+test('a missing, invalid or midweek date in the URL becomes the Monday of a week', async (t) => {
+  // The fixed clock is Tuesday, 15 June 2027.
+  for (const [query, monday] of [
+    ['', '2027-06-14'],
+    ['?from=2027-02-30', '2027-06-14'],
+    ['?from=abc', '2027-06-14'],
+    ['?from=2027-06-10', '2027-06-07'],
+  ]) {
+    await t.test(query || 'no date', async (subtest) => {
+      const { page } = await setup(subtest)
+      await page.goto(schedulePath + query)
+      await page.waitForURL(`**${schedulePath}?from=${monday}`)
+      await page.getByText('Nema preuzimanja ni povrata').waitFor()
+    })
+  }
+})
+
+test('changing the week keeps the heading, controls and focus while it loads', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  const release = app.holdSchedule()
+  const next = page.getByRole('button', { name: 'Sljedeći tjedan' })
+  await next.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('status').getByText('Učitavanje podataka…').waitFor()
+  await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+  await page.getByText('7. lip 2027. – 13. lip 2027.').waitFor()
+  assert(await next.evaluate((element) => element === document.activeElement))
+  // Events of the previous week must not appear under the new period.
+  assert.equal(await page.getByText('Adria 38').count(), 0)
+  release()
+  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  assert(await next.evaluate((element) => element === document.activeElement))
+})
+
+test('without a connection the week controls stay and lead back to a loaded week', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  await page.context().setOffline(true)
+  await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
+  await page.getByText(/Učitavanje će se nastaviti kad se veza obnovi/).waitFor()
+  await page.getByRole('button', { name: 'Prethodni tjedan' }).click()
+  await page.getByText(/Prikazani su prethodni rezultati/).waitFor()
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  await page.context().setOffline(false)
+  await page.getByText(/Nema internetske veze/).waitFor({ state: 'detached' })
+})
+
+test('denied access stays hidden when a later refresh fails', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  app.setScheduleStatus(403)
+  await app.refresh()
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  app.setScheduleStatus(500)
+  await app.refresh()
+  await page.waitForTimeout(100)
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Sljedeći tjedan' }).count(), 0)
+})
+
+test('the period calendar works with a keyboard and follows the selected week', async (t) => {
+  const app = await setup(t, { width: 320, events: [] })
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-06-28`)
+  const trigger = page.getByRole('button', { name: 'Promijeni razdoblje' })
+  const calendar = page.getByRole('group', { name: 'Odaberi datum u tjednu' })
+  const day = (name) => calendar.getByRole('button', { name, exact: true })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  await day('28 lipnja 2027').and(page.locator(':focus')).waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  await page.keyboard.press('Escape')
+  await calendar.waitFor({ state: 'detached' })
+  await trigger.and(page.locator(':focus')).waitFor()
+
+  await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
+  await page.getByText('5. srp 2027. – 11. srp 2027.').waitFor()
+  await trigger.click()
+  await day('5 srpnja 2027').and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.waitForURL('**?from=2027-07-12')
+  await calendar.waitFor({ state: 'detached' })
+  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  assert(await page.evaluate(() => document.activeElement !== document.body))
+})
+
+test('long names fit beside the side menu at every breakpoint', async (t) => {
+  const name = 'Š'.repeat(100)
+  const { page } = await setup(t, {
+    events: [
+      scheduleEvent('2027-06-05', 'pickup', {
+        vessel: { id: 427, name, home_port: { id: 6, name } },
+        customer: { first_name: name, last_name: name, email: 'ana@example.com' },
+      }),
+    ],
+  })
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  for (const width of [320, 375, 767, 768, 991, 992, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page
+      .getByRole('link', { name: 'Otvori rezervaciju #241' })
+      .filter({ visible: true })
+      .waitFor()
+    assert.equal(await page.getByRole('table').count(), width < 992 ? 0 : 1, String(width))
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), width)
   }
 })
