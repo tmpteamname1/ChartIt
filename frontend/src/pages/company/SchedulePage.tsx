@@ -15,7 +15,7 @@ import { DatePicker } from '@mantine/dates'
 import { IconCalendarEvent, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import 'dayjs/locale/hr'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
@@ -203,6 +203,8 @@ function ScheduleEventTable({
 export default function SchedulePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [pickerOpened, setPickerOpened] = useState(false)
+  const periodRef = useRef<HTMLDivElement>(null)
+  const pickedInCalendar = useRef(false)
   const queryClient = useQueryClient()
   const currentWeek = weekStartFor(todayInZagreb())
   const requestedFrom = searchParams.get('from')
@@ -230,6 +232,12 @@ export default function SchedulePage() {
     }
   }, [from, requestedFrom, searchParams, setSearchParams])
 
+  // The calendar disappears with the empty week it belongs to, so focus moves to the new period.
+  useEffect(() => {
+    if (pickedInCalendar.current) periodRef.current?.focus()
+    pickedInCalendar.current = false
+  }, [from])
+
   const days = useMemo(() => {
     const grouped = new Map<string, ScheduleEvent[]>()
     const events = [...(query.data ?? [])].sort((a, b) => {
@@ -246,28 +254,14 @@ export default function SchedulePage() {
     return [...grouped.entries()]
   }, [query.data])
 
-  const isForbidden = query.data === null && !query.isError
+  // null is the answer to a 403, also when a later refresh fails.
+  if (query.data === null) return <ForbiddenPage />
 
-  if (query.isPending && !query.isPaused) return <PageLoader />
-  if (isForbidden) return <ForbiddenPage />
-
-  if (query.isPending) {
-    return (
-      <Container size="xl" px={0} className={styles.page}>
-        <Stack gap="md">
-          <Title order={1} className={styles.title}>
-            Raspored preuzimanja i povrata
-          </Title>
-          <PausedLoad />
-        </Stack>
-      </Container>
-    )
-  }
-
-  function changeWeek(nextFrom: string, replace = false) {
+  function changeWeek(nextFrom: string) {
     const nextParams = new URLSearchParams(searchParams)
     nextParams.set('from', weekStartFor(nextFrom))
-    setSearchParams(nextParams, { replace })
+    setSearchParams(nextParams)
+    setPickerOpened(false)
   }
 
   return (
@@ -279,7 +273,7 @@ export default function SchedulePage() {
 
         <Paper withBorder p="md">
           <Group className={styles.weekControls} justify="space-between" align="center" gap="sm">
-            <div className={styles.weekRange}>
+            <div ref={periodRef} tabIndex={-1} className={styles.weekRange}>
               <Text fw={600}>Razdoblje</Text>
               <Text>
                 {formatDate(from)} – {formatDate(to)}
@@ -304,10 +298,12 @@ export default function SchedulePage() {
           </Group>
         </Paper>
 
-        {query.isError && !query.data && (
+        {query.isPaused && <PausedLoad previousResults={query.data !== undefined} />}
+        {query.isPending && !query.isPaused && <PageLoader />}
+        {query.isError && !query.isPaused && !query.data && (
           <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
         )}
-        {query.isError && query.data && (
+        {query.isError && !query.isPaused && query.data && (
           <LoadError
             retry={() => void query.refetch()}
             pending={query.isFetching}
@@ -323,7 +319,14 @@ export default function SchedulePage() {
                 Nema preuzimanja ni povrata
               </Title>
               <Text>Za odabrano razdoblje nema rezervacija.</Text>
-              <Popover opened={pickerOpened} onChange={setPickerOpened} position="bottom-start">
+              <Popover
+                opened={pickerOpened}
+                onChange={setPickerOpened}
+                position="bottom-start"
+                trapFocus
+                returnFocus
+                middlewares={{ shift: { crossAxis: true } }}
+              >
                 <Popover.Target>
                   <Button
                     mih={44}
@@ -336,17 +339,20 @@ export default function SchedulePage() {
                 </Popover.Target>
                 <Popover.Dropdown className={calendarDropdownClass}>
                   <DatePicker
+                    // A new week must also reset the displayed month.
+                    key={from}
                     {...inlineCalendarProps}
                     role="group"
                     aria-label="Odaberi datum u tjednu"
                     withCellSpacing={false}
                     defaultDate={from}
                     value={from}
+                    getDayProps={(date) => ({ 'data-autofocus': date === from || undefined })}
                     onChange={(value) => {
-                      if (value) {
-                        changeWeek(weekStartFor(localDateValue(value)))
-                        setPickerOpened(false)
-                      }
+                      if (!value) return
+                      const picked = localDateValue(value)
+                      pickedInCalendar.current = weekStartFor(picked) !== from
+                      changeWeek(picked)
                     }}
                   />
                 </Popover.Dropdown>
@@ -362,7 +368,7 @@ export default function SchedulePage() {
                 {dayHeading(date)}
               </Title>
               <ScheduleEventTable events={events} scheduleFrom={from} />
-              <SimpleGrid className={styles.mobileCards} cols={1} spacing="sm">
+              <SimpleGrid className={styles.mobileCards} cols={{ base: 1, sm: 2 }} spacing="sm">
                 {events.map((event) => (
                   <ScheduleEventCard
                     key={`${event.reservation.id}-${event.type}`}
