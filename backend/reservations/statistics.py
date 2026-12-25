@@ -15,8 +15,10 @@ def company_statistics(company, start, end):
 
     Broj rezervacija, prihod (zbroj spremljenih total_price u EUR kao tekst),
     broj odabira po usluzi i broj rezervacija po kategoriji odnose se na potvrđene
-    i završene najmove tvrtke s početkom u razdoblju. Popisi su poredani silazno po broju.
-    Zauzetost uključuje i ranije započete potvrđene i završene najmove. Računaju se
+    i završene najmove tvrtke s početkom u razdoblju, uključujući naknadno deaktivirana
+    plovila. Istoimene usluge broje se odvojeno. Popisi su poredani silazno po broju.
+    Zauzetost se računa samo za trenutačno aktivna plovila i uključuje i ranije
+    započete potvrđene i završene najmove. Računaju se
     samo dani najma unutar razdoblja, bez dana povrata. Zbroj se dijeli umnoškom
     broja aktivnih plovila tvrtke i broja dana razdoblja te zaokružuje na cijeli
     postotak. Bez aktivnih plovila zauzetost je 0 %.
@@ -35,16 +37,17 @@ def company_statistics(company, start, end):
         Greatest('start_date', Value(start)) - Value(start)
     )
     occupied = (
-        rentals.filter(end_date__gt=start)
+        rentals.filter(vessel__is_active=True, end_date__gt=start)
         .aggregate(duration=Sum(overlap, default=timedelta()))['duration']
         .days
     )
     percent = Decimal(occupied * 100) / capacity if capacity else Decimal(0)
     services = (
         SelectedService.objects.filter(reservation__in=started, service__company=company)
-        .values(name=F('service__name'))
+        .values('service_id', name=F('service__name'))
         .annotate(count=Count('pk'))
-        .order_by('-count', 'name')
+        .order_by('-count', 'name', 'service_id')
+        .values('name', 'count')
     )
     categories = (
         started.values(name=F('vessel__category__name'))

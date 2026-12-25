@@ -85,6 +85,58 @@ class StatisticsTests(TestCase):
             },
         )
 
+    def test_deactivated_vessel_keeps_history_but_does_not_affect_occupancy(self):
+        retired = self.vessel(self.company, 'Maestral', is_active=False)
+        booking = self.reserve(10, 15, Status.COMPLETED, retired)
+        SelectedService.objects.create(
+            reservation=booking, service=self.service, price_at_booking=5
+        )
+        self.reserve(10, 12, Status.COMPLETED)
+        report = self.client.get(URL, PERIOD).json()
+        self.assertEqual(report['occupancy_percent'], 40)
+        self.assertEqual(report['reservation_count'], 2)
+        self.assertEqual(report['revenue'], '210.50')
+        self.assertEqual(report['categories'], [{'name': 'Jedrilica', 'count': 2}])
+        self.assertEqual(report['services'], [{'name': self.service.name, 'count': 1}])
+        rows = self.csv_rows()
+        self.assertEqual(
+            rows[1:4],
+            [
+                ['Zauzetost plovila (%)', '40'],
+                ['Broj rezervacija', '2'],
+                ['Ostvareni prihod (EUR)', '210,50'],
+            ],
+        )
+        self.boat.is_active = False
+        self.boat.save()
+        self.assertEqual(self.client.get(URL, PERIOD).json(), {**report, 'occupancy_percent': 0})
+
+    def test_separate_services_with_identical_names(self):
+        second = Service.objects.create(company=self.company, name=self.service.name, price=15)
+        first_booking = self.reserve(10, 11)
+        second_booking = self.reserve(11, 12)
+        for booking, service in [
+            (first_booking, self.service),
+            (first_booking, second),
+            (second_booking, second),
+        ]:
+            SelectedService.objects.create(
+                reservation=booking, service=service, price_at_booking=service.price
+            )
+        report = self.client.get(URL, PERIOD).json()
+        self.assertEqual(
+            report['services'],
+            [
+                {'name': self.service.name, 'count': 2},
+                {'name': self.service.name, 'count': 1},
+            ],
+        )
+        self.assertEqual(self.csv_rows()[6:8], [[self.service.name, '2'], [self.service.name, '1']])
+
+    def csv_rows(self):
+        response = self.client.get(EXPORT, PERIOD)
+        return list(csv.reader(StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
+
     def test_csv_matches_json(self):
         extra = Service.objects.create(company=self.company, name='=1+2', price=1)
         for day in (10, 12):
