@@ -87,6 +87,7 @@ async function setup(t, options = {}) {
   let detailStatus = options.detailStatus ?? 200
   let conflictPickup = options.conflictPickup ?? false
   let losePickupResponse = options.losePickupResponse ?? false
+  let pickupReply = options.pickupReply
   let posts = { pickup: 0, return: 0 }
 
   page.on('pageerror', (error) => errors.push(error.message))
@@ -126,6 +127,14 @@ async function setup(t, options = {}) {
     }
     if (path === pickupPath && route.request().method() === 'POST') {
       posts.pickup++
+      if (pickupReply) {
+        detailStatus = options.statusAfterReply ?? detailStatus
+        const { body, status } = pickupReply
+        pickupReply = undefined
+        return typeof body === 'string'
+          ? route.fulfill({ status, contentType: 'text/html', body })
+          : send(body, status)
+      }
       if (conflictPickup) {
         conflictPickup = false
         booking = reservation({ picked_up_at: '2027-06-12T07:03:00Z' })
@@ -142,6 +151,7 @@ async function setup(t, options = {}) {
       if (losePickupResponse) {
         losePickupResponse = false
         if (options.pickupNotSaved) booking = reservation()
+        if (options.bookingAfterLoss) booking = options.bookingAfterLoss
         detailStatus = options.statusAfterLoss ?? detailStatus
         return route.abort('connectionreset')
       }
@@ -265,7 +275,99 @@ test('a lost response with a failed refresh does not claim any result', async (t
   app.setDetailStatus(200)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  await page
+    .getByRole('status')
+    .getByText('Preuzimanje je evidentirano.', { exact: true })
+    .waitFor()
+  assert.equal(await page.getByText(/Nije moguće potvrditi/).count(), 0)
   assert.equal(app.posts.pickup, 1)
+})
+
+test('a lost request does not offer another attempt after the booking was cancelled', async (t) => {
+  const app = await setup(t, {
+    losePickupResponse: true,
+    bookingAfterLoss: reservation({ status: 'CANCELLED', status_note: 'Kvar motora.' }),
+  })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await page
+    .getByRole('alert')
+    .getByText('Preuzimanje nije evidentirano. Prikazano je trenutačno stanje rezervacije.')
+    .waitFor()
+  assert.equal(await page.getByText(/Pokušajte ponovno/).count(), 0)
+  assert.equal(await page.getByRole('button', { name: /Evidentiraj/ }).count(), 0)
+})
+
+for (const status of [403, 404]) {
+  test(`details hidden by ${status} stay hidden when a later refresh fails`, async (t) => {
+    const app = await setup(t)
+    const { page } = app
+    const refresh = async () => {
+      const response = page.waitForResponse((item) => item.url().endsWith(apiPath))
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await response
+    }
+    await page.goto(detailPath)
+    await page.getByText('Eva Test').waitFor()
+    app.setDetailStatus(status)
+    await refresh()
+    await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
+    await page.getByRole('heading', { level: 1, name: 'Detalji rezervacije' }).waitFor()
+    app.setDetailStatus(500)
+    await refresh()
+    await page.waitForTimeout(100)
+    await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
+    assert.equal(await page.getByText('Eva Test').count(), 0)
+  })
+
+  test(`a pickup denied with ${status} hides details even if the refresh fails`, async (t) => {
+    const app = await setup(t, {
+      pickupReply: {
+        status,
+        body: { detail: 'Nedostupno.', code: 'permission_denied', errors: null },
+      },
+      statusAfterReply: 500,
+    })
+    const { page } = app
+    await page.goto(detailPath)
+    await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+    await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
+    assert.equal(await page.getByText('Eva Test').count(), 0)
+  })
+}
+
+test('a paused refresh explains the lost connection and disables the action', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(detailPath)
+  const pickup = page.getByRole('button', { name: 'Evidentiraj preuzimanje' })
+  await pickup.waitFor()
+  await page.context().setOffline(true)
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page
+    .getByRole('status')
+    .getByText(/Nema internetske veze/)
+    .waitFor()
+  assert(await pickup.isDisabled())
+  await page.getByText('Eva Test').waitFor()
+  await page.context().setOffline(false)
+  await page.getByText(/Nema internetske veze/).waitFor({ state: 'detached' })
+  await pickup.click()
+  await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  assert.equal(app.posts.pickup, 1)
+})
+
+test('an unstructured error is shown in Croatian, not as a technical message', async (t) => {
+  const app = await setup(t, { pickupReply: { status: 429, body: '<h1>Too many requests</h1>' } })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await page
+    .getByRole('alert')
+    .getByText(/Radnju nije moguće završiti/)
+    .waitFor()
+  assert.equal(await page.getByText(/failed with/).count(), 0)
 })
 
 test('a double click sends the pickup only once', async (t) => {
@@ -288,6 +390,7 @@ test('a temporary detail error can be retried and an inaccessible reservation is
     .getByRole('alert')
     .getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.')
     .waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Detalji rezervacije' }).waitFor()
   app.setDetailStatus(200)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
