@@ -18,7 +18,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
-import { getSchedule, reservationKeys, type ScheduleEvent } from '../../api/reservations'
+import {
+  getSchedule,
+  removeCompanyReservations,
+  reservationKeys,
+  type ScheduleEvent,
+} from '../../api/reservations'
 import { calendarDropdownClass, inlineCalendarProps } from '../../components/calendarProps'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
@@ -217,7 +222,7 @@ export default function SchedulePage() {
         return await getSchedule(from, to, signal)
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 403)) throw error
-        queryClient.removeQueries({ queryKey: reservationKeys.schedule(), type: 'inactive' })
+        removeCompanyReservations(queryClient)
         return null
       }
     },
