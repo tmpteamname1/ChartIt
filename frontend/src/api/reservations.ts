@@ -160,6 +160,14 @@ export function invalidateBooking(client: QueryClient, vesselId: number) {
   }
 }
 
+// A 403 on one company page means access to the whole panel is lost. Data of the other pages is
+// removed, not invalidated: invalidation would show it again if the next request fails.
+export function removeCompanyReservations(client: QueryClient) {
+  for (const queryKey of [reservationKeys.company(), reservationKeys.schedule()]) {
+    client.removeQueries({ queryKey, type: 'inactive' })
+  }
+}
+
 // GET /api/vessels/<id>/busy-periods/
 export const getBusyPeriods = reservationMock.getBusyPeriods
 
