@@ -1,0 +1,14 @@
+.page {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.feedback:focus {
+  outline: 2px solid var(--mantine-color-blue-7);
+  outline-offset: 3px;
+}
