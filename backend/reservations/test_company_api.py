@@ -1,8 +1,9 @@
+import threading
 from datetime import timedelta
 from decimal import Decimal
 
 from django.db import connection
-from django.test import TestCase
+from django.test import Client, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -461,3 +462,95 @@ class CompanyReservationApiTests(TestCase):
             response = self.client.get(BASE)
         self.assertEqual(response.json()['count'], 10)
         self.assertEqual(len(many), len(one))
+
+
+class ConcurrentCompanyReservationTests(TransactionTestCase):
+    """Dva djelatnika istodobno obrađuju isti zahtjev: uspije jedan (UC-12, 3a)."""
+
+    def setUp(self):
+        company = make_company('Tvrtka A d.o.o.', '12345678903', 'a@example.com')
+        port = Port.objects.create(name='Split', latitude='43.508133', longitude='16.440193')
+        vessel = Vessel.objects.create(
+            company=company,
+            category=Category.objects.create(name='Jedrilica'),
+            home_port=port,
+            name='Burin',
+            length_m='12.00',
+            max_people=6,
+            cabins=3,
+            year_built=2015,
+            daily_price='100.00',
+        )
+        self.employees = [
+            make_user('djelatnik-a', User.Role.DJELATNIK, company),
+            make_user('djelatnik-b', User.Role.DJELATNIK, company),
+        ]
+        start = timezone.localdate() + timedelta(days=10)
+        self.reservation = Reservation.objects.create(
+            customer=make_user('korisnik-a', User.Role.KORISNIK),
+            vessel=vessel,
+            pickup_port=port,
+            start_date=start,
+            end_date=start + timedelta(days=2),
+            number_of_people=2,
+            daily_price='100.00',
+            total_price='200.00',
+        )
+
+    def run_concurrently(self, calls):
+        """Svaki poziv (djelatnik, radnja, tijelo) ide u svojoj dretvi s vlastitim klijentom."""
+        barrier = threading.Barrier(len(calls))
+        results = {}
+
+        def send(employee, client, action, payload):
+            try:
+                barrier.wait(timeout=10)
+                response = client.post(
+                    f'{BASE}{self.reservation.id}/{action}/',
+                    payload,
+                    content_type='application/json',
+                )
+                results[employee.pk] = (response.status_code, response.json().get('code'))
+            except Exception as exc:  # noqa: BLE001 - reported in the assertion below
+                results[employee.pk] = (None, repr(exc))
+            finally:
+                connection.close()  # each thread has its own connection
+
+        threads = []
+        for employee, action, payload in calls:
+            client = Client()
+            client.force_login(employee)
+            threads.append(threading.Thread(target=send, args=(employee, client, action, payload)))
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        return results
+
+    def assert_exactly_one_succeeds(self, calls):
+        results = self.run_concurrently(calls)
+        winners = [pk for pk, result in results.items() if result[0] == 200]
+        losers = [result for result in results.values() if result[0] != 200]
+        self.assertEqual(len(winners), 1, results)
+        self.assertEqual(losers, [(409, 'invalid_status_transition')])
+        winning_action = {employee.pk: action for employee, action, _ in calls}[winners[0]]
+        expected = {'confirm': Status.CONFIRMED, 'reject': Status.REJECTED}[winning_action]
+        self.reservation.refresh_from_db()
+        self.assertEqual(self.reservation.status, expected)
+        self.assertEqual(self.reservation.processed_by_id, winners[0])
+
+    def test_confirm_and_reject_at_the_same_time(self):
+        self.assert_exactly_one_succeeds(
+            [
+                (self.employees[0], 'confirm', {}),
+                (self.employees[1], 'reject', {'reason': 'Plovilo je u servisu'}),
+            ]
+        )
+
+    def test_two_confirmations_at_the_same_time(self):
+        self.assert_exactly_one_succeeds(
+            [
+                (self.employees[0], 'confirm', {}),
+                (self.employees[1], 'confirm', {}),
+            ]
+        )
