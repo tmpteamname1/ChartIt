@@ -271,6 +271,18 @@ class TestLoginEnabledTests(_TestLoginFlagMixin, TestCase):
 
         self.assertEqual({user['username'] for user in data}, set(TEST_USERS))
 
+    def test_head_with_valid_username_does_not_log_in(self):
+        response = self.client.generic(
+            'HEAD',
+            '/api/auth/test-login/',
+            json.dumps({'username': 'test-administrator'}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
     def test_each_role_can_log_in(self):
         for username, (_, _, role, _) in TEST_USERS.items():
             with self.subTest(username=username):
