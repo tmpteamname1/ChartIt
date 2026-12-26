@@ -792,3 +792,32 @@ test('reconciles uncertain PATCH fields against fresh GET before retrying edit',
   await row.getByText('190,00 €').waitFor()
   assert.equal(current.description, 'Opis s druge kartice')
 })
+
+test('after a lost PATCH response, retry reverts only the field changed back by the owner', async (t) => {
+  let current = companyVessel(1)
+  const patches = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    '/api/company/vessels/1/': (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      const patch = route.request().postDataJSON()
+      patches.push(patch)
+      current = { ...current, ...patch }
+      if (patches.length === 1) return route.abort('connectionreset')
+      return send(current)
+    },
+  })
+
+  await page.goto('/tvrtka/flota/1')
+  await field(page, 'name').fill('Adria 2')
+  await field(page, 'daily_price').fill('215,50')
+  await button(page, 'Spremi promjene').click()
+  await page.getByRole('alert').filter({ hasText: 'Ne možemo potvrditi' }).waitFor()
+  assert.equal(await field(page, 'daily_price').inputValue(), '215,50')
+
+  await field(page, 'name').fill('Adria 1')
+  await button(page, 'Spremi promjene').click()
+  await page.waitForURL(fleet)
+  assert.deepEqual(patches, [{ name: 'Adria 2', daily_price: '215.50' }, { name: 'Adria 1' }])
+})
