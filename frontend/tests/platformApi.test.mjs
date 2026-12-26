@@ -343,33 +343,19 @@ test('mocked createCompany and updateCompany enforce OIB and field validation', 
   assert.deepEqual(updateDupErr.errors.oib, ['Tvrtka s ovim OIB-om već postoji.'])
 })
 
-test('mocked assignOwner enforces all #228 rules, handles 409 replace and falls back to /api/platform/users/', async (t) => {
-  stubBrowser(t, (url) => {
-    if (url.startsWith('/api/platform/users/?search=test-korisnik%40example.com')) {
-      return jsonResponse({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [
-          {
-            id: 501,
-            first_name: 'Test',
-            last_name: 'Korisnik',
-            email: 'test-korisnik@example.com',
-            role: 'KORISNIK',
-            company: null,
-            is_active: true,
-          },
-        ],
-      })
-    }
-    return jsonResponse({ count: 0, next: null, previous: null, results: [] })
+test('mocked assignOwner rejects unknown accounts without querying the users API', async (t) => {
+  const calls = stubBrowser(t, (url) => assert.fail(`Unexpected request to ${url}`))
+
+  await assert.rejects(api.assignOwner(5, 'test-korisnik@example.com'), {
+    status: 400,
+    code: 'invalid',
+    errors: { email: ['Nema korisnika s tom adresom e-pošte.'] },
   })
+  assert.equal(calls.length, 0)
+  assert.equal((await api.getPlatformCompany(5)).owner, null)
+})
 
-  const missingErr = await api.assignOwner(5, 'nepostoji@example.com').catch((e) => e)
-  assert.equal(missingErr.status, 400)
-  assert.deepEqual(missingErr.errors, { email: ['Nema korisnika s tom adresom e-pošte.'] })
-
+test('mocked assignOwner enforces #228 eligibility and requires confirmation to replace an owner', async () => {
   const inactiveErr = await api.assignOwner(5, 'neaktivni.korisnik@example.com').catch((e) => e)
   assert.equal(inactiveErr.status, 400)
   assert.deepEqual(inactiveErr.errors, { email: ['Nema korisnika s tom adresom e-pošte.'] })
@@ -396,10 +382,6 @@ test('mocked assignOwner enforces all #228 rules, handles 409 replace and falls 
   assert.equal(replaced.owner?.email, 'matej.grgic@example.com')
   const reassignedOldOwner = await api.assignOwner(12, 'marko.kovac@example.com')
   assert.equal(reassignedOldOwner.owner?.email, 'marko.kovac@example.com')
-
-  // Fallback lookup finds a user from the real users endpoint.
-  const fromRealUsers = await api.assignOwner(20, 'test-korisnik@example.com')
-  assert.equal(fromRealUsers.owner?.email, 'test-korisnik@example.com')
 })
 
 test('mocked deactivateCompany and activateCompany are idempotent and preserve future bookings', async () => {
@@ -441,164 +423,15 @@ test('mocked company list ignores invalid page_size values and respects AbortSig
   assert.equal(abortErr.name, 'AbortError')
 })
 
-test('mocked assignOwner prevents ID/company collisions, avoids stale fallback cache, and propagates 401/403', async (t) => {
-  let delayedActive = false
-  let authStatus = 0
-  let delayedLookups = 0
-
-  stubBrowser(t, (url) => {
-    if (authStatus) {
-      return jsonResponse({ detail: 'Auth error', code: 'auth_error', errors: null }, authStatus)
-    }
-    if (url.startsWith('/api/platform/users/?search=real-id-one%40example.com')) {
-      return jsonResponse({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [
-          {
-            id: 1,
-            first_name: 'Real',
-            last_name: 'User',
-            email: 'real-id-one@example.com',
-            role: 'KORISNIK',
-            company: null,
-            is_active: true,
-          },
-        ],
-      })
-    }
-    if (url.startsWith('/api/platform/users/?search=test-djelatnik%40example.com')) {
-      return jsonResponse({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [
-          {
-            id: 2,
-            first_name: 'Test',
-            last_name: 'Djelatnik',
-            email: 'test-djelatnik@example.com',
-            role: 'DJELATNIK',
-            company: { id: 1, name: 'Testna tvrtka d.o.o.' },
-            is_active: true,
-          },
-        ],
-      })
-    }
-    if (url.startsWith('/api/platform/users/?search=delayed%40example.com')) {
-      delayedLookups++
-      return jsonResponse({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [
-          {
-            id: 700,
-            first_name: 'Delayed',
-            last_name: 'User',
-            email: 'delayed@example.com',
-            role: 'KORISNIK',
-            company: null,
-            is_active: delayedActive,
-          },
-        ],
-      })
-    }
-    return jsonResponse({ count: 0, next: null, previous: null, results: [] })
-  })
-
-  // Fallback user with numeric id=1 (same as Marko Kovač) must not overwrite Marko.
-  const assigned5 = await api.assignOwner(5, 'real-id-one@example.com')
-  assert.equal(assigned5.owner?.email, 'real-id-one@example.com')
-
-  // Replacing company #1's owner must still demote Marko and keep company #5 intact.
-  const replaced1 = await api.assignOwner(1, 'matej.grgic@example.com', true)
-  assert.equal(replaced1.owner?.email, 'matej.grgic@example.com')
-  assert.equal((await api.getPlatformCompany(5)).owner?.email, 'real-id-one@example.com')
-  const reassignedMarko = await api.assignOwner(12, 'marko.kovac@example.com')
-  assert.equal(reassignedMarko.owner?.email, 'marko.kovac@example.com')
-
-  // Direct replacement of company #1's owner with an id=1 fallback user must also demote Marko.
-  api.resetPlatformMock()
-  const directReplace = await api.assignOwner(1, 'real-id-one@example.com', true)
-  assert.equal(directReplace.owner?.email, 'real-id-one@example.com')
-  const markoAfterDirect = await api.assignOwner(12, 'marko.kovac@example.com')
-  assert.equal(markoAfterDirect.owner?.email, 'marko.kovac@example.com')
-
-  // External Django company id=1 must not match mock company #1.
-  const externalCompanyErr = await api
-    .assignOwner(1, 'test-djelatnik@example.com', true)
-    .catch((e) => e)
-  assert.equal(externalCompanyErr.status, 400)
-  assert.deepEqual(externalCompanyErr.errors, { email: ['Korisnik već pripada drugoj tvrtki.'] })
-
-  // Same-company mock employee (igor.djelatnik@example.com, company #1) can be promoted.
-  api.resetPlatformMock()
-  const promotedEmployee = await api.assignOwner(1, 'igor.djelatnik@example.com', true)
-  assert.equal(promotedEmployee.owner?.email, 'igor.djelatnik@example.com')
-
-  // Initially inactive fallback user is re-queried and accepted once activated.
-  const inactiveFirst = await api.assignOwner(5, 'delayed@example.com').catch((e) => e)
-  assert.equal(inactiveFirst.status, 400)
-  assert.deepEqual(inactiveFirst.errors, { email: ['Nema korisnika s tom adresom e-pošte.'] })
-  delayedActive = true
-  const activeSecond = await api.assignOwner(5, 'delayed@example.com')
-  assert.equal(activeSecond.owner?.email, 'delayed@example.com')
-  assert.equal(delayedLookups, 2)
-
-  // Auth errors from the fallback lookup propagate instead of turning into 400 email errors.
-  authStatus = 401
-  const err401 = await api.assignOwner(12, 'unauth@example.com').catch((e) => e)
-  assert.equal(err401.status, 401)
-  authStatus = 403
-  const err403 = await api.assignOwner(12, 'forbidden@example.com').catch((e) => e)
-  assert.equal(err403.status, 403)
+test('mocked assignOwner can promote an employee of the same company', async () => {
+  const promoted = await api.assignOwner(1, '  IGOR.Djelatnik@example.com  ', true)
+  assert.equal(promoted.owner?.email, 'igor.djelatnik@example.com')
 })
 
-test('mocked assignOwner re-reads user after await for concurrent calls and propagates 500/network errors', async (t) => {
-  let concurrentFetches = 0
-  let releaseConcurrent
-  const concurrentBarrier = new Promise((resolve) => {
-    releaseConcurrent = resolve
-  })
-
-  stubBrowser(t, async (url) => {
-    if (url.startsWith('/api/platform/users/?search=concurrent%40example.com')) {
-      concurrentFetches += 1
-      if (concurrentFetches === 2) {
-        releaseConcurrent()
-      }
-      await concurrentBarrier
-      return jsonResponse({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [
-          {
-            id: 801,
-            first_name: 'Istodobni',
-            last_name: 'Korisnik',
-            email: 'concurrent@example.com',
-            role: 'KORISNIK',
-            company: null,
-            is_active: true,
-          },
-        ],
-      })
-    }
-    if (url.startsWith('/api/platform/users/?search=server-err%40example.com')) {
-      return jsonResponse({ detail: 'Server error', code: 'error', errors: null }, 500)
-    }
-    if (url.startsWith('/api/platform/users/?search=offline%40example.com')) {
-      throw new TypeError('Failed to fetch')
-    }
-    return jsonResponse({ count: 0, next: null, previous: null, results: [] })
-  })
-
+test('mocked assignOwner prevents concurrent assignments of one account to two companies', async () => {
   const [res1, res2] = await Promise.allSettled([
-    api.assignOwner(5, 'concurrent@example.com'),
-    api.assignOwner(12, 'concurrent@example.com'),
+    api.assignOwner(5, 'nika.lovric@example.com'),
+    api.assignOwner(12, 'nika.lovric@example.com'),
   ])
   const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled')
   const rejected = [res1, res2].filter((r) => r.status === 'rejected')
@@ -611,13 +444,6 @@ test('mocked assignOwner re-reads user after await for concurrent calls and prop
   const company5 = await api.getPlatformCompany(5)
   const company12 = await api.getPlatformCompany(12)
   const owners = [company5.owner?.email ?? null, company12.owner?.email ?? null]
-  assert.equal(owners.filter((email) => email === 'concurrent@example.com').length, 1)
+  assert.equal(owners.filter((email) => email === 'nika.lovric@example.com').length, 1)
   assert.equal(owners.filter((email) => email === null).length, 1)
-
-  const err500 = await api.assignOwner(12, 'server-err@example.com').catch((e) => e)
-  assert.equal(err500.status, 500)
-
-  const netErr = await api.assignOwner(12, 'offline@example.com').catch((e) => e)
-  assert.ok(netErr instanceof TypeError)
-  assert.equal(netErr.message, 'Failed to fetch')
 })
