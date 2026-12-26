@@ -127,6 +127,27 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
   assert.ok(publicCompanyFetches > fetchesBefore)
 })
 
+test('A PATCH response for another company preserves the draft and does not confirm success', async (t) => {
+  const page = await setup(t, {
+    ...owner,
+    [profileApi]: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(initialProfile)
+      return send({ ...initialProfile, id: 99, name: 'Druga tvrtka' })
+    },
+  })
+
+  await page.goto(path)
+  const address = page.getByLabel('Adresa')
+  await address.fill('Riva 5, 21000 Split')
+  await address.press('Enter')
+
+  await page.getByRole('alert').filter({ hasText: 'Ne možemo potvrditi' }).waitFor()
+  assert.equal(await page.getByText('Promjene su spremljene.').count(), 0)
+  assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), initialProfile.name)
+  assert.equal(await address.inputValue(), 'Riva 5, 21000 Split')
+  assert.equal(await address.isEditable(), true)
+})
+
 test('Client and server validation (G-01) preserve input and focus the invalid field', async (t) => {
   let patchCount = 0
   const page = await setup(t, {

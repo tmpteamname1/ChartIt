@@ -98,7 +98,6 @@ function CompanyProfileForm({
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
-  const submittingRef = useRef(false)
   const handledErrorSeqRef = useRef(0)
   const handledNoticeSeqRef = useRef(0)
 
@@ -128,12 +127,19 @@ function CompanyProfileForm({
         context?.expectedCompanyId !== undefined &&
         updated.id === context.expectedCompanyId &&
         currentProfile?.id === context.expectedCompanyId
-      if (sameUser && sameCompany) {
-        void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
-        queryClient.setQueryData(companyKeys.profile(), updated)
-      } else if (sameUser && currentProfile === undefined) {
-        void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
+      if (!sameUser || !sameCompany) {
+        setFormError(
+          'Ne možemo potvrditi spremanje za ovu tvrtku. Provjerite prijavu i osvježite stranicu.',
+        )
+        setErrorSeq((n) => n + 1)
+        return
       }
+
+      void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
+      queryClient.setQueryData(companyKeys.profile(), updated)
+      setDraft({})
+      setNotice({ kind: 'success', message: 'Promjene su spremljene.' })
+      setNoticeSeq((n) => n + 1)
     },
     onError: (error, _variables, context) => {
       if (isUncertainOutcome(error)) {
@@ -143,9 +149,6 @@ function CompanyProfileForm({
           void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
         }
       }
-    },
-    onSettled: () => {
-      submittingRef.current = false
     },
   })
 
@@ -189,7 +192,7 @@ function CompanyProfileForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submittingRef.current || isPending) return
+    if (isPending) return
 
     const values: Record<EditableField, string> = {
       address: address.trim(),
@@ -231,16 +234,7 @@ function CompanyProfileForm({
       return
     }
 
-    submittingRef.current = true
     mutate(patch, {
-      onSuccess: () => {
-        setDraft({})
-        setFieldErrors({})
-        setFormError(null)
-        setFormErrorIsOffline(false)
-        setNotice({ kind: 'success', message: 'Promjene su spremljene.' })
-        setNoticeSeq((n) => n + 1)
-      },
       onError: (error) => {
         if (error instanceof ApiError && error.status === 400) {
           const mapped = mapServerErrors(error)
@@ -352,7 +346,6 @@ function CompanyProfileForm({
                 type="submit"
                 leftSection={isPending && <Loader size="xs" color="currentColor" />}
                 aria-busy={isPending}
-                disabled={isPending}
               >
                 {isPending ? 'Spremanje…' : 'Spremi promjene'}
               </Button>
