@@ -13,12 +13,14 @@ import { IconChevronLeft } from '@tabler/icons-react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { ApiError } from '../../api/client'
 import {
   getCompanyReservation,
   invalidateBooking,
   recordPickup,
   recordReturn,
+  removeCompanyReservations,
   reservationKeys,
   RESERVATION_STATUS_LABELS,
   type CompanyReservation,
@@ -46,12 +48,17 @@ function isUnavailable(error: unknown) {
   return error instanceof ApiError && (error.status === 403 || error.status === 404)
 }
 
-function isUncertain(error: unknown) {
-  return (
-    error instanceof TypeError ||
-    (error instanceof ApiError &&
-      (error.status >= 500 || error.code === 'invalid_status_transition'))
-  )
+function isForbidden(error: unknown) {
+  return error instanceof ApiError && error.status === 403
+}
+
+function isConflict(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === 'invalid_status_transition'
+}
+
+// A dropped connection or an unreadable success response can follow a saved change.
+function isUnknownOutcome(error: unknown) {
+  return error instanceof ApiError ? error.status >= 500 : true
 }
 
 function canRecord(reservation: CompanyReservation, action: HandoffAction) {
@@ -71,7 +78,7 @@ function statusText(reservation: CompanyReservation) {
 function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnline: boolean) {
   const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
 
-  if (error instanceof ApiError && error.code === 'invalid_status_transition') {
+  if (isConflict(error)) {
     return `${error.message} Provjeravamo trenutačno stanje rezervacije.`
   }
   if (error instanceof TypeError && !startedOnline) {
@@ -79,7 +86,7 @@ function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnlin
       ? 'Mrežna veza nije dostupna. Preuzimanje nije poslano.'
       : 'Mrežna veza nije dostupna. Povrat nije poslan.'
   }
-  if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
+  if (isUnknownOutcome(error)) {
     return `Nije moguće potvrditi je li ${recorded}. Provjeravamo trenutačno stanje rezervacije.`
   }
   // Without a structured body the client's message is technical and in English.
@@ -93,7 +100,7 @@ function checkedFeedback(
   action: HandoffAction,
   refreshed: CompanyReservation | null,
 ): HandoffFeedback {
-  const conflict = error instanceof ApiError && error.code === 'invalid_status_transition'
+  const conflict = isConflict(error)
   const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
 
   if (!refreshed) {
@@ -168,28 +175,32 @@ function DetailsFallback({ children }: { children: ReactNode }) {
   )
 }
 
-function ReservationDetails({ id }: { id: number }) {
+function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
   const client = useQueryClient()
   const feedbackRef = useRef<HTMLDivElement>(null)
   // State updates only on the next render, so a fast second click needs a synchronous guard.
   const sendingRef = useRef(false)
   const [feedback, setFeedback] = useState<HandoffFeedback | null>(null)
   const [checkingState, setCheckingState] = useState(false)
-  // An action whose outcome is still unknown because the reservation could not be refreshed.
+  // A failed action that no refreshed reservation has confirmed as recorded yet.
   const [unresolved, setUnresolved] = useState<{ error: unknown; kind: HandoffAction } | null>(null)
   const detailKey = reservationKeys.companyDetail(id)
   const query = useQuery({
     queryKey: detailKey,
     queryFn: ({ signal }) =>
       getCompanyReservation(id, signal).catch((error: unknown) => {
+        if (isForbidden(error)) removeCompanyReservations(client)
         // Clear cached details so a later network failure cannot reveal them again.
         if (isUnavailable(error)) return null
         throw error
       }),
     retry: false,
   })
-  const handoffKey = [...reservationKeys.companyDetail(id), 'handoff'] as const
+  const handoffKey = [...reservationKeys.companyDetail(id), 'handoff', userId] as const
   const pending = useIsMutating({ mutationKey: handoffKey }) > 0
+  // Another user may log in from another tab before the response arrives. The cache then belongs
+  // to that user, so the late response must not change it.
+  const isSameUser = () => client.getQueryData<CurrentUser | null>(authKeys.me())?.id === userId
   const action = useMutation({
     mutationKey: handoffKey,
     mutationFn: ({ kind }: { kind: HandoffAction; startedOnline: boolean }) =>
@@ -197,6 +208,7 @@ function ReservationDetails({ id }: { id: number }) {
     networkMode: 'always',
     retry: false,
     onSuccess: (updated, variables) => {
+      if (!isSameUser()) return
       client.setQueryData<CompanyReservation | null>(detailKey, updated)
       setFeedback({
         color: 'teal',
@@ -205,6 +217,7 @@ function ReservationDetails({ id }: { id: number }) {
       invalidateBooking(client, updated.vessel.id)
     },
     onError: async (error, variables) => {
+      if (!isSameUser()) return
       setFeedback({
         color: 'red',
         message: handoffErrorMessage(error, variables.kind, variables.startedOnline),
@@ -212,9 +225,9 @@ function ReservationDetails({ id }: { id: number }) {
       const current = client.getQueryData<CompanyReservation | null>(detailKey)
       // A denied action hides the details at once. Only a successful refresh can bring them back.
       if (isUnavailable(error)) client.setQueryData(detailKey, null)
-      const shouldCheckServer =
-        error instanceof ApiError || (error instanceof TypeError && variables.startedOnline)
-      if (!shouldCheckServer) return
+      if (isForbidden(error)) removeCompanyReservations(client)
+      const notSent = error instanceof TypeError && !variables.startedOnline
+      if (notSent) return
 
       setCheckingState(true)
       try {
@@ -230,7 +243,7 @@ function ReservationDetails({ id }: { id: number }) {
             : []),
         ]
         await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })))
-        if (isUncertain(error)) {
+        if (isUnknownOutcome(error) || isConflict(error)) {
           setFeedback(checkedFeedback(error, variables.kind, null))
           setUnresolved({ error, kind: variables.kind })
         }
@@ -246,7 +259,7 @@ function ReservationDetails({ id }: { id: number }) {
   const busy = action.isPending || pending || checkingState
   const idle = query.fetchStatus === 'idle'
 
-  // The first successful refresh settles the outcome, also after a manual retry or a reconnect.
+  // Every successful refresh updates the outcome until one shows that the action was recorded.
   if (
     unresolved &&
     reservation &&
@@ -254,8 +267,9 @@ function ReservationDetails({ id }: { id: number }) {
     idle &&
     !client.getQueryState(detailKey)?.isInvalidated
   ) {
-    setUnresolved(null)
-    setFeedback(checkedFeedback(unresolved.error, unresolved.kind, reservation))
+    const checked = checkedFeedback(unresolved.error, unresolved.kind, reservation)
+    if (checked.color === 'teal') setUnresolved(null)
+    if (checked.message !== feedback?.message) setFeedback(checked)
   }
 
   function startHandoff(kind: HandoffAction) {
@@ -495,7 +509,7 @@ export default function CompanyReservationDetailsPage() {
         {backLabel}
       </Button>
       {valid ? (
-        <ReservationDetails key={`${user?.id}-${id}`} id={reservationId} />
+        <ReservationDetails key={`${user?.id}-${id}`} id={reservationId} userId={user?.id} />
       ) : (
         <DetailsFallback>
           <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
