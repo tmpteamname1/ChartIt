@@ -133,3 +133,32 @@ class ReservationSerializer(serializers.ModelSerializer):
     def get_can_cancel(self, obj) -> bool:
         # Isto pravilo kao u servisu (domain.can_customer_cancel), iz već učitanih polja.
         return can_customer_cancel(obj, timezone.localdate())
+
+
+class StatisticsPeriodSerializer(serializers.Serializer):
+    to = serializers.DateField()
+
+    def get_fields(self):
+        # "from" je ključna riječ u Pythonu.
+        return {'from': serializers.DateField(), **super().get_fields()}
+
+    def validate(self, attrs):
+        days = (attrs['to'] - attrs['from']).days + 1
+        if days < 1:
+            raise serializers.ValidationError({'to': 'Kraj ne može biti prije početka.'})
+        if days > 366:
+            raise serializers.ValidationError({'to': 'Razdoblje može trajati najviše 366 dana.'})
+        return attrs
+
+
+class StatisticsCountSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class CompanyStatisticsSerializer(StatisticsPeriodSerializer):
+    occupancy_percent = serializers.IntegerField()
+    reservation_count = serializers.IntegerField()
+    revenue = serializers.CharField()
+    services = StatisticsCountSerializer(many=True)
+    categories = StatisticsCountSerializer(many=True)
