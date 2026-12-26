@@ -10,8 +10,18 @@ const newAttempt = () => ({
   failed: false,
 })
 
+interface PortMapProps {
+  port: Port
+  interactive?: boolean
+  hasMarker?: boolean
+  defaultZoom?: number
+  height?: number | string
+  disabled?: boolean
+  onSelectLocation?: (coords: { latitude: string; longitude: string }) => void
+}
+
 // Keep failures in the lazy module and tile service local to the map.
-export default class PortMap extends Component<{ port: Port; interactive?: boolean }> {
+export default class PortMap extends Component<PortMapProps> {
   state = newAttempt()
   private timeout?: number
 
@@ -66,7 +76,7 @@ export default class PortMap extends Component<{ port: Port; interactive?: boole
       )
     }
 
-    const placeholder = <Skeleton height={220} radius="md" />
+    const placeholder = <Skeleton height={this.props.height ?? 220} radius="md" />
     return (
       <>
         {/* Vite remembers failed CSS preloads. Mount a fresh link for each attempt. */}
@@ -80,6 +90,11 @@ export default class PortMap extends Component<{ port: Port; interactive?: boole
           <MapView
             port={this.props.port}
             interactive={this.props.interactive}
+            hasMarker={this.props.hasMarker}
+            defaultZoom={this.props.defaultZoom}
+            height={this.props.height}
+            disabled={this.props.disabled}
+            onSelectLocation={this.props.onSelectLocation}
             stylesReady={stylesReady}
             onTileStart={this.startTimeout}
             onTileLoad={this.clearTimeout}
