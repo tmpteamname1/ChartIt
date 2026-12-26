@@ -100,7 +100,7 @@ Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *
 | F-08 | UC-04 | Panel tvrtke i upravljanje flotom (`fleet`) | `VesselTests`, `PhotoTests`, `VesselAdminTests` i `CompanyVesselApiTests` provjeravaju model, Django admin i dohvat flote (#101). Obrazac novog plovila radio je s probnim podacima. Stvaranje kroz API spojeno je nakon predaje (#102). |
 | F-09 | UC-04 | Panel tvrtke i upravljanje flotom | `VesselTests` pokriva pohranu dnevne cijene. Uređivanje cijena u panelu i cjenik dodatnih usluga bili su planirani. |
 | F-10 | UC-09 | Panel tvrtke; Upravljanje flotom | *na čekanju* |
-| F-11 | UC-05, UC-12 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
+| F-11 | UC-05, UC-12 | Panel tvrtke; Usluga rezervacija | CompanyReservationApiTests provjerava popis s filtrima, detalje, potvrdu, odbijanje, otkazivanje i stvaranje rezervacije za korisnika (UC-05). Tuđa tvrtka daje 404, a korisnik i administrator 403. Drugi djelatnik koji obradi isti zahtjev dobiva invalid_status_transition (UC-12, 3a). API je spojen nakon predaje (#158). |
 | F-12 | UC-03 | Korisnički dio; Usluga rezervacija. `POST /api/my-reservations/<id>/cancel/` i polje `can_cancel` spojeni su nakon predaje (#157). | `CustomerApiTests` provjerava otkazivanje vlastite rezervacije, odbijanje na dan početka najma (`invalid_status_transition`) i `can_cancel` za sva stanja. Rok otkazivanja provjeravaju i testovi domene (#155). Ekran otkazivanja bio je planiran. |
 | F-13 | UC-06, UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
 | F-14 | UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |

@@ -5,7 +5,7 @@ from accounts.models import User
 from companies.models import Company
 from fleet.models import Port, Vessel
 
-from .domain import can_customer_cancel
+from .domain import can_customer_cancel, can_staff_cancel
 from .models import Reservation, SelectedService
 
 
@@ -133,3 +133,46 @@ class ReservationSerializer(serializers.ModelSerializer):
     def get_can_cancel(self, obj) -> bool:
         # Isto pravilo kao u servisu (domain.can_customer_cancel), iz već učitanih polja.
         return can_customer_cancel(obj, timezone.localdate())
+
+
+class PersonNameSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['first_name', 'last_name']
+        read_only_fields = fields
+
+
+class CompanyReservationSerializer(ReservationSerializer):
+    """Rezervacija u panelu tvrtke: isti oblik kao #157 plus korisnik i tko je obradio."""
+
+    customer = CustomerLookupSerializer(read_only=True)
+    processed_by = PersonNameSerializer(read_only=True)
+
+    class Meta(ReservationSerializer.Meta):
+        fields = [*ReservationSerializer.Meta.fields, 'customer', 'processed_by']
+        read_only_fields = fields
+
+    def get_can_cancel(self, obj) -> bool:
+        # Djelatnik i vlasnik otkazuju do evidentiranog preuzimanja, ne po pravilu korisnika.
+        return can_staff_cancel(obj)
+
+
+class RejectReservationSerializer(serializers.Serializer):
+    """Odbijanje zahtjeva: razlog je obavezan (prikazuje se korisniku u e-poruci)."""
+
+    reason = serializers.CharField(allow_blank=False)
+
+
+class CompanyReservationCreateSerializer(serializers.Serializer):
+    """Tijelo POST /api/company/reservations/. Tvrtka se ne prima, uzima se iz korisnika."""
+
+    customer_email = serializers.EmailField()
+    vessel = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    number_of_people = serializers.IntegerField(min_value=1)
+    services = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
+        required=False,
+        default=list,
+    )

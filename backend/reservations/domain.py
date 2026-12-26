@@ -158,6 +158,11 @@ def cancel_by_customer(reservation, today, reason=''):
     _cancel(reservation, reason)
 
 
+def can_staff_cancel(reservation):
+    """Employees and owners cancel an active reservation until the pickup is recorded."""
+    return reservation.status in ACTIVE_STATUSES and reservation.picked_up_at is None
+
+
 def cancel_by_staff(reservation, reason=''):
     """Employees and owners cancel until the pickup is recorded (UC-05, 4a)."""
     if reservation.status not in ACTIVE_STATUSES:
