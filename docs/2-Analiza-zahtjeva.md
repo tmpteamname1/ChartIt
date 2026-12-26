@@ -90,7 +90,7 @@ Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *
 
 | ID zahtjeva | Obrazac uporabe / modul | Arhitekturna realizacija | Ispitivanje ili provjera |
 | --- | --- | --- | --- |
-| F-01 | UC-01 | Javni dio i REST API (`fleet`) | `VesselListApiTests`, `PublicApiTests` i ST-04 provjeravaju API. Ekran pretrage filtrirao je probne podatke, a filtar po terminu bio je planiran. |
+| F-01 | UC-01 | Javni dio i REST API (`fleet`) | `VesselListApiTests`, `PublicApiTests` i ST-04 provjeravaju API. Ekran pretrage filtrirao je probne podatke, a filtar po terminu bio je planiran. Nakon prve predaje filtar po terminu dodan je u API (`start_date`, `end_date`); provjerava ga `VesselPeriodFilterApiTests`. |
 | F-02 | UC-11 | Javni API (`fleet`, `companies`) | `VesselDetailApiTests` i `PublicCompanyApiTests` provjeravaju dohvat. Cjelovit ekran detalja i prikaz termina bili su planirani. |
 | F-03 | UC-02, UC-05 | Korisnički dio; Usluga rezervacija (`reservations`). Korisnički API `POST /api/reservation-requests/` spojen je nakon predaje (#157); rezervacija iz panela tvrtke pripada F-11. | `CustomerApiTests` (`reservations/test_api.py`) provjerava da zahtjev nastaje u statusu „zahtjev” s iznosom koji računa poslužitelj, te greške `price_changed` i `period_unavailable`. Pravila stvaranja provjeravaju testovi domene i servisa (#155). Ekran zahtjeva u Reactu bio je planiran. |
 | F-04 | UC-02, UC-03, UC-05, UC-09, UC-12 | Usluga rezervacija i ograničenje isključivanja u bazi (ADR-03) | `DatabaseExtensionTests` provjerava proširenje `btree_gist`. Model rezervacije, ograničenje preklapanja i provjera istodobnih zahtjeva bili su planirani. |

@@ -20,6 +20,7 @@ from .filters import StableOrderingFilter, VesselFilter
 from .models import Category, Photo, Port, Service, Vessel
 from .serializers import (
     MAX_PHOTOS,
+    BusyPeriodSerializer,
     CategorySerializer,
     CompanyPhotoSerializer,
     CompanyPhotoUploadSerializer,
@@ -136,7 +137,10 @@ class PlatformPortViewSet(PlatformCatalogViewSet):
         summary='Popis plovila',
         description=(
             'Javni popis aktivnih plovila aktivnih tvrtki za početnu stranicu i pretragu. '
-            'Podržava filtre, pretragu po nazivu (`search`), sortiranje (`ordering`) i straničenje.'
+            'Podržava filtre, pretragu po nazivu (`search`), sortiranje (`ordering`) i straničenje. '
+            'Uz `start_date` i `end_date` izostavlja plovila s aktivnom rezervacijom ili '
+            'nedostupnošću koja se preklapa s [start_date, end_date). Samo jedan od ta dva '
+            'parametra ili `start_date` koji nije prije `end_date` vraća 400.'
         ),
     ),
     retrieve=extend_schema(
@@ -164,7 +168,8 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     filter_backends = [DjangoFilterBackend, SearchFilter, StableOrderingFilter]
 
     def get_queryset(self):
-        if self.action == 'services':
+        if self.action in ('services', 'busy_periods'):
+            # Only the vessel's existence and company are needed, not the card's relations.
             return Vessel.objects.filter(is_active=True, company__is_active=True)
         return super().get_queryset()
 
@@ -173,6 +178,8 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
             return VesselDetailSerializer
         if self.action == 'services':
             return PublicServiceSerializer
+        if self.action == 'busy_periods':
+            return BusyPeriodSerializer
         return VesselListSerializer
 
     def filter_queryset(self, queryset):
@@ -181,6 +188,30 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         if self.action != 'list':
             return queryset
         return super().filter_queryset(queryset)
+
+    @extend_schema(
+        summary='Zauzeta razdoblja plovila',
+        description=(
+            'Javni popis razdoblja u kojima je plovilo zauzeto (zahtjevi, potvrđene rezervacije '
+            'i nedostupnost), od danas do godinu dana unaprijed, poredan po početku i bez '
+            'straničenja. `end_date` je prvi dan ponovne dostupnosti. Razdoblje koje je u tijeku '
+            'zadržava stvarni početak, koji može biti u prošlosti. Susjedna se razdoblja ne '
+            'spajaju. Ne sadrži status, korisnika ni razlog nedostupnosti. '
+            'Neaktivno plovilo ili plovilo neaktivne tvrtke vraća 404.'
+        ),
+        responses={200: BusyPeriodSerializer(many=True)},
+    )
+    @action(
+        detail=True,
+        methods=['get'],
+        url_path='busy-periods',
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def busy_periods(self, request, pk=None):
+        vessel = self.get_object()
+        periods = services.busy_periods(vessel.pk)
+        return Response(self.get_serializer(periods, many=True).data)
 
     @extend_schema(
         summary='Aktivne dodatne usluge plovila',

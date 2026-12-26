@@ -283,6 +283,13 @@ class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
         fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active']
 
 
+class BusyPeriodSerializer(serializers.Serializer):
+    """Public busy period [start_date, end_date): dates only, never who or why."""
+
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+
 class PublicServiceSerializer(serializers.ModelSerializer):
     """Active additional service offered publicly for a vessel's company."""
 
