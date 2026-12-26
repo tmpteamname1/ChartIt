@@ -181,7 +181,11 @@ class CustomerLookupView(APIView):
             '`customer_email`. Zauzet termin vraća 409 `period_unavailable`.'
         ),
         request=CompanyReservationCreateSerializer,
-        responses={201: CompanyReservationSerializer},
+        responses={
+            201: CompanyReservationSerializer,
+            400: OpenApiResponse(description='Neispravni podaci (greške po poljima).'),
+            409: OpenApiResponse(description='period_unavailable: termin je zauzet.'),
+        },
     ),
 )
 class CompanyReservationViewSet(

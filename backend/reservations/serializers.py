@@ -5,7 +5,7 @@ from accounts.models import User
 from companies.models import Company
 from fleet.models import Port, Vessel
 
-from .domain import can_customer_cancel
+from .domain import can_customer_cancel, can_staff_cancel
 from .models import Reservation, SelectedService
 
 
@@ -135,21 +135,26 @@ class ReservationSerializer(serializers.ModelSerializer):
         return can_customer_cancel(obj, timezone.localdate())
 
 
+class PersonNameSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['first_name', 'last_name']
+        read_only_fields = fields
+
+
 class CompanyReservationSerializer(ReservationSerializer):
     """Rezervacija u panelu tvrtke: isti oblik kao #157 plus korisnik i tko je obradio."""
 
     customer = CustomerLookupSerializer(read_only=True)
-    processed_by = serializers.SerializerMethodField()
+    processed_by = PersonNameSerializer(read_only=True)
 
     class Meta(ReservationSerializer.Meta):
         fields = [*ReservationSerializer.Meta.fields, 'customer', 'processed_by']
         read_only_fields = fields
 
-    def get_processed_by(self, obj) -> str | None:
-        user = obj.processed_by
-        if user is None:
-            return None
-        return user.get_full_name() or user.email
+    def get_can_cancel(self, obj) -> bool:
+        # Djelatnik i vlasnik otkazuju do evidentiranog preuzimanja, ne po pravilu korisnika.
+        return can_staff_cancel(obj)
 
 
 class RejectReservationSerializer(serializers.Serializer):

@@ -180,7 +180,7 @@ class CompanyReservationApiTests(TestCase):
                 'email': 'korisnik-a@example.com',
             },
         )
-        self.assertEqual(body['processed_by'], 'Ana Anić')
+        self.assertEqual(body['processed_by'], {'first_name': 'Ana', 'last_name': 'Anić'})
         self.assertEqual(body['services'][0]['name'], 'Skiper')
         self.assertEqual(body['vessel']['name'], 'Burin')
         body = self.client.get(f'{BASE}{requested.id}/').json()
@@ -244,7 +244,9 @@ class CompanyReservationApiTests(TestCase):
         response = self.post(f'{BASE}{reservation.id}/confirm/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'CONFIRMED')
-        self.assertEqual(response.json()['processed_by'], 'Ana Anić')
+        self.assertEqual(
+            response.json()['processed_by'], {'first_name': 'Ana', 'last_name': 'Anić'}
+        )
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.CONFIRMED)
         self.assertEqual(reservation.processed_by, self.employee)
@@ -320,6 +322,44 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'invalid_status_transition')
 
+    def test_can_cancel_rules_for_staff(self):
+        started = self.reserve(
+            self.second_vessel, -3, nights=5, status=Status.CONFIRMED, picked_up_at=timezone.now()
+        )
+        cases = [
+            (self.reserve(self.vessel, 5), True),
+            (self.reserve(self.vessel, 15, status=Status.CONFIRMED), True),
+            (self.reserve(self.vessel, 0, nights=1, status=Status.CONFIRMED), True),  # dan početka
+            (started, False),  # preuzimanje je evidentirano
+            (self.reserve(self.vessel, 25, status=Status.COMPLETED), False),
+            (self.reserve(self.vessel, 35, status=Status.CANCELLED), False),
+            (self.reserve(self.vessel, 45, status=Status.REJECTED), False),
+        ]
+        self.client.force_login(self.owner)
+        for reservation, expected in cases:
+            with self.subTest(status=reservation.status, start=reservation.start_date):
+                body = self.client.get(f'{BASE}{reservation.id}/').json()
+                self.assertEqual(body['can_cancel'], expected)
+
+    def test_staff_can_cancel_on_start_day_without_reason(self):
+        reservation = self.reserve(self.vessel, 0, nights=1, status=Status.CONFIRMED)
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/cancel/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'CANCELLED')
+        self.assertEqual(response.json()['status_note'], '')
+
+    def test_cancel_after_pickup_gets_409_and_changes_nothing(self):
+        reservation = self.reserve(
+            self.vessel, -1, nights=3, status=Status.CONFIRMED, picked_up_at=timezone.now()
+        )
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/cancel/', {'reason': 'Prekasno'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'invalid_status_transition')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.CONFIRMED)
+
     # --- nova rezervacija ---
 
     def test_employee_creates_confirmed_reservation_for_customer(self):
@@ -330,7 +370,7 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(body['status'], 'CONFIRMED')
         self.assertEqual(body['total_price'], '750.00')  # 7 x 100 + 50
         self.assertEqual(body['customer']['email'], self.customer.email)
-        self.assertEqual(body['processed_by'], 'Ana Anić')
+        self.assertEqual(body['processed_by'], {'first_name': 'Ana', 'last_name': 'Anić'})
         reservation = Reservation.objects.get(pk=body['id'])
         self.assertEqual(reservation.customer, self.customer)
         self.assertEqual(reservation.vessel.company, self.company)
