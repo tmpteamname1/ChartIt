@@ -1411,6 +1411,7 @@ class CompanyVesselApiTests(VesselApiTestCase):
         data = self.patch(vessel, {'name': 'Novo ime'}).json()
 
         listed = self.client.get(self.detail_url(vessel)).json()
+        listed.pop('photos')  # detalj uz oblik popisa vraća fotografije, PATCH ne
         self.assertEqual(data, listed)
 
     def test_partial_update_changes_category_and_port(self):
