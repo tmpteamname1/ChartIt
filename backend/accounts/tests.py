@@ -282,6 +282,28 @@ class TestLoginEnabledTests(_TestLoginFlagMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b'')
         self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(self.client.get('/api/auth/me/').status_code, 401)
+
+        get_response = self.client.get('/api/auth/test-login/')
+        self.assertEqual(response['Content-Type'], get_response['Content-Type'])
+        self.assertEqual(response['Content-Length'], get_response['Content-Length'])
+
+    def test_head_with_csrf_checks_keeps_existing_session(self):
+        customer = User.objects.get(username='test-korisnik')
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(customer)
+
+        response = client.generic(
+            'HEAD',
+            '/api/auth/test-login/',
+            json.dumps({'username': 'test-administrator'}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'')
+        self.assertEqual(client.session['_auth_user_id'], str(customer.pk))
+        self.assertEqual(client.get('/api/auth/me/').json()['role'], User.Role.KORISNIK)
 
     def test_each_role_can_log_in(self):
         for username, (_, _, role, _) in TEST_USERS.items():
