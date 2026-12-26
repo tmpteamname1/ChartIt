@@ -1,15 +1,38 @@
+import os
 import shutil
 import tempfile
 from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 
 from accounts.models import User
 from companies.models import Company
 
 from .models import Category, Photo, Port, Vessel
+from .serializers import (
+    DAMAGED_IMAGE_MESSAGE,
+    INVALID_EXTENSION_MESSAGE,
+    INVALID_FORMAT_MESSAGE,
+)
+
+
+def gif_file(name):
+    buffer = BytesIO()
+    Image.new('RGB', (40, 30), 'blue').save(buffer, 'GIF')
+    return SimpleUploadedFile(name, buffer.getvalue(), content_type='image/gif')
+
+
+def truncated_jpeg(name='cut.jpg'):
+    buffer = BytesIO()
+    noise = Image.frombytes('RGB', (200, 180), os.urandom(200 * 180 * 3))
+    noise.save(buffer, 'JPEG')
+    return SimpleUploadedFile(name, buffer.getvalue()[:-20], content_type='image/jpeg')
 
 
 def small_image(name='a.png'):
@@ -191,3 +214,57 @@ class VesselPhotoApiTests(TestCase):
         self.assertEqual(self.client.delete(f'{self.base}{photo.id}/').status_code, 403)
         self.client.logout()
         self.assertEqual(self.upload().status_code, 401)
+
+    def stored_files(self):
+        return {p for p in Path(self._media).rglob('*') if p.is_file()}
+
+    def test_truncated_jpeg_returns_400_and_stores_nothing(self):
+        before = self.stored_files()
+        response = self.upload(truncated_jpeg())
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['errors']['image'], [DAMAGED_IMAGE_MESSAGE])
+        self.assertEqual(Photo.objects.count(), 0)
+        self.assertEqual(self.stored_files(), before)
+
+    def test_gif_is_rejected_by_content_and_by_extension(self):
+        cases = (('boat.jpg', INVALID_FORMAT_MESSAGE), ('boat.gif', INVALID_EXTENSION_MESSAGE))
+        for name, message in cases:
+            with self.subTest(name):
+                response = self.upload(gif_file(name))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors']['image'], [message])
+        self.assertEqual(Photo.objects.count(), 0)
+
+    def test_failed_upload_leaves_no_files_behind(self):
+        real_save = Photo.save
+
+        def save_then_fail(self, *args, **kwargs):
+            real_save(self, *args, **kwargs)  # datoteke su već u storageu
+            raise RuntimeError('simulirani pad nakon zapisa u storage')
+
+        before = self.stored_files()
+        with patch.object(Photo, 'save', save_then_fail), self.assertRaises(RuntimeError):
+            self.upload()
+        self.assertEqual(Photo.objects.count(), 0)
+        self.assertEqual(self.stored_files(), before)
+
+    def test_delete_runs_under_locked_vessel_row(self):
+        photo = self.add_photo()
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.client.delete(f'{self.base}{photo.id}/').status_code, 204)
+        locks = [q['sql'] for q in queries if 'FOR UPDATE' in q['sql']]
+        self.assertEqual(len(locks), 1)
+        self.assertIn('"fleet_vessel"', locks[0])
+
+    def test_delete_renumbers_remaining_photos(self):
+        first, middle, last = (self.add_photo(order=o) for o in (3, 7, 9))
+        self.client.delete(f'{self.base}{first.id}/')
+        middle.refresh_from_db()
+        last.refresh_from_db()
+        self.assertEqual((middle.sort_order, last.sort_order), (0, 1))
+        self.assertEqual(self.upload().json()['sort_order'], 2)
+
+    def test_upload_is_binary_in_schema_and_uri_in_response(self):
+        schemas = self.client.get('/api/schema/?format=json').json()['components']['schemas']
+        self.assertEqual(schemas['CompanyPhotoUpload']['properties']['image']['format'], 'binary')
+        self.assertEqual(schemas['CompanyPhoto']['properties']['image']['format'], 'uri')

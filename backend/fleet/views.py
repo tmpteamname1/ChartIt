@@ -22,6 +22,7 @@ from .serializers import (
     MAX_PHOTOS,
     CategorySerializer,
     CompanyPhotoSerializer,
+    CompanyPhotoUploadSerializer,
     CompanyServiceSerializer,
     CompanyVesselCreateSerializer,
     CompanyVesselDetailSerializer,
@@ -273,16 +274,6 @@ class CompanyVesselViewSet(
             return CompanyVesselDetailSerializer
         return CompanyVesselSerializer
 
-    def partial_update(self, request, *args, **kwargs):
-        response = super().partial_update(request, *args, **kwargs)
-
-        instance = self.get_object()
-        serializer = CompanyVesselDetailSerializer(
-            instance,
-            context=self.get_serializer_context(),
-        )
-        return Response(serializer.data, status=response.status_code)
-
     @extend_schema(
         methods=['GET'],
         summary='Razdoblja nedostupnosti plovila',
@@ -376,6 +367,24 @@ def _own_vessels(request):
     return Vessel.objects.filter(company=request.user.company)
 
 
+def _compact(photos):
+    """Preslikava redoslijed u 0..n-1 (relativni redoslijed ostaje); piše samo promijenjene retke."""
+    changed = []
+    for position, photo in enumerate(photos):
+        if photo.sort_order != position:
+            photo.sort_order = position
+            changed.append(photo)
+    if changed:
+        Photo.objects.bulk_update(changed, ['sort_order'])
+
+
+def _delete_stored_files(photo):
+    """Briše datoteke koje je Photo.save() već zapisao u storage, a redak nije nastao."""
+    for field in (photo.image, photo.thumbnail):
+        if field and field._committed:  # _committed: datoteka je stvarno u storageu
+            field.delete(save=False)
+
+
 class _CompanyPhotoView(APIView):
     permission_classes = [IsCompanyOwner, HasActiveCompany]
 
@@ -385,27 +394,42 @@ class VesselPhotoUploadView(_CompanyPhotoView):
 
     @extend_schema(
         summary='Prenesi fotografiju plovila',
-        request={'multipart/form-data': CompanyPhotoSerializer},
+        request={'multipart/form-data': CompanyPhotoUploadSerializer},
         responses={
             201: CompanyPhotoSerializer,
-            400: OpenApiResponse(description='Neispravna datoteka ili više od 10 fotografija.'),
+            400: OpenApiResponse(
+                description='Neispravna ili oštećena slika, nedopušten format ili više od 10 fotografija.'
+            ),
             404: OpenApiResponse(description='Plovilo ne postoji ili nije vaše.'),
         },
     )
     def post(self, request, id):
         get_object_or_404(_own_vessels(request), pk=id)  # 404 prije validacije
-        serializer = CompanyPhotoSerializer(data=request.data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            # Zaključani redak plovila: dva istodobna prijenosa ne mogu prijeći
-            # granicu od 10 ni dobiti isti sort_order.
-            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=id)
-            if vessel.photos.count() >= MAX_PHOTOS:
-                raise exceptions.ValidationError(
-                    {'image': [f'Plovilo može imati najviše {MAX_PHOTOS} fotografija.']}
+        body = CompanyPhotoUploadSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        photo = None
+        try:
+            with transaction.atomic():
+                # Zaključani redak plovila: dva istodobna prijenosa ne mogu prijeći
+                # granicu od 10 ni dobiti isti sort_order.
+                vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=id)
+                if vessel.photos.count() >= MAX_PHOTOS:
+                    raise exceptions.ValidationError(
+                        {'image': [f'Plovilo može imati najviše {MAX_PHOTOS} fotografija.']}
+                    )
+                last = vessel.photos.aggregate(last=Max('sort_order'))['last']
+                photo = Photo(
+                    vessel=vessel,
+                    image=body.validated_data['image'],
+                    sort_order=0 if last is None else last + 1,
                 )
-            last = vessel.photos.aggregate(last=Max('sort_order'))['last']
-            photo = serializer.save(vessel=vessel, sort_order=0 if last is None else last + 1)
+                photo.save()  # zapisuje original i minijaturu u storage, pa INSERT
+        except Exception:
+            # Ako transakcija padne nakon zapisa u storage, datoteke ne smiju ostati bez retka.
+            if photo is not None:
+                _delete_stored_files(photo)
+            raise
         return Response(
             CompanyPhotoSerializer(photo, context={'request': request}).data,
             status=status.HTTP_201_CREATED,
@@ -421,11 +445,14 @@ class VesselPhotoDetailView(_CompanyPhotoView):
         },
     )
     def delete(self, request, id, photo_id):
-        photo = get_object_or_404(
-            Photo.objects.filter(vessel__company=request.user.company, vessel_id=id),
-            pk=photo_id,
-        )
-        photo.delete()  # signal post_delete briše original i minijaturu
+        with transaction.atomic():
+            # Isti redak se zaključava kao pri prijenosu i promjeni redoslijeda, pa se
+            # brisanje i promjena redoslijeda međusobno isključuju.
+            vessel = get_object_or_404(_own_vessels(request).select_for_update(), pk=id)
+            photo = get_object_or_404(vessel.photos.all(), pk=photo_id)
+            photo.delete()  # signal post_delete briše original i minijaturu
+            # Bez praznina, pa sort_order ne raste bez granice (max + 1 pri prijenosu).
+            _compact(list(vessel.photos.all()))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
