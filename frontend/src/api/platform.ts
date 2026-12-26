@@ -180,6 +180,20 @@ export function updateCompany(id: number, data: CompanyUpdate): Promise<Platform
   return platformCompanyMock.update(id, data)
 }
 
+// Looks up an active user account by exact email for owner assignment (#228 / #232).
+// Mocked until #228 is merged so owner search works against the exact same mock accounts.
+export function findOwnerCandidate(
+  email: string,
+  signal?: AbortSignal,
+): Promise<PlatformUser | null> {
+  // Real call after #228 / #235:
+  // const normalized = email.trim().toLowerCase()
+  // return getPlatformUsers({ search: normalized, is_active: true }, signal).then(
+  //   (page) => page.results.find((user) => user.email.toLowerCase() === normalized) ?? null,
+  // )
+  return platformCompanyMock.findOwnerCandidate(email, signal)
+}
+
 // POST /api/platform/companies/<id>/owner/ (200, #228) with { email, replace }.
 // Answers 400 on email for missing/inactive/admin/other-company accounts, and 409 owner_exists
 // when the company already has an owner and replace is not true.
