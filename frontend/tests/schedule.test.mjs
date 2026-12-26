@@ -98,6 +98,7 @@ async function setup(t, options = {}) {
   let scheduleStatus = options.scheduleStatus ?? 200
   let scheduleEvents = options.events ?? events
   let pendingSchedule
+  let detailStatus = 200
 
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -138,7 +139,7 @@ async function setup(t, options = {}) {
       return send(from === '2027-05-31' ? scheduleEvents : [], scheduleStatus)
     }
     if (path === '/api/company/reservations/241/' && route.request().method() === 'GET') {
-      return send(reservationDetails())
+      return send(reservationDetails(), detailStatus)
     }
     return send({ detail: `Unexpected endpoint ${path}`, code: 'not_found', errors: null }, 404)
   })
@@ -148,6 +149,9 @@ async function setup(t, options = {}) {
     calls,
     setScheduleStatus(value) {
       scheduleStatus = value
+    },
+    setDetailStatus(value) {
+      detailStatus = value
     },
     holdSchedule() {
       const { promise, resolve } = Promise.withResolvers()
@@ -221,8 +225,10 @@ test('empty schedule can change week and uses cards on a narrow screen', async (
     .boundingBox()
   assert(day.width >= 44 && day.height >= 44, JSON.stringify(day))
   await page.getByRole('button', { name: '14 lipnja 2027', exact: true }).click()
-  await page.getByRole('button', { name: 'Sljedeći tjedan' }).waitFor()
-  assert.match(page.url(), /from=2027-06-14/)
+  // The controls stay visible, so only these three show that the week has really changed.
+  await page.waitForURL('**?from=2027-06-14')
+  await calendar.waitFor({ state: 'detached' })
+  await page.getByText('Nema preuzimanja ni povrata').waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
   assert.equal(await page.getByRole('table').count(), 0)
 })
@@ -353,6 +359,37 @@ test('denied access stays hidden when a later refresh fails', async (t) => {
   await page.waitForTimeout(100)
   await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Sljedeći tjedan' }).count(), 0)
+})
+
+test('access denied on the schedule also removes the opened reservation details', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).first().click()
+  await page.getByText('ana@example.com').waitFor()
+  app.setScheduleStatus(403)
+  await page.getByRole('link', { name: 'Povratak na raspored' }).click()
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  app.setDetailStatus(500)
+  await page.goBack()
+  await page.getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.').waitFor()
+  assert.equal(await page.getByText('ana@example.com').count(), 0)
+  assert.equal(await page.getByText('Ana Kovač').count(), 0)
+})
+
+test('access denied on reservation details also removes the loaded schedule', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(`${schedulePath}?from=2027-05-31`)
+  await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
+  app.setDetailStatus(403)
+  await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).first().click()
+  await page.getByText('Traženi podaci nisu dostupni.').waitFor()
+  app.setScheduleStatus(500)
+  await page.getByRole('link', { name: 'Povratak na raspored' }).click()
+  await page.getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.').waitFor()
+  assert.equal(await page.getByText('Ana Kovač').count(), 0)
+  assert.equal(await page.getByText('Adria 38').count(), 0)
 })
 
 test('the period calendar works with a keyboard and follows the selected week', async (t) => {
