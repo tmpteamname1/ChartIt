@@ -765,6 +765,18 @@ export const platformCompanyMock = {
     return toPlatformCompanyDetail(record)
   },
 
+  async findOwnerCandidate(email: string, signal?: AbortSignal): Promise<PlatformUser | null> {
+    checkAborted(signal)
+    const candidate = users.get(normalizeEmail(email))
+    if (!candidate || !candidate.is_active) {
+      return null
+    }
+    return {
+      ...candidate,
+      company: candidate.company ? { ...candidate.company } : null,
+    }
+  },
+
   async assignOwner(id: number, email: string, replace = false): Promise<PlatformCompany> {
     const record = requireCompany(id)
     const errors: Record<string, string[]> = {}
