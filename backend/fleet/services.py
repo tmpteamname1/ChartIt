@@ -1,6 +1,9 @@
 """Entering vessel unavailability periods in the company panel (UC-09, F-04, F-10)."""
 
+from datetime import timedelta
+
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import exceptions
 
 from config.api import DomainError
@@ -8,6 +11,9 @@ from reservations.domain import ACTIVE_STATUSES
 from reservations.models import Reservation
 
 from .models import Unavailability, Vessel
+
+# How far ahead the public list of busy periods reaches.
+BUSY_PERIODS_HORIZON = timedelta(days=365)
 
 
 def add_unavailability(company_id, vessel_id, start_date, end_date, reason=''):
@@ -53,3 +59,27 @@ def add_unavailability(company_id, vessel_id, start_date, end_date, reason=''):
         return Unavailability.objects.create(
             vessel=vessel, start_date=start_date, end_date=end_date, reason=reason
         )
+
+
+def busy_periods(vessel_id):
+    """Periods in which the vessel is taken, from today up to a year ahead.
+
+    Returns only the dates: the result is public, so it must not tell a reservation from an
+    unavailability, or carry the status, the customer or the reason. A period that is still
+    running keeps its real start date.
+    """
+    today = timezone.localdate()  # Europe/Zagreb
+    # Half-open intervals: a period ending today no longer occupies anything.
+    in_window = {
+        'vessel_id': vessel_id,
+        'end_date__gt': today,
+        'start_date__lte': today + BUSY_PERIODS_HORIZON,
+    }
+    reservations, unavailabilities = (
+        queryset.filter(**in_window).order_by().values('start_date', 'end_date')
+        for queryset in (
+            Reservation.objects.filter(status__in=ACTIVE_STATUSES),
+            Unavailability.objects.all(),
+        )
+    )
+    return reservations.union(unavailabilities, all=True).order_by('start_date', 'end_date')

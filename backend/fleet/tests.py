@@ -15,6 +15,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from PIL import Image
 from rest_framework import exceptions, serializers
 from rest_framework.request import Request
@@ -2181,3 +2182,239 @@ class PublicVesselServicesApiTests(VesselApiTestCase):
         self.assertEqual(self.client.post(self.url, {}, format='json').status_code, 405)
         self.assertEqual(self.client.patch(self.url, {}, format='json').status_code, 405)
         self.assertEqual(self.client.delete(self.url).status_code, 405)
+
+
+class PublicBusyPeriodsApiTests(VesselApiTestCase):
+    """GET /api/vessels/<id>/busy-periods/ (#156)."""
+
+    def setUp(self):
+        super().setUp()
+        self.vessel = self.make_vessel()
+        self.url = f'/api/vessels/{self.vessel.pk}/busy-periods/'
+        self.today = timezone.localdate()
+        self.customer = User.objects.create_user(
+            username='kupac', email='kupac@example.com', first_name='Iva', last_name='Horvat'
+        )
+
+    def day(self, offset):
+        return self.today + timedelta(days=offset)
+
+    def period(self, start, end):
+        return {'start_date': self.day(start).isoformat(), 'end_date': self.day(end).isoformat()}
+
+    def reserve(self, start, end, status=Reservation.Status.CONFIRMED, vessel=None):
+        return Reservation.objects.create(
+            customer=self.customer,
+            vessel=vessel or self.vessel,
+            pickup_port=self.port,
+            start_date=self.day(start),
+            end_date=self.day(end),
+            number_of_people=2,
+            status=status,
+            status_note='Tajna napomena',
+            daily_price=Decimal('150.00'),
+            total_price=Decimal('150.00'),
+        )
+
+    def block(self, start, end, vessel=None):
+        return Unavailability.objects.create(
+            vessel=vessel or self.vessel,
+            start_date=self.day(start),
+            end_date=self.day(end),
+            reason='Popravak motora',
+        )
+
+    def get(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_lists_requests_confirmed_and_unavailability_ordered_by_start(self):
+        self.reserve(20, 27, Reservation.Status.CONFIRMED)
+        self.block(10, 12)
+        self.reserve(1, 8, Reservation.Status.REQUESTED)
+
+        # Exact comparison: no other keys, so no status, customer, note or reason.
+        self.assertEqual(self.get(), [self.period(1, 8), self.period(10, 12), self.period(20, 27)])
+
+    def test_response_reveals_no_customer_or_reason(self):
+        self.reserve(1, 8)
+        self.block(10, 12)
+
+        content = self.client.get(self.url).content.decode()
+
+        for secret in ('kupac@example.com', 'Iva', 'Horvat', 'Popravak', 'Tajna', 'CONFIRMED'):
+            self.assertNotIn(secret, content)
+
+    def test_inactive_statuses_are_left_out(self):
+        Status = Reservation.Status
+        for status in (Status.REJECTED, Status.CANCELLED, Status.COMPLETED):
+            self.reserve(1, 8, status)
+
+        self.assertEqual(self.get(), [])
+
+    def test_other_vessels_are_left_out(self):
+        other = self.make_vessel()
+        self.reserve(1, 8, vessel=other)
+        self.block(10, 12, vessel=other)
+
+        self.assertEqual(self.get(), [])
+
+    def test_window_starts_today_and_ends_a_year_ahead(self):
+        self.block(-10, -5)  # past
+        self.block(-5, 0)  # ends today, so today is free
+        self.block(0, 2)  # starts today
+        self.block(365, 370)  # last day inside the window
+        self.block(366, 370)  # too far ahead
+
+        self.assertEqual(self.get(), [self.period(0, 2), self.period(365, 370)])
+
+    def test_running_period_keeps_its_start(self):
+        self.reserve(-3, 4)
+
+        self.assertEqual(self.get(), [self.period(-3, 4)])
+
+    def test_equal_periods_are_not_merged_away(self):
+        # Only possible through the admin or direct writes; UNION ALL keeps both rows.
+        self.block(1, 3)
+        self.block(1, 3)
+
+        self.assertEqual(self.get(), [self.period(1, 3), self.period(1, 3)])
+
+    def test_inactive_vessel_or_company_returns_404(self):
+        self.vessel.is_active = False
+        self.vessel.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+        self.vessel.is_active = True
+        self.vessel.save(update_fields=['is_active'])
+        self.company.is_active = False
+        self.company.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_write_methods_are_not_allowed(self):
+        self.assertEqual(self.client.post(self.url, {}, format='json').status_code, 405)
+        self.assertEqual(self.client.delete(self.url).status_code, 405)
+
+
+class VesselPeriodFilterApiTests(VesselApiTestCase):
+    """GET /api/vessels/?start_date=&end_date= (F-01)."""
+
+    URL = '/api/vessels/'
+
+    def setUp(self):
+        super().setUp()
+        self.customer = User.objects.create_user(username='kupac', email='kupac@example.com')
+        self.vessel = self.make_vessel(name='Bonaca')
+
+    def reserve(self, vessel, status=Reservation.Status.CONFIRMED):
+        """A reservation from 1 to 8 July."""
+        return Reservation.objects.create(
+            customer=self.customer,
+            vessel=vessel,
+            pickup_port=self.port,
+            start_date=date(2027, 7, 1),
+            end_date=date(2027, 7, 8),
+            number_of_people=2,
+            status=status,
+            daily_price=Decimal('150.00'),
+            total_price=Decimal('1050.00'),
+        )
+
+    def block(self, vessel):
+        return Unavailability.objects.create(
+            vessel=vessel, start_date=date(2027, 7, 1), end_date=date(2027, 7, 8)
+        )
+
+    def names(self, start_date, end_date, **params):
+        response = self.client.get(
+            self.URL, {'start_date': start_date, 'end_date': end_date, **params}
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return [item['name'] for item in response.json()['results']]
+
+    def test_confirmed_reservation_hides_vessel_only_for_overlapping_periods(self):
+        self.reserve(self.vessel)
+
+        cases = [
+            ('2027-07-03', '2027-07-05', []),  # inside
+            ('2027-06-28', '2027-07-02', []),  # over the start
+            ('2027-07-07', '2027-07-10', []),  # over the end
+            ('2027-06-28', '2027-07-10', []),  # around
+            ('2027-07-08', '2027-07-10', ['Bonaca']),  # starts on the return day
+            ('2027-06-28', '2027-07-01', ['Bonaca']),  # returns on the start day
+        ]
+        for start, end, expected in cases:
+            with self.subTest(start=start, end=end):
+                self.assertEqual(self.names(start, end), expected)
+
+    def test_request_and_unavailability_hide_vessel(self):
+        requested = self.make_vessel(name='Zahtjev')
+        blocked = self.make_vessel(name='Servis')
+        self.reserve(requested, Reservation.Status.REQUESTED)
+        self.block(blocked)
+
+        self.assertEqual(self.names('2027-07-03', '2027-07-05'), ['Bonaca'])
+
+    def test_inactive_statuses_do_not_hide_vessel(self):
+        Status = Reservation.Status
+        for status in (Status.REJECTED, Status.CANCELLED, Status.COMPLETED):
+            self.reserve(self.vessel, status)
+
+        self.assertEqual(self.names('2027-07-03', '2027-07-05'), ['Bonaca'])
+
+    def test_combines_with_other_filters_and_keeps_count(self):
+        busy = self.make_vessel(name='Zauzeto', max_people=10)
+        self.make_vessel(name='Veliko', max_people=10)
+        self.reserve(busy)
+
+        response = self.client.get(
+            self.URL, {'start_date': '2027-07-03', 'end_date': '2027-07-05', 'people': 10}
+        )
+
+        self.assertEqual(response.json()['count'], 1)
+        self.assertEqual(response.json()['results'][0]['name'], 'Veliko')
+
+    def test_empty_parameters_are_ignored(self):
+        self.reserve(self.vessel)
+
+        self.assertEqual(self.names('', ''), ['Bonaca'])
+
+    def test_bad_period_returns_400(self):
+        cases = [
+            ({'start_date': '2027-07-01'}, 'end_date'),
+            ({'end_date': '2027-07-08'}, 'start_date'),
+            ({'start_date': '2027-07-01', 'end_date': ''}, 'end_date'),
+            ({'start_date': '2027-07-08', 'end_date': '2027-07-08'}, 'end_date'),
+            ({'start_date': '2027-07-09', 'end_date': '2027-07-08'}, 'end_date'),
+            ({'start_date': 'sutra', 'end_date': '2027-07-08'}, 'start_date'),
+            ({'start_date': '2027-07-01', 'end_date': '2027-02-30'}, 'end_date'),
+        ]
+        for params, field in cases:
+            with self.subTest(params=params):
+                response = self.client.get(self.URL, params)
+
+                self.assertEqual(response.status_code, 400)
+                body = response.json()
+                self.assertEqual(body['code'], 'invalid')
+                self.assertEqual(list(body['errors']), [field])
+
+    def test_period_parameters_do_not_affect_details(self):
+        response = self.client.get(f'{self.URL}{self.vessel.pk}/', {'start_date': 'sutra'})
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_query_count_does_not_grow_with_vessels(self):
+        def count_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.names('2027-07-03', '2027-07-05')
+            return len(queries)
+
+        baseline = count_queries()
+        for _ in range(5):
+            free = self.make_vessel()
+            self.make_photo(free)
+            self.reserve(self.make_vessel())
+            self.block(self.make_vessel())
+
+        self.assertEqual(count_queries(), baseline)
