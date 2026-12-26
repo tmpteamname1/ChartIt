@@ -98,26 +98,22 @@ function CompaniesPage() {
     next: { search?: string; is_active?: string; page?: number },
     replace = false,
   ) {
-    setParams(
-      (prev) => {
-        const updated = new URLSearchParams()
-        const prevSearch = prev.get('search') ?? ''
-        const prevStatus = prev.get('is_active')
-        const nextSearch = next.search !== undefined ? next.search : prevSearch
-        const nextStatus =
-          next.is_active !== undefined
-            ? next.is_active
-            : prevStatus === 'true' || prevStatus === 'false'
-              ? prevStatus
-              : ''
-        const nextPage = next.page !== undefined ? next.page : 1
-        if (nextSearch) updated.set('search', nextSearch)
-        if (nextStatus === 'true' || nextStatus === 'false') updated.set('is_active', nextStatus)
-        if (nextPage > 1) updated.set('page', String(nextPage))
-        return updated
-      },
-      { replace },
-    )
+    const prev = new URLSearchParams(window.location.search)
+    const updated = new URLSearchParams()
+    const prevSearch = prev.get('search') ?? ''
+    const prevStatus = prev.get('is_active')
+    const nextSearch = next.search !== undefined ? next.search : prevSearch
+    const nextStatus =
+      next.is_active !== undefined
+        ? next.is_active
+        : prevStatus === 'true' || prevStatus === 'false'
+          ? prevStatus
+          : ''
+    const nextPage = next.page !== undefined ? next.page : 1
+    if (nextSearch) updated.set('search', nextSearch)
+    if (nextStatus === 'true' || nextStatus === 'false') updated.set('is_active', nextStatus)
+    if (nextPage > 1) updated.set('page', String(nextPage))
+    setParams(updated, { replace })
   }
 
   function clearFilters() {
