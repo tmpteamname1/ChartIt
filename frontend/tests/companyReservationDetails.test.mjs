@@ -88,6 +88,9 @@ async function setup(t, options = {}) {
   let conflictPickup = options.conflictPickup ?? false
   let losePickupResponse = options.losePickupResponse ?? false
   let pickupReply = options.pickupReply
+  let userId = 81
+  let listStatus = 200
+  let pickupGate
   let posts = { pickup: 0, return: 0 }
 
   page.on('pageerror', (error) => errors.push(error.message))
@@ -115,7 +118,7 @@ async function setup(t, options = {}) {
     const send = (json, status = 200) => route.fulfill({ status, json })
     if (path === '/api/auth/me/') {
       return send({
-        id: 81,
+        id: userId,
         first_name: 'Mia',
         last_name: 'Djelatnica',
         email: 'mia@example.com',
@@ -125,12 +128,18 @@ async function setup(t, options = {}) {
     if (path === apiPath && route.request().method() === 'GET') {
       return send(booking, detailStatus)
     }
+    if (path === '/api/company/reservations/') {
+      return send({ count: 1, next: null, previous: null, results: [booking] }, listStatus)
+    }
+    if (path === '/api/company/reservation-vessels/') return send([], listStatus)
     if (path === pickupPath && route.request().method() === 'POST') {
       posts.pickup++
+      await pickupGate
       if (pickupReply) {
         detailStatus = options.statusAfterReply ?? detailStatus
-        const { body, status } = pickupReply
+        const { body, status, saved } = pickupReply
         pickupReply = undefined
+        if (saved) booking = saved
         return typeof body === 'string'
           ? route.fulfill({ status, contentType: 'text/html', body })
           : send(body, status)
@@ -177,6 +186,22 @@ async function setup(t, options = {}) {
     },
     setDetailStatus(value) {
       detailStatus = value
+    },
+    setListStatus(value) {
+      listStatus = value
+    },
+    setUser(value) {
+      userId = value
+    },
+    holdPickup() {
+      const { promise, resolve } = Promise.withResolvers()
+      pickupGate = promise
+      return resolve
+    },
+    async refresh() {
+      const response = page.waitForResponse((item) => item.url().endsWith(apiPath))
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await response
     },
   }
 }
@@ -303,19 +328,14 @@ for (const status of [403, 404]) {
   test(`details hidden by ${status} stay hidden when a later refresh fails`, async (t) => {
     const app = await setup(t)
     const { page } = app
-    const refresh = async () => {
-      const response = page.waitForResponse((item) => item.url().endsWith(apiPath))
-      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-      await response
-    }
     await page.goto(detailPath)
     await page.getByText('Eva Test').waitFor()
     app.setDetailStatus(status)
-    await refresh()
+    await app.refresh()
     await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
     await page.getByRole('heading', { level: 1, name: 'Detalji rezervacije' }).waitFor()
     app.setDetailStatus(500)
-    await refresh()
+    await app.refresh()
     await page.waitForTimeout(100)
     await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
     assert.equal(await page.getByText('Eva Test').count(), 0)
@@ -368,6 +388,137 @@ test('an unstructured error is shown in Croatian, not as a technical message', a
     .getByText(/Radnju nije moguće završiti/)
     .waitFor()
   assert.equal(await page.getByText(/failed with/).count(), 0)
+})
+
+for (const [name, reply] of [
+  ['success', undefined],
+  [
+    'denial',
+    { status: 403, body: { detail: 'Zabranjeno.', code: 'permission_denied', errors: null } },
+  ],
+]) {
+  test(`a late ${name} for the previous user does not change data of the next one`, async (t) => {
+    const app = await setup(t, { pickupReply: reply })
+    const { page } = app
+    await page.goto(detailPath)
+    const release = app.holdPickup()
+    await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+    await page.waitForFunction(() => document.querySelector('[data-loading]'))
+    app.setUser(82)
+    app.setDetailStatus(reply ? 200 : 404)
+    app.setBooking(reservation({ status_note: '', number_of_people: 7 }))
+    await app.refresh()
+    const expected = reply
+      ? page.getByText('Broj putnika: 7')
+      : page.getByRole('alert').getByText('Traženi podaci nisu dostupni.')
+    await expected.waitFor()
+    app.setDetailStatus(500)
+    const late = page.waitForResponse((item) => item.url().endsWith(pickupPath))
+    release()
+    await late
+    await page.waitForTimeout(150)
+    await app.refresh()
+    await page.waitForTimeout(100)
+    assert(await expected.isVisible())
+    assert.equal(await page.getByText('Eva Test').count(), reply ? 1 : 0)
+  })
+}
+
+for (const [name, deny] of [
+  ['refresh', (app) => app.refresh()],
+  ['pickup', (app) => app.page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()],
+]) {
+  test(`access denied on ${name} also removes the loaded reservation list`, async (t) => {
+    const app = await setup(t, {
+      pickupReply: {
+        status: 403,
+        body: { detail: 'Zabranjeno.', code: 'permission_denied', errors: null },
+      },
+      statusAfterReply: 403,
+    })
+    const { page } = app
+    await page.goto('/tvrtka/rezervacije')
+    await page.locator(`a[href="${detailPath}"]`).first().click()
+    await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
+    await page.getByText('Broj putnika: 4').waitFor()
+    if (name === 'refresh') app.setDetailStatus(403)
+    await page.waitForLoadState('networkidle')
+    await deny(app)
+    await page.getByRole('alert').getByText('Traženi podaci nisu dostupni.').waitFor()
+    app.setListStatus(500)
+    await page.getByRole('link', { name: 'Povratak na rezervacije' }).click()
+    await page
+      .getByText(/Podatke nije moguće učitati/)
+      .first()
+      .waitFor()
+    assert.equal(await page.getByText('Eva Test').count(), 0)
+  })
+}
+
+test('an unreadable success response is checked before another attempt is allowed', async (t) => {
+  const app = await setup(t, {
+    pickupReply: {
+      status: 200,
+      body: '{"id": 829, "status":',
+      saved: reservation({ picked_up_at: '2027-06-05T12:00:00Z' }),
+    },
+    statusAfterReply: 500,
+  })
+  const { page } = app
+  await page.goto(detailPath)
+  const pickup = page.getByRole('button', { name: 'Evidentiraj preuzimanje' })
+  await pickup.click()
+  await page.getByText(/Nije moguće potvrditi je li preuzimanje evidentirano/).waitFor()
+  await page.getByText(/Provjerite stanje rezervacije prije ponovnog pokušaja/).waitFor()
+  assert(await pickup.isDisabled())
+  app.setDetailStatus(200)
+  await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
+  await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
+  await page
+    .getByRole('status')
+    .getByText('Preuzimanje je evidentirano.', { exact: true })
+    .waitFor()
+  assert.equal(await pickup.count(), 0)
+  assert.equal(app.posts.pickup, 1)
+})
+
+test('a later refresh that confirms the action replaces the failure message', async (t) => {
+  const pickedUp = { picked_up_at: '2027-06-05T12:00:00Z' }
+  for (const [kind, before, after, failed, confirmed] of [
+    [
+      'pickup',
+      {},
+      pickedUp,
+      'Preuzimanje nije evidentirano. Pokušajte ponovno.',
+      'Preuzimanje je evidentirano.',
+    ],
+    [
+      'return',
+      pickedUp,
+      { ...pickedUp, status: 'COMPLETED', returned_at: '2027-06-15T14:05:00Z' },
+      'Povrat nije evidentiran. Pokušajte ponovno.',
+      'Povrat je evidentiran. Najam je završen.',
+    ],
+  ]) {
+    await t.test(kind, async (subtest) => {
+      const app = await setup(subtest, { booking: reservation(before) })
+      const { page } = app
+      await page.route('**' + (kind === 'pickup' ? pickupPath : returnPath), (route) =>
+        route.abort('connectionreset'),
+      )
+      await page.goto(detailPath)
+      await page.getByRole('button', { name: /^Evidentiraj/ }).click()
+      await page.getByRole('alert').getByText(failed).waitFor()
+      // A refresh without news keeps the message.
+      await app.refresh()
+      await page.waitForTimeout(100)
+      await page.getByRole('alert').getByText(failed).waitFor()
+      app.setBooking(reservation(after))
+      await app.refresh()
+      await page.getByRole('status').getByText(confirmed, { exact: true }).waitFor()
+      assert.equal(await page.getByText(failed).count(), 0)
+    })
+  }
 })
 
 test('a double click sends the pickup only once', async (t) => {
