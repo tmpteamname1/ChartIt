@@ -227,7 +227,15 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
       const current = client.getQueryData<CompanyReservation | null>(detailKey)
       // A denied action hides the details at once. Only a successful refresh can bring them back.
       if (isUnavailable(error)) client.setQueryData(detailKey, null)
-      if (isForbidden(error)) removeCompanyReservations(client)
+      if (isForbidden(error)) {
+        // The employee may have moved to the list, requests or schedule while the POST was in flight.
+        const companyKeys = [reservationKeys.company(), reservationKeys.schedule()]
+        for (const queryKey of companyKeys) void client.cancelQueries({ queryKey })
+        removeCompanyReservations(client)
+        for (const queryKey of companyKeys) {
+          client.setQueriesData({ queryKey, type: 'active' }, () => null)
+        }
+      }
       const notSent = error instanceof TypeError && !variables.startedOnline
       if (notSent) return
 
