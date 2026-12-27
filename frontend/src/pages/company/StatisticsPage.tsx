@@ -65,8 +65,8 @@ function PopularityTable({
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {rows.map(({ name, count }) => (
-              <Table.Tr key={name}>
+            {rows.map(({ name, count }, index) => (
+              <Table.Tr key={`${index}-${name}`}>
                 <Table.Td>{name}</Table.Td>
                 <Table.Td ta="right">{count}</Table.Td>
               </Table.Tr>
