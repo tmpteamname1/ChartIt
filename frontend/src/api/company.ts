@@ -1,12 +1,11 @@
 // Company panel API for the owner (VLASNIK): fleet (#101, #102, #210), vessel photos (#211),
-// additional services (#212) and unavailability periods (#213).
+// additional services (#212), unavailability periods (#213), employees (#220) and profile (#221).
 // The backend limits every call to the logged-in user's company (ADR-02); another company's
 // vessel or service answers 404. Request and response keep DecimalField values as strings.
 // Photo calls use an in-memory mock until #211 is merged; the rest call the backend.
 
 import type { Company, NamedRef, Paginated, VesselPhoto } from './catalog'
 import { apiGet, apiPatch, apiPost, toQueryString } from './client'
-import { companyMock } from './mocks/company'
 import { photoMock } from './mocks/company-photos'
 
 export type { VesselPhoto } from './catalog'
@@ -219,35 +218,27 @@ export type EmployeeUpdate = Partial<Pick<Employee, 'first_name' | 'last_name' |
 export type CompanyProfile = Company & { oib: string }
 export type CompanyProfileUpdate = Partial<Pick<CompanyProfile, 'address' | 'email' | 'phone'>>
 
-// Opt in locally with VITE_MOCK_COMPANY=true. Production always uses #220 and #221.
-const mockCompany = import.meta.env.DEV && import.meta.env.VITE_MOCK_COMPANY === 'true'
-
 // GET /api/company/employees/?page=N
-export async function getEmployees(page = 1, signal?: AbortSignal): Promise<Paginated<Employee>> {
-  if (mockCompany) return companyMock.getEmployees(page)
+export function getEmployees(page = 1, signal?: AbortSignal): Promise<Paginated<Employee>> {
   return apiGet('/api/company/employees/' + pageQuery(page), signal)
 }
 
 // POST /api/company/employees/
-export async function addEmployee(email: string): Promise<Employee> {
-  if (mockCompany) return companyMock.addEmployee(email)
+export function addEmployee(email: string): Promise<Employee> {
   return apiPost('/api/company/employees/', { email })
 }
 
 // PATCH /api/company/employees/<id>/
-export async function updateEmployee(id: number, data: EmployeeUpdate): Promise<Employee> {
-  if (mockCompany) return companyMock.updateEmployee(id, data)
+export function updateEmployee(id: number, data: EmployeeUpdate): Promise<Employee> {
   return apiPatch(`/api/company/employees/${id}/`, data)
 }
 
 // GET /api/company/profile/
-export async function getCompanyProfile(signal?: AbortSignal): Promise<CompanyProfile> {
-  if (mockCompany) return companyMock.getCompanyProfile()
+export function getCompanyProfile(signal?: AbortSignal): Promise<CompanyProfile> {
   return apiGet('/api/company/profile/', signal)
 }
 
 // PATCH /api/company/profile/
-export async function updateCompanyProfile(data: CompanyProfileUpdate): Promise<CompanyProfile> {
-  if (mockCompany) return companyMock.updateCompanyProfile(data)
+export function updateCompanyProfile(data: CompanyProfileUpdate): Promise<CompanyProfile> {
   return apiPatch('/api/company/profile/', data)
 }
