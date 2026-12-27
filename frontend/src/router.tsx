@@ -106,7 +106,7 @@ export const router = createBrowserRouter([
                 children: [
                   { path: 'flota', element: page('Flota', <FleetRoute />) },
                   { path: 'flota/novo', element: page('Novo plovilo', <VesselFormPage />) },
-                  { path: 'flota/:id', element: page('Plovilo', <VesselFormPage />) },
+                  { path: 'flota/:id', element: page('Izmjena plovila', <VesselFormPage />) },
                   {
                     path: 'flota/:id/nedostupnost',
                     element: page('Nedostupnost plovila', <UnavailabilityPage />),
