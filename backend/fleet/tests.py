@@ -464,7 +464,8 @@ class PhotoTests(TestCase):
         photo = self.make_photo()
         image_name, thumbnail_name = photo.image.name, photo.thumbnail.name
 
-        photo.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            photo.delete()
 
         self.assertFalse(default_storage.exists(image_name))
         self.assertFalse(default_storage.exists(thumbnail_name))
@@ -473,7 +474,8 @@ class PhotoTests(TestCase):
         photo = self.make_photo()
         image_name, thumbnail_name = photo.image.name, photo.thumbnail.name
 
-        self.vessel.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.vessel.delete()
 
         self.assertFalse(default_storage.exists(image_name))
         self.assertFalse(default_storage.exists(thumbnail_name))
@@ -1411,6 +1413,7 @@ class CompanyVesselApiTests(VesselApiTestCase):
         data = self.patch(vessel, {'name': 'Novo ime'}).json()
 
         listed = self.client.get(self.detail_url(vessel)).json()
+        listed.pop('photos')  # detalj uz oblik popisa vraća fotografije, PATCH ne
         self.assertEqual(data, listed)
 
     def test_partial_update_changes_category_and_port(self):

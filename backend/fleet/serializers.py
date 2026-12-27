@@ -2,17 +2,27 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 
+from django import forms
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Value
 from django.db.models.functions import Lower
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema_field
+from drf_spectacular.utils import OpenApiTypes, extend_schema_field
+from PIL import Image
 from rest_framework import serializers
 
 from companies.models import Company
 from companies.serializers import COMPANY_MISMATCH_ERROR, matches_company_id
+from config.validators import IMAGE_VALIDATORS
 
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
+
+MAX_PHOTOS = 10
+ALLOWED_IMAGE_FORMATS = {'JPEG', 'PNG', 'WEBP'}
+INVALID_EXTENSION_MESSAGE = 'Nedopušten nastavak datoteke. Dopušteni su jpg, jpeg, png i webp.'
+INVALID_FORMAT_MESSAGE = 'Nedopušten format slike. Dopušteni su JPEG, PNG i WEBP.'
+DAMAGED_IMAGE_MESSAGE = 'Slika je oštećena ili nepotpuna. Odaberite drugu fotografiju.'
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -335,3 +345,78 @@ class CompanyServiceSerializer(serializers.ModelSerializer):
         instance.save(update_fields=list(validated_data.keys()))
         instance.refresh_from_db()
         return instance
+
+
+class CompanyPhotoSerializer(PhotoSerializer):
+    """Fotografija u panelu: isti oblik kao u javnoj galeriji, samo za čitanje."""
+
+    class Meta(PhotoSerializer.Meta):
+        read_only_fields = PhotoSerializer.Meta.fields
+
+
+class _ImageFieldWithoutDjangoExtensionCheck(forms.ImageField):
+    # Djangov zadani validator odbija nastavke porukom na engleskom. Nastavak provjerava
+    # validate_image_file, s hrvatskom porukom.
+    default_validators = []
+
+
+def validate_image_file(value):
+    """IMAGE_VALIDATORS (nastavak i veličina) s hrvatskom porukom za nedopušten nastavak."""
+    for validator in IMAGE_VALIDATORS:
+        try:
+            validator(value)
+        except DjangoValidationError as exc:
+            if exc.code == 'invalid_extension':
+                raise serializers.ValidationError(INVALID_EXTENSION_MESSAGE) from exc
+            raise
+
+
+@extend_schema_field(OpenApiTypes.BINARY)
+class _UploadImageField(serializers.ImageField):
+    """ImageField koji se u OpenAPI shemi opisuje kao datoteka."""
+
+
+class CompanyPhotoUploadSerializer(serializers.Serializer):
+    """Tijelo zahtjeva POST .../photos/ (multipart/form-data). Samo za ulaz: odgovor je
+    CompanyPhotoSerializer. Zasebna klasa zato što OpenAPI za ulaz opisuje datoteku
+    (`format: binary`), a za izlaz URL (`format: uri`)."""
+
+    image = _UploadImageField(
+        _DjangoImageField=_ImageFieldWithoutDjangoExtensionCheck,
+        validators=[validate_image_file],
+        help_text='Fotografija plovila (JPEG, PNG ili WEBP, najviše 5 MB).',
+        error_messages={
+            'required': 'Odaberite fotografiju.',
+            'invalid': 'Priložena datoteka nije ispravna.',
+            'empty': 'Priložena datoteka je prazna.',
+            'invalid_image': 'Datoteka nije ispravna slika.',
+        },
+    )
+
+    def validate_image(self, value):
+        try:
+            image = Image.open(value)
+            # Format se prepoznaje po sadržaju, ne po nastavku (GIF kao boat.jpg).
+            if image.format not in ALLOWED_IMAGE_FORMATS:
+                raise serializers.ValidationError(INVALID_FORMAT_MESSAGE)
+            # verify() u Djangu ne hvata skraćene datoteke; load() dekodira cijelu sliku
+            # i ovdje diže OSError, umjesto 500 pri izradi minijature.
+            image.load()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            raise serializers.ValidationError(DAMAGED_IMAGE_MESSAGE) from exc
+        finally:
+            value.seek(0)  # Photo.save() čita datoteku ispočetka
+        return value
+
+
+class CompanyVesselDetailSerializer(CompanyVesselSerializer):
+    """Detalji plovila u panelu: uz polja iz popisa i fotografije redom prikaza."""
+
+    photos = CompanyPhotoSerializer(many=True, read_only=True)
+
+    class Meta(CompanyVesselSerializer.Meta):
+        fields = [*CompanyVesselSerializer.Meta.fields, 'photos']
+
+
+class PhotoOrderSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=True)
