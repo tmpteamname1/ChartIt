@@ -139,6 +139,8 @@ async function setup(t, options = {}) {
     if (/same key/.test(message.text())) errors.push(message.text())
   })
   t.after(async () => {
+    releaseHeldPost?.()
+    await page.unrouteAll({ behavior: 'wait' })
     await page.close()
     assert.deepEqual(errors, [])
   })

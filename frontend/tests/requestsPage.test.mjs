@@ -108,6 +108,7 @@ async function setup(t, options = {}) {
   })
   t.after(async () => {
     releaseHeldAction?.()
+    await page.unrouteAll({ behavior: 'wait' })
     await page.close()
     assert.deepEqual(errors, [])
   })

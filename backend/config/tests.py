@@ -1,6 +1,7 @@
 import tempfile
 from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
@@ -334,7 +335,7 @@ class MediaStorageSettingsTests(SimpleTestCase):
             name = storage.get_available_name('vessels/5/IMG_0001.jpg')
 
         self.assertNotEqual(name, 'vessels/5/IMG_0001.jpg')
-        self.assertRegex(name, r'^vessels/5/IMG_0001_\w+\.jpg$')
+        self.assertRegex(Path(name).as_posix(), r'^vessels/5/IMG_0001_\w+\.jpg$')
 
     def test_missing_variable_fails_on_startup(self):
         env = {**S3_ENV, 'MEDIA_S3_SECRET_ACCESS_KEY': ''}

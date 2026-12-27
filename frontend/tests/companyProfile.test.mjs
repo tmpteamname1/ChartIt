@@ -28,7 +28,7 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
   let profile = { ...initialProfile }
   const patchRequests = []
   let publicCompanyFetches = 0
-  let releasePatch
+  const pendingPatch = Promise.withResolvers()
 
   const page = await setup(t, {
     ...owner,
@@ -39,9 +39,7 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
       assert.equal(route.request().method(), 'PATCH')
       const body = route.request().postDataJSON()
       patchRequests.push(body)
-      await new Promise((resolve) => {
-        releasePatch = resolve
-      })
+      await pendingPatch.promise
       profile = { ...profile, ...body }
       return send(profile)
     },
@@ -102,6 +100,7 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
   assert.equal(await addressInput.isDisabled(), true)
   assert.equal(await emailInput.isDisabled(), true)
   assert.equal(await phoneInput.isDisabled(), true)
+  await t.waitFor(() => assert.equal(patchRequests.length, 1))
   await savingButton.click({ force: true })
   assert.equal(patchRequests.length, 1)
   assert.deepEqual(patchRequests[0], {
@@ -109,7 +108,7 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
     phone: '+385 21 555 099',
   })
 
-  releasePatch()
+  pendingPatch.resolve()
 
   // O-01: success notice is displayed and focused.
   const notice = page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' })
@@ -465,11 +464,13 @@ test('Leaving the form before PATCH finishes still invalidates public company da
   await page.getByRole('button', { name: 'Spremi promjene' }).click()
   await patchStarted.promise
 
-  // Leave the form while PATCH is still in flight and verify stale public data is shown first.
+  // The cached address can render before the public page finishes its refetch.
+  const refetch = page.waitForResponse('**/api/companies/58/')
   await page.evaluate(() => {
     window.history.go(-2)
   })
   await page.waitForURL('/tvrtke/58')
+  await (await refetch).finished()
   await page.getByText(initialProfile.address).waitFor()
   const fetchesBeforeRelease = publicCompanyFetches
 
@@ -580,8 +581,12 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
 
   // Release user #42's delayed PATCH response; company #99 stays intact in the cache and UI.
   const fetchesBeforeRelease = publicCompanyFetches
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === profileApi && response.request().method() === 'PATCH',
+  )
   releasePatch.resolve()
-  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  assert.equal((await (await saved).json()).address, 'Riva 5, 21000 Split')
   assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), 'Druga Charter')
   assert.equal(await page.getByLabel('Adresa').inputValue(), 'Druga obala 99, 51000 Rijeka')
 
