@@ -44,6 +44,7 @@ import {
   getQuote,
   getVesselServices,
   invalidateBooking,
+  removeCompanyReservations,
   lookupCustomer,
   reservationKeys,
   RESERVATION_STATUS_LABELS,
@@ -156,6 +157,7 @@ type ReservationListProps = {
   selectedId: number | null
   onSelect: (id: number) => void
   cancelAction: ReactNode
+  reservationSearch: string
 }
 
 function ReservationRows({
@@ -163,6 +165,7 @@ function ReservationRows({
   selectedId,
   onSelect,
   cancelAction,
+  reservationSearch,
 }: ReservationListProps) {
   return (
     <Table highlightOnHover aria-label="Rezervacije tvrtke">
@@ -203,6 +206,7 @@ function ReservationRows({
                 <Button
                   component={Link}
                   to={`/tvrtka/rezervacije/${reservation.id}`}
+                  state={{ from: 'reservations', reservationSearch }}
                   variant="subtle"
                   mih={44}
                   aria-label={`Otvori rezervaciju #${reservation.id}`}
@@ -228,6 +232,7 @@ function ReservationCards({
   selectedId,
   onSelect,
   cancelAction,
+  reservationSearch,
 }: ReservationListProps) {
   return (
     <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -265,6 +270,7 @@ function ReservationCards({
               <Button
                 component={Link}
                 to={`/tvrtka/rezervacije/${reservation.id}`}
+                state={{ from: 'reservations', reservationSearch }}
                 variant="subtle"
                 mih={44}
                 aria-label={`Otvori rezervaciju #${reservation.id}`}
@@ -321,7 +327,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   function handleAccessError(error: unknown) {
     if (!(error instanceof ApiError && error.status === 403)) throw error
-    queryClient.removeQueries({ queryKey: reservationKeys.company(), type: 'inactive' })
+    removeCompanyReservations(queryClient)
     return null
   }
 
@@ -386,7 +392,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     // Invalidation alone preserves the previous data if either access check fails.
     const queryKey = reservationKeys.company()
     void queryClient.cancelQueries({ queryKey })
-    queryClient.removeQueries({ queryKey, type: 'inactive' })
+    removeCompanyReservations(queryClient)
     queryClient.setQueriesData({ queryKey, type: 'active' }, () => null)
     void queryClient.invalidateQueries({ queryKey })
     return true
@@ -826,7 +832,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         {cancellationUnavailable(selectedReservation)}
       </Text>
     ))
-  const listProps = { selectedId, onSelect: chooseReservation, cancelAction }
+  const listProps = {
+    selectedId,
+    onSelect: chooseReservation,
+    cancelAction,
+    reservationSearch: searchParams.toString(),
+  }
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())
   return (
     <Container size="xl" px={0} style={{ overflowWrap: 'anywhere' }}>
