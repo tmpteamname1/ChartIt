@@ -299,8 +299,7 @@ function UserDialog({
               )}
 
               <Text size="sm" c="dimmed">
-                Deaktivirani korisnik ne može se prijaviti; neaktivnom računu nudi se „Aktiviraj
-                račun”.
+                Deaktivirani korisnik ne može se prijaviti.
               </Text>
 
               {fieldErrors.is_active && (

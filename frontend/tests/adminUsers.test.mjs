@@ -235,6 +235,7 @@ test('Owner and employee show read-only role/company; D-02 deactivation focuses 
   const ownerRow = table.getByRole('row').filter({ hasText: 'marko@example.com' })
   await ownerRow.getByRole('button', { name: 'Uredi' }).click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByText('Deaktivirani korisnik ne može se prijaviti.', { exact: true }).waitFor()
   assert.equal(await dialog.getByLabel('Uloga').isEditable(), false)
   assert.equal(await dialog.getByLabel('Tvrtka').isEditable(), false)
   assert.equal(await dialog.getByLabel('Tvrtka').inputValue(), 'Adria Charter d.o.o.')
