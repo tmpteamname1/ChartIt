@@ -233,10 +233,26 @@ test('details show stored reservation data and pickup then return update from th
     assert((await page.getByRole('main').innerText()).includes(value), value)
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  async function checkConfirmation(message) {
+    await page.getByRole('status').getByText(message, { exact: true }).waitFor()
+    const feedback = page.locator('main :focus').filter({ hasText: message })
+    await feedback.waitFor()
+    const header = await page.getByRole('banner').boundingBox()
+    const box = await feedback.boundingBox()
+    assert(box.y >= header.y + header.height, 'The header must not cover the confirmation')
+    assert(box.y + box.height <= page.viewportSize().height)
+  }
+
   await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await checkConfirmation('Preuzimanje je evidentirano.')
   await page.getByText('Potvrđena · Plovilo preuzeto').waitFor()
-  await page.getByRole('button', { name: 'Evidentiraj povrat' }).click()
-  await page.getByRole('status').getByText('Povrat je evidentiran. Najam je završen.').waitFor()
+  await page.keyboard.press('Tab')
+  await page
+    .getByRole('button', { name: 'Evidentiraj povrat' })
+    .and(page.locator(':focus'))
+    .waitFor()
+  await page.keyboard.press('Enter')
+  await checkConfirmation('Povrat je evidentiran. Najam je završen.')
   assert((await page.getByRole('main').innerText()).includes('Završeni najam'))
   assert.match(await page.getByRole('main').innerText(), /Preuzimanje:.*2027\./)
   assert.match(await page.getByRole('main').innerText(), /Povrat:.*2027\./)
