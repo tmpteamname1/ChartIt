@@ -78,6 +78,7 @@ before(async () => {
           getBusyPeriods: (id, signal) => apiGet('/api/vessels/'+id+'/busy-periods/',signal),
           getVesselServices: (id, signal) => apiGet('/api/vessels/'+id+'/services/',signal),
           getQuote: (params, signal) => apiGet('/api/reservation-quotes/?'+new URLSearchParams(params),signal),
+          getSchedule: async () => [],
         }`
         },
       },

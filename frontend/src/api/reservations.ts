@@ -166,6 +166,9 @@ export function removeCompanyReservations(client: QueryClient) {
   for (const queryKey of [reservationKeys.company(), reservationKeys.schedule()]) {
     client.removeQueries({ queryKey, type: 'inactive' })
   }
+  // A handoff can be denied after the user has already returned to the schedule.
+  // Hide the open week too, even if the follow-up refresh fails.
+  client.setQueriesData({ queryKey: reservationKeys.schedule(), type: 'active' }, () => null)
 }
 
 // GET /api/vessels/<id>/busy-periods/
