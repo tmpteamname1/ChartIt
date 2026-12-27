@@ -16,6 +16,6 @@ export function getCompanyStatistics(from: string, to: string, signal?: AbortSig
   return apiGet<CompanyStatistics>(statisticsUrl + toQueryString({ from, to }), signal)
 }
 
-export function downloadStatisticsCsv(from: string, to: string) {
-  return apiGetCsv(statisticsUrl + 'export/' + toQueryString({ from, to }))
+export function downloadStatisticsCsv(from: string, to: string, signal?: AbortSignal) {
+  return apiGetCsv(statisticsUrl + 'export/' + toQueryString({ from, to }), signal)
 }

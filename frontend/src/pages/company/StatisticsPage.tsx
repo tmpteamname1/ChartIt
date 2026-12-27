@@ -14,7 +14,7 @@ import { useMediaQuery } from '@mantine/hooks'
 import { IconDownload } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   downloadStatisticsCsv,
@@ -116,8 +116,9 @@ function Results({ report }: { report: CompanyStatistics }) {
   )
 }
 
-async function exportCsv({ from, to }: Period) {
-  const blob = await downloadStatisticsCsv(from, to)
+async function exportCsv({ from, to, signal }: Period & { signal: AbortSignal }) {
+  const blob = await downloadStatisticsCsv(from, to, signal)
+  if (signal.aborted) return
   const link = document.createElement('a')
   link.download = `statistika-${from}-${to}.csv`
   link.href = URL.createObjectURL(blob)
@@ -137,6 +138,8 @@ function StatisticsReport({ from, to }: Period) {
   const end = useRef<HTMLButtonElement>(null)
   const [draftFrom, setDraftFrom] = useState(from)
   const [draftTo, setDraftTo] = useState(to)
+  const startDate = draftFrom || draftTo || todayInZagreb()
+  const endDate = draftTo || startDate
   const fromError = !draftFrom && 'Odaberite početni datum.'
   const toError = !draftTo ? 'Odaberite završni datum.' : periodError(draftFrom, draftTo)
   const query = useQuery({
@@ -146,6 +149,8 @@ function StatisticsReport({ from, to }: Period) {
     retry: false,
   })
   const csv = useMutation({ mutationFn: exportCsv, networkMode: 'always' })
+  const exportController = useRef<AbortController | null>(null)
+  useEffect(() => () => exportController.current?.abort(), [from, to])
   const report = query.data
   const empty = report && !report.reservation_count && !report.occupancy_percent
 
@@ -169,8 +174,8 @@ function StatisticsReport({ from, to }: Period) {
           clearable={false}
           ref={start}
           value={draftFrom || null}
-          defaultDate={draftFrom || draftTo || undefined}
-          getDayProps={(date) => ({ 'data-autofocus': date === draftFrom || undefined })}
+          defaultDate={startDate}
+          getDayProps={(date) => ({ 'data-autofocus': date === startDate || undefined })}
           onChange={(value) => {
             if (!value) return
             setDraftFrom(value)
@@ -183,8 +188,8 @@ function StatisticsReport({ from, to }: Period) {
           clearable={false}
           ref={end}
           value={draftTo || null}
-          defaultDate={draftTo || draftFrom || undefined}
-          getDayProps={(date) => ({ 'data-autofocus': date === draftTo || undefined })}
+          defaultDate={endDate}
+          getDayProps={(date) => ({ 'data-autofocus': date === endDate || undefined })}
           onChange={(value) => {
             if (!value) return
             setDraftTo(value)
@@ -199,7 +204,10 @@ function StatisticsReport({ from, to }: Period) {
           leftSection={<IconDownload size={18} aria-hidden />}
           disabled={!report || empty || query.isError || query.isPaused}
           loading={csv.isPending}
-          onClick={() => csv.mutate({ from, to })}
+          onClick={() => {
+            exportController.current = new AbortController()
+            csv.mutate({ from, to, signal: exportController.current.signal })
+          }}
         >
           Izvezi CSV
         </Button>

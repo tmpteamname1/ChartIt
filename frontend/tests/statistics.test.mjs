@@ -134,6 +134,7 @@ test('both endpoints use the applied period and failed exports never download an
       if (requests.length === 1) return send({ detail: 'Zabranjeno', code: 'forbidden' }, 403)
       if (requests.length === 2)
         return route.fulfill({ contentType: 'text/html', body: '<html></html>' })
+      if (requests.length === 3) return route.fulfill({ contentType: 'text/csv', body: '' })
       return api[exportApi](send, params, route)
     },
   })
@@ -153,7 +154,7 @@ test('both endpoints use the applied period and failed exports never download an
   await selectJuneDay(page, 'Od', 10)
   const download = button(page, 'Izvezi CSV')
   const error = page.getByText(/Preuzimanje nije uspjelo/)
-  for (let i = 1; i <= 2; i++) {
+  for (let i = 1; i <= 3; i++) {
     await download.click()
     await t.waitFor(() => assert.equal(requests.length, i))
     await error.waitFor()
@@ -163,7 +164,31 @@ test('both endpoints use the applied period and failed exports never download an
   assert.equal((await done).suggestedFilename(), 'statistika-2027-06-03-2027-06-25.csv')
   await error.waitFor({ state: 'hidden' })
   assert.equal(downloads.length, 1)
-  assert.deepEqual(requests, Array(3).fill(['GET', 'text/csv', query]))
+  assert.deepEqual(requests, Array(4).fill(['GET', 'text/csv', query]))
+})
+
+test('applying a new period or leaving statistics cancels a pending export', async (t) => {
+  const page = await setup(t, { ...session(), [exportApi]: () => {} })
+  await page.goto(path)
+  const downloads = []
+  page.on('download', (file) => downloads.push(file))
+  async function startExport() {
+    const pending = page.waitForRequest((req) => new URL(req.url()).pathname === exportApi)
+    await button(page, 'Izvezi CSV').click()
+    return pending
+  }
+  const first = await startExport()
+  await selectJuneDay(page, 'Od', 10, 20)
+  assert.equal(first.failure(), null)
+  const cancelled = page.waitForEvent('requestfailed', (req) => req === first)
+  await button(page, 'Prikaži razdoblje').click()
+  assert.equal((await cancelled).failure().errorText, 'net::ERR_ABORTED')
+  await page.waitForURL(path + '?from=2027-06-10&to=2027-06-20')
+  const second = await startExport()
+  const left = page.waitForEvent('requestfailed', (req) => req === second)
+  await page.getByRole('link', { name: 'Pretraga', exact: true }).click()
+  assert.equal((await left).failure().errorText, 'net::ERR_ABORTED')
+  assert.equal(downloads.length, 0)
 })
 
 test('a nonexistent date in a saved link cannot silently export the current month', async (t) => {
@@ -179,6 +204,9 @@ test('a nonexistent date in a saved link cannot silently export the current mont
   await apply.press('Enter')
   await end.and(page.locator(':focus')).waitFor()
   await end.press('Enter')
+  await button(page, /^1 veljače 2027/)
+    .and(page.locator(':focus'))
+    .waitFor()
   await button(page, '28 veljače 2027').click()
   await apply.click()
   await page.waitForURL(path + '?from=2027-02-01&to=2027-02-28')
@@ -193,8 +221,23 @@ test('incomplete links require confirmation before loading or exporting a correc
   await page.getByText(/Odaberite završni datum/).waitFor()
   assert(await download.isDisabled())
 
+  await dateField(page, 'Od').press('Enter')
+  await button(page, /^5 lipnja 2027/)
+    .and(page.locator(':focus'))
+    .waitFor()
+  await button(page, /^12 lipnja 2027/).press('Enter')
+  await button(page, /^12 lipnja 2027/)
+    .and(page.locator(':focus'))
+    .waitFor()
+  assert.equal(await dateField(page, 'Do').getAttribute('aria-expanded'), 'true')
+
   await page.goto(path + '?to=2027-06-20')
   await page.getByText(/Odaberite početni datum/).waitFor()
+  await dateField(page, 'Od').press('Enter')
+  await button(page, /^20 lipnja 2027/)
+    .and(page.locator(':focus'))
+    .waitFor()
+  await page.keyboard.press('Escape')
   await selectJuneDay(page, 'Od', 10)
   assert(await download.isDisabled())
   assert.equal(await page.getByRole('table').count(), 0)

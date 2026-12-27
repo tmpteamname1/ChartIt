@@ -38,8 +38,8 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
   return response.json() as Promise<T>
 }
 
-export async function apiGetCsv(path: string): Promise<Blob> {
-  const response = await request('GET', path, { headers: { Accept: 'text/csv' } })
+export async function apiGetCsv(path: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await request('GET', path, { signal, headers: { Accept: 'text/csv' } })
   const blob = await response.blob()
   if (blob.type.split(';')[0].trim() !== 'text/csv' || !blob.size) {
     throw new ApiError(response.status, 'Neispravan CSV odgovor.')
