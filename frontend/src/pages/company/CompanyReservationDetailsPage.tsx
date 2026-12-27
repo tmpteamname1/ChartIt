@@ -209,11 +209,13 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
     retry: false,
     onSuccess: (updated, variables) => {
       if (!isSameUser()) return
-      client.setQueryData<CompanyReservation | null>(detailKey, updated)
-      setFeedback({
-        color: 'teal',
-        message: SUCCESS_MESSAGES[variables.kind],
-      })
+      // A refresh may have hidden the details or already advanced the rental.
+      // A late POST must not undo either change. Still recheck access with a GET.
+      const current = client.getQueryData<CompanyReservation | null>(detailKey)
+      if (current && canRecord(current, variables.kind)) {
+        client.setQueryData(detailKey, updated)
+        setFeedback({ color: 'teal', message: SUCCESS_MESSAGES[variables.kind] })
+      }
       invalidateBooking(client, updated.vessel.id)
     },
     onError: async (error, variables) => {

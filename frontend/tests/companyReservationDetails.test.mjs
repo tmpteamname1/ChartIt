@@ -90,7 +90,7 @@ async function setup(t, options = {}) {
   let pickupReply = options.pickupReply
   let userId = 81
   let listStatus = 200
-  let pickupGate
+  let handoffGate
   let posts = { pickup: 0, return: 0 }
 
   page.on('pageerror', (error) => errors.push(error.message))
@@ -134,7 +134,7 @@ async function setup(t, options = {}) {
     if (path === '/api/company/reservation-vessels/') return send([], listStatus)
     if (path === pickupPath && route.request().method() === 'POST') {
       posts.pickup++
-      await pickupGate
+      await handoffGate
       if (pickupReply) {
         detailStatus = options.statusAfterReply ?? detailStatus
         const { body, status, saved } = pickupReply
@@ -168,6 +168,7 @@ async function setup(t, options = {}) {
     }
     if (path === returnPath && route.request().method() === 'POST') {
       posts.return++
+      await handoffGate
       booking = reservation({
         status: 'COMPLETED',
         picked_up_at: booking.picked_up_at ?? '2027-06-12T07:03:00Z',
@@ -193,9 +194,9 @@ async function setup(t, options = {}) {
     setUser(value) {
       userId = value
     },
-    holdPickup() {
+    holdHandoff() {
       const { promise, resolve } = Promise.withResolvers()
-      pickupGate = promise
+      handoffGate = promise
       return resolve
     },
     async refresh() {
@@ -341,6 +342,48 @@ for (const status of [403, 404]) {
     assert.equal(await page.getByText('Eva Test').count(), 0)
   })
 
+  for (const kind of ['pickup', 'return']) {
+    test(`a late ${kind} cannot restore details hidden by ${status}`, async (t) => {
+      const booking = reservation({
+        picked_up_at: kind === 'return' ? '2027-06-12T07:03:00Z' : null,
+      })
+      const app = await setup(t, { booking })
+      const { page } = app
+      await page.goto(detailPath)
+      const release = app.holdHandoff()
+      const sent = page.waitForRequest(origin + apiPath + kind + '/')
+      await page.getByRole('button', { name: /^Evidentiraj/ }).click()
+      await sent
+      app.setDetailStatus(status)
+      await app.refresh()
+      const unavailable = page.getByRole('alert').getByText('Traženi podaci nisu dostupni.')
+      await unavailable.waitFor()
+
+      app.setDetailStatus(500)
+      const refresh = page.waitForResponse(origin + apiPath)
+      release()
+      assert.equal((await refresh).status(), 500)
+      await page.waitForLoadState('networkidle')
+      assert(await unavailable.isVisible())
+      assert.doesNotMatch(
+        await page.getByRole('main').innerText(),
+        /Eva Test|eva@example.com|329,95/,
+      )
+      assert.equal(await page.getByRole('button', { name: /^Evidentiraj/ }).count(), 0)
+
+      app.setDetailStatus(200)
+      await app.refresh()
+      await page.getByText('Eva Test').waitFor()
+      await page
+        .getByText(kind === 'pickup' ? 'Potvrđena · Plovilo preuzeto' : 'Završeni najam', {
+          exact: true,
+        })
+        .first()
+        .waitFor()
+      assert.equal(app.posts[kind], 1)
+    })
+  }
+
   test(`a pickup denied with ${status} hides details even if the refresh fails`, async (t) => {
     const app = await setup(t, {
       pickupReply: {
@@ -356,6 +399,31 @@ for (const status of [403, 404]) {
     assert.equal(await page.getByText('Eva Test').count(), 0)
   })
 }
+
+test('a late pickup does not overwrite a return already seen during refresh', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  await page.goto(detailPath)
+  const release = app.holdHandoff()
+  const sent = page.waitForRequest(origin + pickupPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await sent
+  app.setBooking(
+    reservation({
+      status: 'COMPLETED',
+      picked_up_at: '2027-06-12T07:03:00Z',
+      returned_at: '2027-06-15T14:05:00Z',
+    }),
+  )
+  await app.refresh()
+  const returned = page.getByText(/^Povrat: .*2027/)
+  await returned.waitFor()
+  app.setDetailStatus(500)
+  release()
+  await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  assert(await returned.isVisible())
+  assert.equal(await page.getByRole('button', { name: /^Evidentiraj/ }).count(), 0)
+})
 
 test('a paused refresh explains the lost connection and disables the action', async (t) => {
   const app = await setup(t)
@@ -401,7 +469,7 @@ for (const [name, reply] of [
     const app = await setup(t, { pickupReply: reply })
     const { page } = app
     await page.goto(detailPath)
-    const release = app.holdPickup()
+    const release = app.holdHandoff()
     await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
     await page.waitForFunction(() => document.querySelector('[data-loading]'))
     app.setUser(82)
