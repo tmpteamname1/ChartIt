@@ -1,8 +1,9 @@
 from datetime import date
+from functools import partial
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -257,8 +258,11 @@ class Photo(models.Model):
 
 
 @receiver(post_delete, sender=Photo)
-def delete_photo_files(sender, instance, **kwargs):
+def delete_photo_files(sender, instance, using, **kwargs):
     # Signal radi i kod kaskadnog brisanja plovila, kad se delete() fotografije ne poziva.
+    # Datoteke se brišu tek nakon potvrde transakcije: povrat vraća redak, ali ne i datoteke.
     for field in (instance.image, instance.thumbnail):
         if field:
-            field.delete(save=False)
+            transaction.on_commit(
+                partial(field.storage.delete, field.name), using=using, robust=True
+            )

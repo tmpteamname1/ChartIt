@@ -392,6 +392,10 @@ class CompanyServiceViewSet(
     filter_backends = []
 
 
+# Najveća vrijednost stupca Photo.sort_order (PostgreSQL smallint).
+MAX_SORT_ORDER = 32767
+
+
 def _own_vessels(request):
     # Bez filtra is_active: fotografije se uređuju i za neaktivno plovilo.
     # Plovilo druge tvrtke ne postoji u ovom querysetu, pa daje 404 (ADR-02).
@@ -450,10 +454,16 @@ class VesselPhotoUploadView(_CompanyPhotoView):
                         {'image': [f'Plovilo može imati najviše {MAX_PHOTOS} fotografija.']}
                     )
                 last = vessel.photos.aggregate(last=Max('sort_order'))['last']
+                position = 0 if last is None else last + 1
+                if last == MAX_SORT_ORDER:
+                    # Stupac ne prima veći broj (npr. unos u adminu), pa preslagujemo na 0..n-1.
+                    photos = list(vessel.photos.all())
+                    _compact(photos)
+                    position = len(photos)
                 photo = Photo(
                     vessel=vessel,
                     image=body.validated_data['image'],
-                    sort_order=0 if last is None else last + 1,
+                    sort_order=position,
                 )
                 photo.save()  # zapisuje original i minijaturu u storage, pa INSERT
         except Exception:
@@ -498,6 +508,7 @@ class VesselPhotoOrderView(_CompanyPhotoView):
         },
     )
     def put(self, request, id):
+        get_object_or_404(_own_vessels(request), pk=id)  # 404 prije validacije
         body = PhotoOrderSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         ids = body.validated_data['ids']

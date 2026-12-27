@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from PIL import Image
@@ -159,7 +159,8 @@ class VesselPhotoApiTests(TestCase):
         photo = self.add_photo()
         image_name, thumbnail_name = photo.image.name, photo.thumbnail.name
         storage = photo.image.storage
-        response = self.client.delete(f'{self.base}{photo.id}/')
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(f'{self.base}{photo.id}/')
         self.assertEqual(response.status_code, 204)
         self.assertFalse(Photo.objects.filter(pk=photo.pk).exists())
         self.assertFalse(storage.exists(image_name))
@@ -268,3 +269,40 @@ class VesselPhotoApiTests(TestCase):
         schemas = self.client.get('/api/schema/?format=json').json()['components']['schemas']
         self.assertEqual(schemas['CompanyPhotoUpload']['properties']['image']['format'], 'binary')
         self.assertEqual(schemas['CompanyPhoto']['properties']['image']['format'], 'uri')
+
+    def test_rolled_back_delete_keeps_row_and_files(self):
+        first = self.add_photo(order=0)
+        self.add_photo(order=1)
+        before = self.stored_files()
+
+        with (
+            patch('fleet.views._compact', side_effect=OperationalError('simulirani pad')),
+            self.captureOnCommitCallbacks(execute=True),
+            self.assertRaises(OperationalError),
+        ):
+            self.client.delete(f'{self.base}{first.id}/')
+
+        self.assertTrue(Photo.objects.filter(pk=first.pk).exists())
+        self.assertEqual(self.stored_files(), before)
+
+    def test_upload_after_largest_sort_order(self):
+        low = self.add_photo(order=5)
+        high = self.add_photo(order=32767)
+
+        response = self.upload()
+
+        self.assertEqual(response.status_code, 201)
+        public = self.client.get(f'/api/vessels/{self.vessel.id}/').json()
+        self.assertEqual(
+            [p['id'] for p in public['photos']], [low.id, high.id, response.json()['id']]
+        )
+
+    def test_reorder_on_foreign_or_missing_vessel_is_404_even_with_invalid_body(self):
+        for vessel_id in (self.other_vessel.id, 999999):
+            with self.subTest(vessel_id=vessel_id):
+                response = self.client.put(
+                    f'/api/company/vessels/{vessel_id}/photos/order/',
+                    {},
+                    content_type='application/json',
+                )
+                self.assertEqual(response.status_code, 404)
