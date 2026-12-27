@@ -79,6 +79,8 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 
 | Alat | Inačica ili model | Koristio/la | Glavna svrha |
 | --- | --- | --- | --- |
+| OpenAI Codex | GPT-6 | Rušev | Provjera ispravka prema Nikolićevu pregledu PR-a #261, dodatni test ponovnog spremanja nakon prekida veze i rješavanje sukoba s granom `main` (#215). |
+| Google Antigravity | Gemini 4 Neon | Rušev | Izrada i provjera ekrana izmjene i deaktivacije plovila (#215), regresijski testovi i priprema pull requesta. Nakon Nikolićeva pregleda PR-a #261 dodano je usklađivanje osnove PATCH-a sa svježim GET-om za polja iz prethodnog neizvjesnog spremanja, odbijanje potvrde kad dohvat ne uspije te regresijski test. |
 | OpenAI Codex | GPT-6 | Rušev | Dorada teksta u dijalogu uređivanja korisnika prema Svenovu pregledu PR-a #268, ispravak gubitka filtara, dopuna regresijskih testova i provjera prikaza na računalu i mobitelu (#233). |
 | Google Antigravity | Gemini 4 Neon | Rušev | Izrada i provjera ekrana korisnika u administraciji (UC-17), regresijskih testova, snimki zaslona i opisa pull requesta (#233). |
 | OpenAI Codex | GPT-6 | Rušev | Dorada pretrage vlasnika, filtara popisa i potvrde spremanja tvrtke prema Svenovu pregledu PR-a #267 te regresijski testovi (#232). |
