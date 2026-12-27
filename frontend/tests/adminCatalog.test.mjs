@@ -65,7 +65,7 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
   let nextId = 3
   let publicCategoryFetches = 0
   let publicVesselsFetches = 0
-  let releasePost
+  const pendingPost = Promise.withResolvers()
   let postCount = 0
   let patchCount = 0
   let deleteAttempt = 0
@@ -95,9 +95,7 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
           400,
         )
       }
-      await new Promise((resolve) => {
-        releasePost = resolve
-      })
+      await pendingPost.promise
       const created = { id: nextId++, name: body.name, vessel_count: 0 }
       categories = [...categories, created]
       return send(created, 201)
@@ -183,9 +181,10 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
   const savingBtn = btn(page, 'Dodavanje…')
   await savingBtn.waitFor()
   assert.equal(await savingBtn.isDisabled(), true)
+  await t.waitFor(() => assert.equal(postCount, 2))
   await savingBtn.click({ force: true })
   assert.equal(postCount, 2)
-  releasePost()
+  pendingPost.resolve()
 
   await page.getByRole('status').filter({ hasText: 'Kategorija „Gumenjak” je dodana.' }).waitFor()
   await page.locator('[role="status"]:focus').waitFor()
