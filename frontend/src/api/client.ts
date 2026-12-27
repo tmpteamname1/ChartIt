@@ -38,6 +38,15 @@ export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> 
   return response.json() as Promise<T>
 }
 
+export async function apiGetCsv(path: string): Promise<Blob> {
+  const response = await request('GET', path, { headers: { Accept: 'text/csv' } })
+  const blob = await response.blob()
+  if (blob.type.split(';')[0].trim() !== 'text/csv' || !blob.size) {
+    throw new ApiError(response.status, 'Neispravan CSV odgovor.')
+  }
+  return blob
+}
+
 // Write helpers return undefined for an empty response (204 No Content).
 export function apiPost<T>(path: string, data?: unknown): Promise<T> {
   return sendJson<T>('POST', path, data)

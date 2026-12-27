@@ -18,6 +18,14 @@
   overflow-x: auto;
 }
 
+.filters [data-dates-input][aria-expanded='true']:not([aria-invalid='true']) {
+  --input-bd: var(--input-bd-focus);
+}
+
+.filters [data-dates-input][aria-expanded='false']:focus:not(:focus-visible) {
+  --input-bd: inherit;
+}
+
 .filters button[aria-haspopup]:focus-visible,
 .tableFrame:focus-visible {
   outline: 2px solid var(--mantine-color-blue-7);

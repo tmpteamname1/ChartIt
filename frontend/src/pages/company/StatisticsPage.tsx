@@ -125,6 +125,11 @@ async function exportCsv({ from, to }: Period) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
+function openCalendar(field: HTMLButtonElement | null) {
+  field?.focus()
+  if (field && field.getAttribute('aria-expanded') !== 'true') field.click()
+}
+
 function StatisticsReport({ from, to }: Period) {
   const [, setParams] = useSearchParams()
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
@@ -136,7 +141,7 @@ function StatisticsReport({ from, to }: Period) {
   const toError = !draftTo ? 'Odaberite završni datum.' : periodError(draftFrom, draftTo)
   const query = useQuery({
     queryKey: ['companyStatistics', from, to],
-    queryFn: () => getCompanyStatistics(from, to),
+    queryFn: ({ signal }) => getCompanyStatistics(from, to, signal),
     enabled: Boolean(from && to) && !periodError(from, to),
     retry: false,
   })
@@ -165,7 +170,12 @@ function StatisticsReport({ from, to }: Period) {
           ref={start}
           value={draftFrom || null}
           defaultDate={draftFrom || draftTo || undefined}
-          onChange={(value) => value && setDraftFrom(value)}
+          getDayProps={(date) => ({ 'data-autofocus': date === draftFrom || undefined })}
+          onChange={(value) => {
+            if (!value) return
+            setDraftFrom(value)
+            openCalendar(end.current)
+          }}
           error={fromError}
         />
         <DatePickerInput
@@ -174,7 +184,12 @@ function StatisticsReport({ from, to }: Period) {
           ref={end}
           value={draftTo || null}
           defaultDate={draftTo || draftFrom || undefined}
-          onChange={(value) => value && setDraftTo(value)}
+          getDayProps={(date) => ({ 'data-autofocus': date === draftTo || undefined })}
+          onChange={(value) => {
+            if (!value) return
+            setDraftTo(value)
+            end.current?.focus()
+          }}
           error={toError}
         />
         <Button type="submit">Prikaži razdoblje</Button>
@@ -215,7 +230,7 @@ function StatisticsReport({ from, to }: Period) {
               Nema podataka za odabrano razdoblje.
             </Text>
             <Text c="dimmed">Odaberite drugo razdoblje za prikaz statistike.</Text>
-            <Button variant="light" onClick={() => start.current?.focus()}>
+            <Button variant="light" onClick={() => openCalendar(start.current)}>
               Promijeni razdoblje
             </Button>
           </Stack>

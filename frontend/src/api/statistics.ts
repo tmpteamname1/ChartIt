@@ -1,4 +1,4 @@
-import { mockStatistics, mockStatisticsCsv } from './mocks/statistics'
+import { apiGet, apiGetCsv, toQueryString } from './client'
 
 export interface CompanyStatistics {
   from: string
@@ -10,11 +10,12 @@ export interface CompanyStatistics {
   categories: { name: string; count: number }[]
 }
 
-// GET /api/company/statistics/ and /api/company/statistics/export/ (pending #225).
-export async function getCompanyStatistics(from: string, to: string): Promise<CompanyStatistics> {
-  return mockStatistics(from, to)
+const statisticsUrl = '/api/company/statistics/'
+
+export function getCompanyStatistics(from: string, to: string, signal?: AbortSignal) {
+  return apiGet<CompanyStatistics>(statisticsUrl + toQueryString({ from, to }), signal)
 }
 
-export async function downloadStatisticsCsv(from: string, to: string): Promise<Blob> {
-  return mockStatisticsCsv(from, to)
+export function downloadStatisticsCsv(from: string, to: string) {
+  return apiGetCsv(statisticsUrl + 'export/' + toQueryString({ from, to }))
 }
