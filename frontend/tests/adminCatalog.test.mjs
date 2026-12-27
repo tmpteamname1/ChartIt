@@ -22,16 +22,12 @@ const btn = (scope, name) => scope.getByRole('button', { name, exact: true })
 
 test('Categories: U-01, G-02 retry, 403 hides data, and empty state', async (t) => {
   let allowSuccess = false
-  let releaseFirst
+  const { promise: firstResponse, resolve: releaseFirst } = Promise.withResolvers()
   const page = await setup(t, {
     ...adminMe,
     [categoriesApi]: async (send) => {
       if (!allowSuccess) {
-        if (!releaseFirst) {
-          await new Promise((resolve) => {
-            releaseFirst = resolve
-          })
-        }
+        await firstResponse
         return send({ code: 'error', detail: 'Greška', errors: null }, 500)
       }
       return send([])
