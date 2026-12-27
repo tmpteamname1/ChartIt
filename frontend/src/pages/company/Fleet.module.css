@@ -11,6 +11,46 @@
   min-height: 44px;
 }
 
+.actionCell {
+  width: 11.5rem;
+}
+
+.tableActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--mantine-spacing-xs);
+}
+
+.tableActions :is(a, button) {
+  padding-inline: var(--mantine-spacing-xs);
+}
+
+.cardActions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+}
+
+.dialogTitle {
+  font-size: var(--mantine-font-size-lg);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 36em) {
+  .cardActions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+@media (min-width: 75em) {
+  .actionCell {
+    width: 18rem;
+  }
+}
+
 .form {
   --mantine-color-error: var(--mantine-color-red-9);
 }

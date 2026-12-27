@@ -4,39 +4,68 @@ import { useLocation, useNavigate } from 'react-router'
 import styles from './Fleet.module.css'
 import FleetPage from './FleetPage'
 
+export interface FleetNotice {
+  title: string
+  body: string
+}
+
+interface FleetLocationState {
+  fleetNotice?: FleetNotice
+  createdVesselName?: string
+}
+
+function readLocationNotice(state: unknown): FleetNotice | null {
+  const data = state as FleetLocationState | null
+  if (data?.fleetNotice) return data.fleetNotice
+  if (data?.createdVesselName) {
+    return { title: 'Plovilo je dodano u flotu.', body: data.createdVesselName }
+  }
+  return null
+}
+
 function FleetRoute() {
   const { state, pathname, search, hash } = useLocation()
   const navigate = useNavigate()
-  const successName = (state as { createdVesselName?: string } | null)?.createdVesselName
-  const [createdVesselName, setCreatedVesselName] = useState(successName)
+  const [notice, setNotice] = useState<FleetNotice | null>(() => readLocationNotice(state))
+  const [lastState, setLastState] = useState<unknown>(state)
   const confirmationRef = useRef<HTMLDivElement>(null)
 
+  if (state !== lastState) {
+    setLastState(state)
+    const incoming = readLocationNotice(state)
+    if (incoming) setNotice(incoming)
+  }
+
   useEffect(() => {
-    if (!successName) return
+    if (!readLocationNotice(state)) return
+    void navigate({ pathname, search, hash }, { replace: true, state: null })
+  }, [hash, navigate, pathname, search, state])
+
+  useEffect(() => {
+    if (!notice) return
     window.scrollTo({ top: 0 })
     confirmationRef.current?.focus({ preventScroll: true })
-    void navigate({ pathname, search, hash }, { replace: true, state: null })
-  }, [hash, navigate, pathname, search, successName])
+  }, [notice])
 
   return (
     <Stack>
-      {createdVesselName && (
+      {notice && (
         <Alert
           ref={confirmationRef}
           tabIndex={-1}
           color="green"
           classNames={{ label: styles.success, closeButton: styles.closeButton }}
           role="status"
-          title="Plovilo je dodano u flotu."
+          title={notice.title}
           withCloseButton
           closeButtonLabel="Zatvori potvrdu"
-          onClose={() => setCreatedVesselName(undefined)}
+          onClose={() => setNotice(null)}
           style={{ overflowWrap: 'anywhere' }}
         >
-          {createdVesselName}
+          {notice.body}
         </Alert>
       )}
-      <FleetPage />
+      <FleetPage onNotice={setNotice} />
     </Stack>
   )
 }
