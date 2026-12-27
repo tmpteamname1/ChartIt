@@ -1,7 +1,7 @@
 // Platform administration API for ADMINISTRATOR (#228–#231): companies and owner assignment
 // (#228), user accounts (#229), categories and ports (#230).
 // Users, categories and ports call the merged backend endpoints; companies use an in-memory mock
-// until #228 is merged (so #235 only needs to swap those seven calls and delete mocks/platform.ts).
+// until #228 is merged. Switch the company calls and owner lookup together in #235.
 // client.ts already provides apiPatch and apiDelete (#214). DecimalField values stay strings.
 
 import type { Role } from '../auth/roles'
@@ -180,18 +180,24 @@ export function updateCompany(id: number, data: CompanyUpdate): Promise<Platform
   return platformCompanyMock.update(id, data)
 }
 
-// Looks up an active user account by exact email for owner assignment (#228 / #232).
-// Mocked until #228 is merged so owner search works against the exact same mock accounts.
-export function findOwnerCandidate(
+// #229 searches by substring, so an exact email may appear on a later page.
+export async function findOwnerCandidate(
   email: string,
   signal?: AbortSignal,
 ): Promise<PlatformUser | null> {
-  // Real call after #228 / #235:
-  // const normalized = email.trim().toLowerCase()
-  // return getPlatformUsers({ search: normalized, is_active: true }, signal).then(
-  //   (page) => page.results.find((user) => user.email.toLowerCase() === normalized) ?? null,
-  // )
-  return platformCompanyMock.findOwnerCandidate(email, signal)
+  const search = email.trim().toLowerCase()
+  if (!search) return null
+  // Use getPlatformUsers in #235 once owner assignment uses the same accounts.
+  const listCandidates = platformCompanyMock.listOwnerCandidates
+  for (let page = 1; ; page++) {
+    const { results, next } = await listCandidates(
+      { search, is_active: true, page, page_size: 100 },
+      signal,
+    )
+    const match = results.find((user) => user.is_active && user.email.toLowerCase() === search)
+    if (match) return match
+    if (!next) return null
+  }
 }
 
 // POST /api/platform/companies/<id>/owner/ (200, #228) with { email, replace }.

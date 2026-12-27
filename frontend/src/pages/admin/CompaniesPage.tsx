@@ -98,26 +98,23 @@ function CompaniesPage() {
     next: { search?: string; is_active?: string; page?: number },
     replace = false,
   ) {
-    const prev = new URLSearchParams(window.location.search)
-    const updated = new URLSearchParams()
-    const prevSearch = prev.get('search') ?? ''
-    const prevStatus = prev.get('is_active')
-    const nextSearch = next.search !== undefined ? next.search : prevSearch
-    const nextStatus =
-      next.is_active !== undefined
-        ? next.is_active
-        : prevStatus === 'true' || prevStatus === 'false'
-          ? prevStatus
-          : ''
-    const nextPage = next.page !== undefined ? next.page : 1
-    if (nextSearch) updated.set('search', nextSearch)
-    if (nextStatus === 'true' || nextStatus === 'false') updated.set('is_active', nextStatus)
-    if (nextPage > 1) updated.set('page', String(nextPage))
-    setParams(updated, { replace })
+    setParams(
+      (prev) => {
+        const updated = new URLSearchParams()
+        const search = next.search ?? prev.get('search')
+        const status = next.is_active ?? prev.get('is_active')
+        if (search) updated.set('search', search)
+        if (status === 'true' || status === 'false') updated.set('is_active', status)
+        if (next.page && next.page > 1) updated.set('page', String(next.page))
+        return updated
+      },
+      // A second filter change can arrive before a deferred navigation renders.
+      { replace, flushSync: true },
+    )
   }
 
   function clearFilters() {
-    setParams({}, { replace: false })
+    setParams({}, { flushSync: true })
   }
 
   if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {

@@ -730,17 +730,17 @@ function StatusSection({
 
 function CompanyFormContent({
   company,
-  initialNotice,
   isBackgroundPaused,
   refreshError,
 }: {
   company: PlatformCompanyDetail | null
-  initialNotice: string | null
   isBackgroundPaused: boolean
   refreshError: ReactNode
 }) {
   const isEdit = company !== null
   const navigate = useNavigate()
+  const { pathname, search, hash, state } = useLocation()
+  const initialNotice = isEdit ? (state as LocationState)?.notice : null
   const queryClient = useQueryClient()
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
@@ -757,6 +757,11 @@ function CompanyFormContent({
   )
   const [errorSeq, setErrorSeq] = useState(0)
   const [noticeSeq, setNoticeSeq] = useState(initialNotice ? 1 : 0)
+
+  // Keep the confirmation in this form, but consume it from the history entry.
+  useEffect(() => {
+    if (initialNotice) void navigate({ pathname, search, hash }, { replace: true, state: null })
+  }, [initialNotice, navigate, pathname, search, hash])
 
   const values: CompanyInput = {
     name: draft.name ?? company?.name ?? '',
@@ -1065,8 +1070,6 @@ function CompanyFormContent({
 
 function CompanyFormPage() {
   const { id } = useParams()
-  const location = useLocation()
-  const flashNotice = (location.state as LocationState)?.notice ?? null
 
   const isEdit = id !== undefined
   const validId = isEdit && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))
@@ -1106,7 +1109,6 @@ function CompanyFormPage() {
         <CompanyFormContent
           key="new"
           company={null}
-          initialNotice={null}
           isBackgroundPaused={false}
           refreshError={null}
         />
@@ -1182,7 +1184,6 @@ function CompanyFormPage() {
       <CompanyFormContent
         key={companyQuery.data.id}
         company={companyQuery.data}
-        initialNotice={flashNotice}
         isBackgroundPaused={companyQuery.isPaused}
         refreshError={refreshError}
       />

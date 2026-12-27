@@ -50,6 +50,7 @@ before(async () => {
         load(id) {
           if (!id.replaceAll('\\', '/').endsWith('/src/api/mocks/platform.ts')) return
           return `import { apiGet, apiPatch, apiPost, toQueryString } from '../client'
+import { getPlatformUsers } from '../platform'
 export const platformCompanyMock = {
   list: (params = {}, signal) => apiGet('/api/platform/companies/' + toQueryString({
     ...params,
@@ -59,11 +60,7 @@ export const platformCompanyMock = {
   get: (id, signal) => apiGet('/api/platform/companies/' + id + '/', signal),
   create: (data) => apiPost('/api/platform/companies/', data),
   update: (id, data) => apiPatch('/api/platform/companies/' + id + '/', data),
-  findOwnerCandidate: async (email, signal) => {
-    const normalized = email.trim().toLowerCase()
-    const res = await apiGet('/api/platform/users/' + toQueryString({ search: normalized, is_active: true }), signal)
-    return res.results.find((u) => u.email.toLowerCase() === normalized) ?? null
-  },
+  listOwnerCandidates: (params, signal) => getPlatformUsers(params, signal),
   assignOwner: (id, email, replace = false) => apiPost('/api/platform/companies/' + id + '/owner/', { email, replace }),
   deactivate: (id) => apiPost('/api/platform/companies/' + id + '/deactivate/'),
   activate: (id) => apiPost('/api/platform/companies/' + id + '/activate/'),
@@ -160,6 +157,17 @@ test('Mock list supports pagination, search by name and OIB, status filter, URL 
     () => document.querySelectorAll('table[aria-label="Tvrtke"] tbody tr').length === 3,
   )
   assert.equal(await rows.count(), 3)
+
+  // Changing either filter keeps the other one, including when clearing search.
+  await searchInput.fill('adri')
+  await page.waitForURL('/administracija/tvrtke?search=adri&is_active=false')
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Aktivne', exact: true }).click()
+  await searchInput.fill('adria')
+  await page.waitForURL('/administracija/tvrtke?search=adria&is_active=true')
+  await table.getByText('Adria Charter d.o.o.').waitFor()
+  await page.getByRole('button', { name: 'Poništi pretragu' }).click()
+  await page.waitForURL('/administracija/tvrtke?is_active=true')
 
   // Empty filtered result + Ukloni filtre.
   await searchInput.fill('nepostojeca-tvrtka-xyz')
@@ -327,6 +335,71 @@ test('Responsive layout fits long company names from 320 px to 1280 px without h
       `form overflow at ${width}`,
     )
   }
+})
+
+const savedCompany = {
+  id: 8,
+  name: 'Zadar Nautika',
+  oib: oibWithCheckDigit('3000000008'),
+  address: 'Riva 8, Zadar',
+  email: 'info@zadar.example',
+  phone: '+38523000008',
+  is_active: true,
+  owner: null,
+  future_confirmed_count: 0,
+}
+
+test('Company creation announces success once, even after reloading the edit page', async (t) => {
+  const page = await openPage(t, httpAssets, {
+    '/api/platform/companies/': (send) => send(savedCompany, 201),
+    '/api/platform/companies/8/': (send) => send(savedCompany),
+  })
+  await page.goto('/administracija/tvrtke/nova')
+  for (const field of ['name', 'oib', 'address', 'email', 'phone']) {
+    await page.locator(`input[name="${field}"]`).fill(savedCompany[field])
+  }
+  await page.getByRole('button', { name: 'Spremi tvrtku' }).click()
+  await page.waitForURL('/administracija/tvrtke/8')
+  const notice = page.getByRole('status').filter({ hasText: 'Tvrtka je spremljena.' })
+  await notice.and(page.locator(':focus')).waitFor()
+  await page.reload()
+  await page.getByRole('heading', { name: savedCompany.name }).waitFor()
+  assert.equal(await notice.count(), 0)
+})
+
+test('Owner lookup skips partial matches and finds the exact email on the next page', async (t) => {
+  const pages = []
+  const owner = {
+    id: 42,
+    first_name: 'Ana',
+    last_name: 'Anić',
+    email: 'Ana@example.com',
+    role: 'KORISNIK',
+    company: null,
+    is_active: true,
+  }
+  const page = await openPage(t, httpAssets, {
+    '/api/platform/companies/8/': (send) => send(savedCompany),
+    '/api/platform/users/': (send, params) => {
+      const current = Number(params.get('page') ?? 1)
+      pages.push([params.get('search'), params.get('is_active'), current])
+      const partial = { ...owner, id: 41, email: 'ivana@example.com' }
+      return send({
+        count: 2,
+        next: current === 1 ? '/api/platform/users/?page=2' : null,
+        previous: current === 1 ? null : '/api/platform/users/',
+        results: [current === 1 ? partial : owner],
+      })
+    },
+  })
+  await page.goto('/administracija/tvrtke/8')
+  await page.getByLabel('E-pošta korisnika').fill('ANA@example.com')
+  await page.getByRole('button', { name: 'Traži' }).click()
+  await page.getByRole('button', { name: 'Dodijeli kao vlasnika' }).waitFor()
+  assert.deepEqual(pages, [
+    ['ana@example.com', 'true', 1],
+    ['ana@example.com', 'true', 2],
+  ])
 })
 
 test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, 500 preserve and offline state', async (t) => {
