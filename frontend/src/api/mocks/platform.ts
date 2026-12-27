@@ -12,6 +12,7 @@ import type {
   PlatformCompanyFilters,
   PlatformCompanyOwner,
   PlatformUser,
+  PlatformUserFilters,
 } from '../platform'
 
 const MAX_NAME_LENGTH = 255
@@ -763,6 +764,18 @@ export const platformCompanyMock = {
     }
 
     return toPlatformCompanyDetail(record)
+  },
+
+  async listOwnerCandidates(
+    { search = '' }: PlatformUserFilters,
+    signal?: AbortSignal,
+  ): Promise<Paginated<PlatformUser>> {
+    checkAborted(signal)
+    // The seeded accounts fit on a single page.
+    const results = [...users.values()]
+      .filter((user) => user.is_active && normalizeEmail(user.email).includes(search))
+      .map((user) => ({ ...user, company: user.company ? { ...user.company } : null }))
+    return { count: results.length, next: null, previous: null, results }
   },
 
   async assignOwner(id: number, email: string, replace = false): Promise<PlatformCompany> {
