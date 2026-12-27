@@ -539,6 +539,55 @@ for (const [name, deny] of [
   })
 }
 
+test('a late 403 after returning to the reservation list hides active list data when refresh fails', async (t) => {
+  const app = await setup(t, {
+    pickupReply: {
+      status: 403,
+      body: { detail: 'Zabranjeno.', code: 'permission_denied', errors: null },
+    },
+    statusAfterReply: 500,
+  })
+  const { page } = app
+  await page.goto(detailPath)
+  await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
+
+  const release = app.holdHandoff()
+  const sent = page.waitForRequest(origin + pickupPath)
+  await page.getByRole('button', { name: 'Evidentiraj preuzimanje' }).click()
+  await sent
+
+  const initialList = page.waitForResponse(
+    (item) => new URL(item.url()).pathname === '/api/company/reservations/',
+  )
+  const initialVessels = page.waitForResponse(
+    (item) => new URL(item.url()).pathname === '/api/company/reservation-vessels/',
+  )
+  await page.getByRole('link', { name: 'Povratak na rezervacije' }).click()
+  assert.equal((await initialList).status(), 200)
+  assert.equal((await initialVessels).status(), 200)
+  await page.getByRole('heading', { name: 'Rezervacije tvrtke' }).waitFor()
+  await page.getByText('Eva Test').waitFor()
+
+  app.setListStatus(500)
+  const denied = page.waitForResponse((item) => item.url().endsWith(pickupPath))
+  const listRefresh = page.waitForResponse(
+    (item) => new URL(item.url()).pathname === '/api/company/reservations/',
+  )
+  const vesselsRefresh = page.waitForResponse(
+    (item) => new URL(item.url()).pathname === '/api/company/reservation-vessels/',
+  )
+  release()
+  assert.equal((await denied).status(), 403)
+  assert.equal((await listRefresh).status(), 500)
+  assert.equal((await vesselsRefresh).status(), 500)
+
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.doesNotMatch(
+    await page.getByRole('main').innerText(),
+    /Eva Test|Adria 38|12\. lip|15\. lip/,
+  )
+})
+
 test('an unreadable success response is checked before another attempt is allowed', async (t) => {
   const app = await setup(t, {
     pickupReply: {
