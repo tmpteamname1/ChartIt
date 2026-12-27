@@ -305,7 +305,7 @@ test('same-day events sort by reservation ID and recorded dates show the full ti
 })
 
 test('week buttons show their whole label on phone widths', async (t) => {
-  for (const width of [320, 375, 430]) {
+  for (const width of [320, 375, 412, 430, 460]) {
     await t.test(`${width}px`, async (subtest) => {
       const { page } = await setup(subtest, { width })
       await page.goto(`${schedulePath}?from=2027-05-31`)
@@ -316,6 +316,7 @@ test('week buttons show their whole label on phone widths', async (t) => {
           .evaluate((label) => label.scrollWidth > label.clientWidth)
         assert.equal(clipped, false, name)
       }
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     })
   }
 })
