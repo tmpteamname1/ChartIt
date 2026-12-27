@@ -113,10 +113,11 @@ test('Search, role filter, status filter, pagination sync to URL and recover fro
   await page.waitForURL('/administracija/korisnici?role=VLASNIK')
   await table.getByText('Marko Ivić').waitFor()
 
-  // Status filter.
+  // Typing immediately after a status change must preserve both filters.
   await page.getByRole('combobox', { name: 'Status' }).click()
   await page.getByRole('option', { name: 'Neaktivni' }).click()
-  await page.waitForURL('/administracija/korisnici?role=VLASNIK&is_active=false')
+  await page.getByLabel('Pretraga').fill('marko')
+  await page.waitForURL('/administracija/korisnici?search=marko&role=VLASNIK&is_active=false')
 
   // Empty search + Ukloni filtre.
   await page.getByLabel('Pretraga').fill('nema-takvog')

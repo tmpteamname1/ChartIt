@@ -488,12 +488,13 @@ function UsersPage() {
         if (nextPage > 1) updated.set('page', String(nextPage))
         return updated
       },
-      { replace },
+      // Apply the URL before a quick change to another filter reads it.
+      { replace, flushSync: true },
     )
   }
 
   function clearFilters() {
-    setParams({}, { replace: false })
+    setParams({}, { flushSync: true })
   }
 
   if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {
