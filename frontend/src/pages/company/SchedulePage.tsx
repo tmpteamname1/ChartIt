@@ -28,14 +28,17 @@ import { calendarDropdownClass, inlineCalendarProps } from '../../components/cal
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import ForbiddenPage from '../errors/ForbiddenPage'
-import { formatDate, formatDateTime } from '../../utils/format'
+import { formatDate, formatDateRange, formatDateTime } from '../../utils/format'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import styles from './SchedulePage.module.css'
 
 const DAY = 24 * 60 * 60 * 1000
+// Both ends of the week must fit the API's YYYY-MM-DD format (years 1–9999).
+const FIRST_MONDAY = '0001-01-01'
+const LAST_SUNDAY = '9999-12-26'
 
 function isDate(value: string | null): value is string {
-  return value !== null && /^\d{4}-\d{2}-\d{2}$/.test(value) && formatDate(value) !== ''
+  return value !== null && value >= FIRST_MONDAY && value <= LAST_SUNDAY && formatDate(value) !== ''
 }
 
 function addDays(date: string, count: number) {
@@ -45,14 +48,6 @@ function addDays(date: string, count: number) {
 function weekStartFor(date: string) {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
   return addDays(date, -((weekday + 6) % 7))
-}
-
-function localDateValue(value: Date | string) {
-  if (typeof value === 'string') return value.slice(0, 10)
-  const year = value.getFullYear()
-  const month = String(value.getMonth() + 1).padStart(2, '0')
-  const day = String(value.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 const dayHeadingFormat = new Intl.DateTimeFormat('hr-HR', {
@@ -211,9 +206,8 @@ export default function SchedulePage() {
   const periodRef = useRef<HTMLDivElement>(null)
   const pickedInCalendar = useRef(false)
   const queryClient = useQueryClient()
-  const currentWeek = weekStartFor(todayInZagreb())
   const requestedFrom = searchParams.get('from')
-  const from = weekStartFor(isDate(requestedFrom) ? requestedFrom : currentWeek)
+  const from = weekStartFor(isDate(requestedFrom) ? requestedFrom : todayInZagreb())
   const to = addDays(from, 6)
   const query = useQuery({
     queryKey: reservationKeys.scheduleRange(from, to),
@@ -230,7 +224,7 @@ export default function SchedulePage() {
   })
 
   useEffect(() => {
-    if (requestedFrom !== from) {
+    if (requestedFrom !== from || searchParams.getAll('from').length > 1) {
       const nextParams = new URLSearchParams(searchParams)
       nextParams.set('from', from)
       setSearchParams(nextParams, { replace: true })
@@ -263,10 +257,11 @@ export default function SchedulePage() {
   if (query.data === null) return <ForbiddenPage />
 
   function changeWeek(nextFrom: string) {
-    const nextParams = new URLSearchParams(searchParams)
-    nextParams.set('from', weekStartFor(nextFrom))
-    setSearchParams(nextParams)
     setPickerOpened(false)
+    if (nextFrom === from) return
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('from', nextFrom)
+    setSearchParams(nextParams)
   }
 
   return (
@@ -280,14 +275,13 @@ export default function SchedulePage() {
           <Group className={styles.weekControls} justify="space-between" align="center" gap="sm">
             <div ref={periodRef} tabIndex={-1} className={styles.weekRange}>
               <Text fw={600}>Razdoblje</Text>
-              <Text>
-                {formatDate(from)} – {formatDate(to)}
-              </Text>
+              <Text>{formatDateRange(from, to)}</Text>
             </div>
             <Button
               mih={44}
               variant="light"
               leftSection={<IconChevronLeft size={18} aria-hidden />}
+              disabled={from === FIRST_MONDAY}
               onClick={() => changeWeek(addDays(from, -7))}
             >
               Prethodni tjedan
@@ -296,6 +290,7 @@ export default function SchedulePage() {
               mih={44}
               variant="light"
               rightSection={<IconChevronRight size={18} aria-hidden />}
+              disabled={to === LAST_SUNDAY}
               onClick={() => changeWeek(addDays(from, 7))}
             >
               Sljedeći tjedan
@@ -351,12 +346,13 @@ export default function SchedulePage() {
                     aria-label="Odaberi datum u tjednu"
                     withCellSpacing={false}
                     defaultDate={from}
+                    maxDate={LAST_SUNDAY}
                     value={from}
                     getDayProps={(date) => ({ 'data-autofocus': date === from || undefined })}
                     onChange={(value) => {
                       if (!value) return
-                      const picked = localDateValue(value)
-                      pickedInCalendar.current = weekStartFor(picked) !== from
+                      const picked = weekStartFor(value)
+                      pickedInCalendar.current = picked !== from
                       changeWeek(picked)
                     }}
                   />

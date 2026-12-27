@@ -65,7 +65,10 @@ function scheduleEvent(date, type, overrides = {}) {
   }
 }
 
-const events = [scheduleEvent('2027-06-05', 'pickup'), scheduleEvent('2027-06-10', 'return')]
+const events = [
+  scheduleEvent('2027-06-05', 'pickup'),
+  scheduleEvent('2027-06-10', 'return', { picked_up_at: '2027-06-05T07:03:00Z' }),
+]
 
 function reservationDetails() {
   return {
@@ -96,7 +99,8 @@ async function setup(t, options = {}) {
   const errors = []
   const calls = []
   let scheduleStatus = options.scheduleStatus ?? 200
-  let scheduleEvents = options.events ?? events
+  const scheduleEvents = options.events ?? events
+  const booking = reservationDetails()
   let pendingSchedule
   let detailStatus = 200
 
@@ -130,16 +134,20 @@ async function setup(t, options = {}) {
         first_name: 'Mia',
         last_name: 'Djelatnica',
         email: 'mia@example.com',
-        role: 'DJELATNIK',
+        role: options.role ?? 'DJELATNIK',
       })
     }
     if (path === '/api/company/schedule/' && route.request().method() === 'GET') {
       const from = url.searchParams.get('from')
+      const to = url.searchParams.get('to')
       await pendingSchedule
-      return send(from === '2027-05-31' ? scheduleEvents : [], scheduleStatus)
+      return send(
+        scheduleEvents.filter(({ date }) => date >= from && date <= to),
+        scheduleStatus,
+      )
     }
     if (path === '/api/company/reservations/241/' && route.request().method() === 'GET') {
-      return send(reservationDetails(), detailStatus)
+      return send(booking, detailStatus)
     }
     return send({ detail: `Unexpected endpoint ${path}`, code: 'not_found', errors: null }, 404)
   })
@@ -147,6 +155,7 @@ async function setup(t, options = {}) {
   return {
     page,
     calls,
+    booking,
     setScheduleStatus(value) {
       scheduleStatus = value
     },
@@ -173,21 +182,15 @@ test('week is stored in the URL, events are grouped with status, and detail retu
 
   await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
   assert.match(page.url(), /from=2027-05-31/)
-  assert.deepEqual(
-    app.calls.find((call) => call.path === '/api/company/schedule/').search
-      ? Object.fromEntries(
-          app.calls.find((call) => call.path === '/api/company/schedule/').search.entries(),
-        )
-      : {},
-    { from: '2027-05-31', to: '2027-06-06' },
-  )
+  const schedule = app.calls.find((call) => call.path === '/api/company/schedule/')
+  assert.deepEqual(Object.fromEntries(schedule.search), { from: '2027-05-31', to: '2027-06-06' })
   const firstTable = page.getByRole('table').first()
   await firstTable.getByText('Preuzimanje', { exact: true }).waitFor()
   await firstTable.getByText('Preuzeto u 09:03').waitFor()
   await firstTable.getByRole('columnheader', { name: 'Korisnik' }).waitFor()
   await firstTable.getByText('Ana Kovač').waitFor()
   await firstTable.getByText('Split', { exact: true }).waitFor()
-  await page.getByText('Povrat nije evidentiran').first().waitFor()
+  assert.equal(await page.getByText('Povrat nije evidentiran').count(), 0)
 
   await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).first().click()
   await page.getByRole('heading', { name: 'Detalji rezervacije #241' }).waitFor()
@@ -195,7 +198,9 @@ test('week is stored in the URL, events are grouped with status, and detail retu
   await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
   assert.match(page.url(), /from=2027-05-31/)
   await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
-  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  await page.getByRole('heading', { name: 'Četvrtak, 10. lipnja' }).waitFor()
+  await page.getByRole('table').getByText('Povrat nije evidentiran').waitFor()
+  assert.equal(await page.getByText('Preuzeto u 09:03').count(), 0)
   assert.match(page.url(), /from=2027-06-07/)
   assert(
     app.calls.some(
@@ -206,11 +211,32 @@ test('week is stored in the URL, events are grouped with status, and detail retu
     ),
   )
   await page.reload()
-  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  await page.getByRole('table').getByText('Povrat nije evidentiran').waitFor()
   assert.match(page.url(), /from=2027-06-07/)
 })
 
-test('empty schedule can change week and uses cards on a narrow screen', async (t) => {
+test('an owner sees the completed return on the mobile schedule in Zagreb time', async (t) => {
+  const returns = [structuredClone(events[1])]
+  const { page, booking } = await setup(t, { role: 'VLASNIK', width: 320, events: returns })
+  await page.route('**/api/company/reservations/241/return/', async (route) => {
+    const change = { status: 'COMPLETED', returned_at: '2027-06-09T22:15:00Z' }
+    Object.assign(returns[0].reservation, change)
+    Object.assign(booking, change)
+    await route.fulfill({ json: booking })
+  })
+  await page.goto(`${schedulePath}?from=2027-06-07`)
+  await page.getByText('Povrat nije evidentiran').filter({ visible: true }).waitFor()
+  await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).click()
+  await page.getByRole('button', { name: 'Evidentiraj povrat' }).click()
+  await page.getByText('Povrat je evidentiran. Najam je završen.').waitFor()
+  await page.getByRole('link', { name: 'Povratak na raspored' }).click()
+  await page.getByText('Vraćeno u 00:15').filter({ visible: true }).waitFor()
+  assert.match(page.url(), /from=2027-06-07/)
+  assert.equal(await page.getByRole('table').count(), 0)
+  assert.equal(await page.getByText('Povrat nije evidentiran').count(), 0)
+})
+
+test('empty schedule can change week on a narrow screen', async (t) => {
   const app = await setup(t, { width: 320, events: [] })
   const { page } = app
   await page.goto(`${schedulePath}?from=2027-06-07`)
@@ -299,11 +325,15 @@ test('a missing, invalid or midweek date in the URL becomes the Monday of a week
   for (const [query, monday] of [
     ['', '2027-06-14'],
     ['?from=2027-02-30', '2027-06-14'],
+    ['?from=0000-01-01', '2027-06-14'],
+    ['?from=9999-12-31', '2027-06-14'],
+    ['?from=2027-06-07&from=2027-06-14', '2027-06-07'],
+    ['?from=2027-01-03', '2026-12-28'],
     ['?from=abc', '2027-06-14'],
     ['?from=2027-06-10', '2027-06-07'],
   ]) {
     await t.test(query || 'no date', async (subtest) => {
-      const { page } = await setup(subtest)
+      const { page } = await setup(subtest, { events: [] })
       await page.goto(schedulePath + query)
       await page.waitForURL(`**${schedulePath}?from=${monday}`)
       await page.getByText('Nema preuzimanja ni povrata').waitFor()
@@ -311,8 +341,34 @@ test('a missing, invalid or midweek date in the URL becomes the Monday of a week
   }
 })
 
+test('week controls stop at the first and last complete weeks supported by the API', async (t) => {
+  const { page, calls } = await setup(t)
+  const lastWeek = () =>
+    Object.fromEntries(calls.findLast((call) => call.path === '/api/company/schedule/').search)
+  await page.goto(`${schedulePath}?from=0001-01-01`)
+  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  assert(await page.getByRole('button', { name: 'Prethodni tjedan' }).isDisabled())
+  assert.deepEqual(lastWeek(), { from: '0001-01-01', to: '0001-01-07' })
+  await page.goto(`${schedulePath}?from=9999-12-26`)
+  await page.getByText('Nema preuzimanja ni povrata').waitFor()
+  assert(await page.getByRole('button', { name: 'Sljedeći tjedan' }).isDisabled())
+  assert.deepEqual(lastWeek(), { from: '9999-12-20', to: '9999-12-26' })
+})
+
+test('choosing another day of the same week does not add a duplicate history entry', async (t) => {
+  const { page } = await setup(t, { events: [] })
+  await page.goto(`${schedulePath}?from=2027-06-07`)
+  await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
+  await page.waitForURL('**?from=2027-06-14')
+  await page.getByRole('button', { name: 'Promijeni razdoblje' }).click()
+  await page.getByRole('button', { name: '16 lipnja 2027', exact: true }).click()
+  await page.getByRole('group', { name: 'Odaberi datum u tjednu' }).waitFor({ state: 'detached' })
+  await page.goBack()
+  await page.waitForURL('**?from=2027-06-07')
+})
+
 test('changing the week keeps the heading, controls and focus while it loads', async (t) => {
-  const app = await setup(t)
+  const app = await setup(t, { events: [events[0]] })
   const { page } = app
   await page.goto(`${schedulePath}?from=2027-05-31`)
   await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
@@ -388,6 +444,33 @@ test('access denied on reservation details also removes the loaded schedule', as
   app.setScheduleStatus(500)
   await page.getByRole('link', { name: 'Povratak na raspored' }).click()
   await page.getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.').waitFor()
+  assert.equal(await page.getByText('Ana Kovač').count(), 0)
+  assert.equal(await page.getByText('Adria 38').count(), 0)
+})
+
+test('a late 403 on a return hides the active schedule even if its refresh fails', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  const pending = Promise.withResolvers()
+  const returnPath = '**/api/company/reservations/241/return/'
+  await page.route(returnPath, async (route) => {
+    await pending.promise
+    await route.fulfill({ status: 403, json: { detail: 'Zabranjeno.' } })
+  })
+  await page.goto(`${schedulePath}?from=2027-06-07`)
+  await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).click()
+  const submitted = page.waitForRequest(returnPath)
+  await page.getByRole('button', { name: 'Evidentiraj povrat' }).click()
+  await submitted
+  const loaded = page.waitForResponse('**/api/company/schedule/**')
+  await page.getByRole('link', { name: 'Povratak na raspored' }).click()
+  await loaded
+  await page.getByRole('table').getByText('Ana Kovač').waitFor()
+  app.setScheduleStatus(500)
+  const refresh = page.waitForResponse('**/api/company/schedule/**')
+  pending.resolve()
+  await refresh
+  await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
   assert.equal(await page.getByText('Ana Kovač').count(), 0)
   assert.equal(await page.getByText('Adria 38').count(), 0)
 })
