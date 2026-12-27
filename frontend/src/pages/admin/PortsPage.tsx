@@ -148,10 +148,7 @@ function PortsContent({
   const longitudeRef = useRef<HTMLInputElement>(null)
   const generalErrorRef = useRef<HTMLDivElement>(null)
 
-  const selectedPort =
-    selection === 'create' || ports.length === 0
-      ? null
-      : (ports.find((port) => port.id === selection) ?? ports[0])
+  const selectedPort = selection === null ? ports[0] : ports.find((port) => port.id === selection)
 
   const mode = selectedPort ? 'edit' : 'create'
   const values: PortDraft = draft ?? (selectedPort ? portToDraft(selectedPort) : emptyDraft())
@@ -173,6 +170,10 @@ function PortsContent({
     networkMode: 'always',
     mutationFn: (input: PortInput) => createPort(input),
     onSuccess: async (created) => {
+      queryClient.setQueryData<PlatformPort[]>(platformKeys.ports(), (current) => {
+        if (!current || current.some((port) => port.id === created.id)) return current
+        return [...current, created]
+      })
       setDraft(null)
       setClientErrors({})
       setServerErrors({})

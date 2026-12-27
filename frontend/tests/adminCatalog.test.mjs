@@ -439,6 +439,57 @@ test('Ports: U-01, G-02 retry, add via map click, validation, partial PATCH, and
   assert.ok(publicPortFetches > portFetchesBefore, 'Expected public ports to refetch')
 })
 
+test('Ports: the created port stays selected during a slow refresh and after a failed refresh', async (t) => {
+  const split = {
+    id: 1,
+    name: 'Split',
+    latitude: '43.508133',
+    longitude: '16.440193',
+    vessel_count: 2,
+  }
+  const refresh = Promise.withResolvers()
+  let created
+  let retry = false
+  const page = await setup(t, {
+    ...adminMe,
+    [portsApi]: async (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        created = { id: 2, ...route.request().postDataJSON(), vessel_count: 0 }
+        return send(created, 201)
+      }
+      if (!created) return send([split])
+      if (retry) return send([split, created])
+      await refresh.promise
+      return send({ code: 'error', detail: 'Greška', errors: null }, 500)
+    },
+  })
+
+  await page.goto('/administracija/luke')
+  await btn(page, 'Nova luka').click()
+  const name = page.getByLabel('Naziv')
+  await name.fill('Zadar')
+  await page.getByLabel('Geografska širina').fill('44,119400')
+  await page.getByLabel('Geografska dužina').fill('15,231400')
+  await btn(page, 'Dodaj luku').click()
+  await page.getByRole('status').filter({ hasText: 'Luka „Zadar” je dodana.' }).waitFor()
+  await page.getByRole('heading', { name: 'Izmjena luke' }).waitFor()
+  assert.equal(await name.inputValue(), 'Zadar')
+
+  refresh.resolve()
+  const warning = page.getByRole('alert').filter({ hasText: 'Podatke nije moguće osvježiti.' })
+  await warning.waitFor({ timeout: 10000 })
+  assert.equal(await name.inputValue(), 'Zadar')
+  assert.equal(await page.getByLabel('Geografska širina').inputValue(), '44.119400')
+  assert.equal(await page.getByLabel('Geografska dužina').inputValue(), '15.231400')
+  assert.equal(await btn(page, 'Obriši luku').isEnabled(), true)
+
+  retry = true
+  await btn(warning, 'Pokušaj ponovno').click()
+  await warning.waitFor({ state: 'hidden' })
+  assert.equal(await name.inputValue(), 'Zadar')
+  assert.equal(await page.locator('tbody tr').filter({ hasText: 'Zadar' }).count(), 1)
+})
+
 test('Ports: V-01 unavailable map still allows manual coordinate entry (comma decimal) and retry recovers map', async (t) => {
   let ports = []
   const page = await setup(t, {
