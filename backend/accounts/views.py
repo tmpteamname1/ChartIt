@@ -43,13 +43,13 @@ class TestUserSerializer(serializers.ModelSerializer):
     request=inline_serializer('TestLogin', {'username': serializers.CharField()}),
     responses=TestUserSerializer,
 )
-@api_view(['GET', 'POST'])
+@api_view(['GET', 'HEAD', 'POST'])
 @permission_classes([AllowAny])
 def test_login(request):
-    """GET lists the seeded test users; POST logs one in with a regular session."""
+    """GET lists the seeded test users, HEAD returns only headers, and POST logs one in."""
     # Only users from the seed list, so a real account can never be logged in this way.
     test_users = User.objects.filter(username__in=TEST_USERS, is_active=True).order_by('username')
-    if request.method == 'GET':
+    if request.method in ('GET', 'HEAD'):
         return Response(TestUserSerializer(test_users, many=True).data)
 
     user = test_users.filter(username=request.data.get('username')).first()

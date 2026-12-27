@@ -447,3 +447,32 @@ test('mocked assignOwner prevents concurrent assignments of one account to two c
   assert.equal(owners.filter((email) => email === 'nika.lovric@example.com').length, 1)
   assert.equal(owners.filter((email) => email === null).length, 1)
 })
+
+test('mocked findOwnerCandidate matches active accounts case-insensitively and respects AbortSignal', async () => {
+  const found = await api.findOwnerCandidate('  NIKA.Lovric@example.com  ')
+  assert.ok(found)
+  assert.equal(found.email, 'nika.lovric@example.com')
+  assert.equal(found.role, 'KORISNIK')
+  assert.equal(found.company, null)
+
+  // Mutating the returned copy must not affect internal mock state.
+  found.first_name = 'Promijenjeno'
+  const refetched = await api.findOwnerCandidate('nika.lovric@example.com')
+  assert.equal(refetched.first_name, 'Nika')
+
+  // Employee match preserves company copy.
+  const employee = await api.findOwnerCandidate('igor.djelatnik@example.com')
+  assert.ok(employee)
+  assert.deepEqual(employee.company, { id: 1, name: 'Adria Charter d.o.o.' })
+
+  // Inactive and unknown accounts return null.
+  assert.equal(await api.findOwnerCandidate('neaktivni.korisnik@example.com'), null)
+  assert.equal(await api.findOwnerCandidate('nepostojeci@example.com'), null)
+
+  const controller = new AbortController()
+  controller.abort()
+  const abortErr = await api
+    .findOwnerCandidate('nika.lovric@example.com', controller.signal)
+    .catch((e) => e)
+  assert.equal(abortErr.name, 'AbortError')
+})
