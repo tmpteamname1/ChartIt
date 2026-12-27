@@ -3,6 +3,7 @@ from datetime import date
 from io import StringIO
 
 from django.test import TestCase
+from rest_framework.test import APIClient
 
 from accounts.models import User
 from companies.models import Company
@@ -202,6 +203,33 @@ class StatisticsTests(TestCase):
             self.reserve(day, day + 1, vessel=self.vessel(self.company, f'Brod {day}'))
         self.assertEqual(report()['occupancy_percent'], 33)
 
+    def test_overlapping_rentals_count_each_day_once_per_vessel(self):
+        self.reserve(10, 15, Status.COMPLETED)
+        self.reserve(12, 15)
+        report = self.client.get(URL, PERIOD).json()
+        self.assertEqual(report['occupancy_percent'], 100)
+        self.assertEqual(report['reservation_count'], 2)
+        self.assertEqual(report['revenue'], '210.50')
+        # Drugo plovilo ima dva odvojena najma. Unutar razdoblja zauzeto je 5 + 2 dana.
+        second = self.vessel(self.company, 'Jugo')
+        self.reserve(8, 11, Status.COMPLETED, second)
+        self.reserve(14, 17, Status.COMPLETED, second)
+        self.assertEqual(self.client.get(URL, PERIOD).json()['occupancy_percent'], 70)
+        self.assertEqual(self.csv_rows()[1], ['Zauzetost plovila (%)', '70'])
+
+    def test_deactivated_service_keeps_historical_selections(self):
+        booking = self.reserve(10, 11, Status.COMPLETED)
+        SelectedService.objects.create(
+            reservation=booking, service=self.service, price_at_booking=5
+        )
+        self.service.is_active = False
+        self.service.save()
+        self.assertEqual(
+            self.client.get(URL, PERIOD).json()['services'],
+            [{'name': self.service.name, 'count': 1}],
+        )
+        self.assertEqual(self.csv_rows()[6], [self.service.name, '1'])
+
     def test_return_day_is_free(self):
         self.reserve(9, 10)
         self.assertEqual(self.client.get(URL, PERIOD).json()['occupancy_percent'], 0)
@@ -225,9 +253,22 @@ class StatisticsTests(TestCase):
             for end in ('2027-06-10', '2028-06-09'):
                 self.assertEqual(self.client.get(url, {**PERIOD, 'to': end}).status_code, 200)
 
+    def test_login_required(self):
+        self.client.logout()
+        for url in (URL, EXPORT):
+            self.assertEqual(self.client.get(url, PERIOD).status_code, 401)
+
+    def test_owner_without_company_is_denied(self):
+        # Baza zabranjuje vlasnika bez tvrtke pa provjeravamo dozvolu bez spremanja.
+        client = APIClient()
+        client.force_authenticate(user=User(role=User.Role.VLASNIK, company=None))
+        for url in (URL, EXPORT):
+            self.assertEqual(client.get(url, PERIOD).status_code, 403)
+
     def test_only_active_company_owner(self):
         employee = make_user('staff', User.Role.DJELATNIK, self.company)
-        for user in (employee, self.customer, self.owner):
+        admin = make_user('admin', User.Role.ADMINISTRATOR)
+        for user in (employee, self.customer, admin, self.owner):
             if user == self.owner:
                 self.company.is_active = False
                 self.company.save()

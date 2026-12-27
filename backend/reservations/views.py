@@ -51,6 +51,7 @@ class CompanyStatisticsView(APIView):
         responses={
             200: CompanyStatisticsSerializer,
             400: OpenApiResponse(description='Neispravno razdoblje (greške po poljima).'),
+            401: OpenApiResponse(description='Potrebna je prijava.'),
             403: OpenApiResponse(description='Potreban je vlasnik aktivne tvrtke.'),
         },
     )
@@ -80,6 +81,7 @@ class CompanyStatisticsExportView(CompanyStatisticsView):
         responses={
             (200, 'text/csv'): OpenApiTypes.BINARY,
             400: OpenApiResponse(description='Neispravno razdoblje (greške po poljima).'),
+            401: OpenApiResponse(description='Potrebna je prijava.'),
             403: OpenApiResponse(description='Potreban je vlasnik aktivne tvrtke.'),
         },
     )
