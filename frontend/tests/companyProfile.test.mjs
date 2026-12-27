@@ -464,7 +464,7 @@ test('Leaving the form before PATCH finishes still invalidates public company da
   await page.getByRole('button', { name: 'Spremi promjene' }).click()
   await patchStarted.promise
 
-  // The cached address can render before the public page finishes its refetch.
+  // With staleTime: 0 the cached address can render before the public page finishes its refetch.
   const refetch = page.waitForResponse('**/api/companies/58/')
   await page.evaluate(() => {
     window.history.go(-2)
@@ -508,6 +508,8 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
   const patchStarted = Promise.withResolvers()
   const releasePatch = Promise.withResolvers()
   const newUserChecked = Promise.withResolvers()
+  const releaseRefresh = Promise.withResolvers()
+  let holdRefresh = false
 
   const page = await setup(t, {
     '/api/auth/me/': (send) => {
@@ -519,6 +521,7 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
     },
     [profileApi]: async (send, _, route) => {
       if (route.request().method() === 'GET') {
+        if (holdRefresh) await releaseRefresh.promise
         return send(currentUser.id === 99 ? profile99 : profile58)
       }
       const body = route.request().postDataJSON()
@@ -571,13 +574,17 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
   assert.equal(authBody.id, 99)
   assert.ok(authChecksForNewUser >= 1)
 
+  async function checkNewProfile() {
+    assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), profile99.name)
+    assert.equal(await page.getByLabel('Adresa').inputValue(), profile99.address)
+  }
+
   // Open company profile for user #99 and verify company #99 is displayed.
   await page.getByRole('link', { name: 'Panel tvrtke' }).click()
   await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
   await page.waitForURL(path)
   await page.getByLabel('Naziv tvrtke').waitFor()
-  assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), 'Druga Charter')
-  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Druga obala 99, 51000 Rijeka')
+  await checkNewProfile()
 
   // Release user #42's delayed PATCH response; company #99 stays intact in the cache and UI.
   const fetchesBeforeRelease = publicCompanyFetches
@@ -586,9 +593,13 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
       new URL(response.url()).pathname === profileApi && response.request().method() === 'PATCH',
   )
   releasePatch.resolve()
-  assert.equal((await (await saved).json()).address, 'Riva 5, 21000 Split')
-  assert.equal(await page.getByLabel('Naziv tvrtke').inputValue(), 'Druga Charter')
-  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Druga obala 99, 51000 Rijeka')
+  const savedProfile = await (await saved).json()
+  assert.equal(savedProfile.address, 'Riva 5, 21000 Split')
+  // Let the page process the response and paint before checking the mounted form.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  await checkNewProfile()
 
   // Public company #58 page still reflects the saved update because catalogKeys.all was invalidated.
   await page.evaluate(() => {
@@ -597,4 +608,15 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
   await page.waitForURL('/tvrtke/58')
   await page.getByText('Riva 5, 21000 Split').waitFor()
   assert.ok(publicCompanyFetches > fetchesBeforeRelease)
+
+  // A fresh GET must not mask a stale PATCH overwriting the new user's cached profile.
+  holdRefresh = true
+  try {
+    await page.getByRole('link', { name: 'Panel tvrtke' }).click()
+    await page.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+    await page.waitForURL(path)
+    await checkNewProfile()
+  } finally {
+    releaseRefresh.resolve()
+  }
 })
