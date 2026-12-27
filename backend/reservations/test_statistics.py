@@ -1,8 +1,10 @@
 import csv
+from contextlib import closing
 from datetime import date
 from io import StringIO
 
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -19,7 +21,7 @@ EXPORT = URL + 'export/'
 PERIOD = {'from': '2027-06-10', 'to': '2027-06-14'}
 
 
-class StatisticsTests(TestCase):
+class StatisticsFixtures:
     @classmethod
     def setUpTestData(cls):
         cls.company = Company.objects.create(name='A', oib='12345678903', email='a@example.com')
@@ -62,6 +64,8 @@ class StatisticsTests(TestCase):
             number_of_people=1,
         )
 
+
+class StatisticsTests(StatisticsFixtures, TestCase):
     def test_company_status_price_and_period_boundaries(self):
         second = self.vessel(self.company, 'Jugo')
         self.vessel(self.company, 'Maestral', is_active=False)
@@ -194,7 +198,7 @@ class StatisticsTests(TestCase):
 
     def test_query_count_and_full_overlap(self):
         def report():
-            with self.assertNumQueries(5):
+            with self.assertNumQueries(1):
                 return company_statistics(self.company, date(2027, 6, 10), date(2027, 6, 14))
 
         report()
@@ -275,3 +279,76 @@ class StatisticsTests(TestCase):
             self.client.force_login(user)
             for url in (URL, EXPORT):
                 self.assertEqual(self.client.get(url, PERIOD).status_code, 403)
+
+
+class StatisticsSnapshotTests(StatisticsFixtures, TransactionTestCase):
+    def setUp(self):
+        self.setUpTestData()
+        super().setUp()
+
+    def read_during_update(self, url, update, params):
+        # Druga veza potvrđuje promjenu nakon čitanja kapaciteta, prije obrade rezultata.
+        updated = False
+
+        def after_capacity(execute, sql, args, many, context):
+            nonlocal updated
+            result = execute(sql, args, many, context)
+            if not updated and 'from fleet_vessel' in sql.lower().replace('"', ''):
+                with closing(connection.copy()) as writer:
+                    with writer.cursor() as cursor:
+                        cursor.execute(update, params)
+                        self.assertEqual(cursor.rowcount, 1)
+                    writer.commit()
+                updated = True
+            return result
+
+        with connection.execute_wrapper(after_capacity):
+            response = self.client.get(url, PERIOD)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(updated)
+        return response
+
+    def test_reactivation_during_export(self):
+        other = self.vessel(self.company, 'Jugo', is_active=False)
+        self.reserve(10, 15)
+        self.reserve(10, 15, vessel=other)
+        response = self.read_during_update(
+            EXPORT, 'UPDATE fleet_vessel SET is_active = TRUE WHERE id = %s', [other.pk]
+        )
+        rows = list(csv.reader(StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
+        self.assertEqual(rows[1], ['Zauzetost plovila (%)', '100'])
+        other.refresh_from_db()
+        self.assertTrue(other.is_active)
+
+    def test_confirmation_during_report(self):
+        booking = self.reserve(10, 15, Status.REQUESTED)
+        SelectedService.objects.create(
+            reservation=booking, service=self.service, price_at_booking=5
+        )
+        response = self.read_during_update(
+            URL,
+            'UPDATE reservations_reservation SET status = %s WHERE id = %s',
+            [Status.CONFIRMED, booking.pk],
+        )
+        self.assertEqual(
+            response.json(),
+            {
+                **PERIOD,
+                'reservation_count': 0,
+                'revenue': '0.00',
+                'occupancy_percent': 0,
+                'services': [],
+                'categories': [],
+            },
+        )
+        self.assertEqual(
+            self.client.get(URL, PERIOD).json(),
+            {
+                **PERIOD,
+                'reservation_count': 1,
+                'revenue': '105.25',
+                'occupancy_percent': 100,
+                'services': [{'name': self.service.name, 'count': 1}],
+                'categories': [{'name': self.category.name, 'count': 1}],
+            },
+        )

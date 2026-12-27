@@ -1,37 +1,10 @@
 import csv
+import json
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import connection
-from django.db.models import Count, F, Sum
 
-from fleet.models import Vessel
-
-from .models import Reservation, SelectedService
-
-RENTAL_STATUSES = (Reservation.Status.CONFIRMED, Reservation.Status.COMPLETED)
-
-
-def _occupied_days(company, start, end):
-    """Spoji preklapanja po plovilu prije zbrajanja duljina presjeka s izvještajem."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            WITH rentals AS (
-                SELECT r.vessel_id, range_agg(daterange(r.start_date, r.end_date, '[)')) AS periods
-                FROM reservations_reservation r
-                JOIN fleet_vessel v ON v.id = r.vessel_id
-                WHERE v.company_id = %s AND v.is_active
-                  AND r.status IN (%s, %s)
-                  AND r.start_date <= %s AND r.end_date > %s
-                GROUP BY r.vessel_id
-            )
-            SELECT COALESCE(SUM(upper(period) - lower(period)), 0)
-            FROM rentals
-            CROSS JOIN LATERAL unnest(periods * datemultirange(daterange(%s, %s, '[]'))) AS p(period)
-            """,
-            [company.pk, *RENTAL_STATUSES, end, start, start, end],
-        )
-        return cursor.fetchone()[0]
+from .models import Reservation
 
 
 def company_statistics(company, start, end):
@@ -47,37 +20,69 @@ def company_statistics(company, start, end):
     broja aktivnih plovila tvrtke i broja dana razdoblja te zaokružuje na cijeli
     postotak. Bez aktivnih plovila zauzetost je 0 %.
     """
-    rentals = Reservation.objects.filter(
-        vessel__company=company,
-        status__in=RENTAL_STATUSES,
-        start_date__lte=end,
-    )
-    started = rentals.filter(start_date__gte=start)
-    totals = started.aggregate(reservation_count=Count('pk'), revenue=Sum('total_price', default=0))
-    days = (end - start).days + 1
-    capacity = Vessel.objects.filter(company=company, is_active=True).count() * days
-    occupied = _occupied_days(company, start, end)
+    # Jedna SQL naredba daje svim pokazateljima isti PostgreSQL snimak podataka,
+    # čak i ako druga veza tijekom izračuna promijeni flotu ili potvrdi zahtjev.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH fleet AS (
+                SELECT id, category_id, is_active
+                FROM fleet_vessel WHERE company_id = %(company)s
+            ), rentals AS (
+                SELECT r.id, r.vessel_id, r.start_date, r.end_date, r.total_price,
+                       f.category_id, f.is_active
+                FROM reservations_reservation r
+                JOIN fleet f ON f.id = r.vessel_id
+                WHERE r.status IN (%(confirmed)s, %(completed)s)
+                  AND r.start_date <= %(end)s AND r.end_date > %(start)s
+            ), started AS (
+                SELECT * FROM rentals WHERE start_date >= %(start)s
+            ), occupied AS (
+                SELECT vessel_id, range_agg(
+                    daterange(start_date, end_date, '[)') * daterange(%(start)s, %(end)s, '[]')
+                ) AS periods
+                FROM rentals WHERE is_active GROUP BY vessel_id
+            ), services AS (
+                SELECT s.id, s.name, count(*) AS count
+                FROM started r
+                JOIN reservations_selectedservice ss ON ss.reservation_id = r.id
+                JOIN fleet_service s ON s.id = ss.service_id
+                WHERE s.company_id = %(company)s
+                GROUP BY s.id
+            ), categories AS (
+                SELECT c.name, count(*) AS count
+                FROM started r JOIN fleet_category c ON c.id = r.category_id
+                GROUP BY c.id
+            )
+            SELECT count(*), coalesce(sum(total_price), 0),
+                   (SELECT count(*) FROM fleet WHERE is_active),
+                   (SELECT coalesce(sum(upper(period) - lower(period)), 0)
+                    FROM occupied CROSS JOIN LATERAL unnest(periods) AS p(period)),
+                   (SELECT json_agg(json_build_object('name', name, 'count', count)
+                                    ORDER BY count DESC, name, id) FROM services)::text,
+                   (SELECT json_agg(categories ORDER BY count DESC, name) FROM categories)::text
+            FROM started
+            """,
+            {
+                'company': company.pk,
+                'start': start,
+                'end': end,
+                'confirmed': Reservation.Status.CONFIRMED,
+                'completed': Reservation.Status.COMPLETED,
+            },
+        )
+        count, revenue, active, occupied, services, categories = cursor.fetchone()
+
+    capacity = active * ((end - start).days + 1)
     percent = Decimal(occupied * 100) / capacity if capacity else Decimal(0)
-    services = (
-        SelectedService.objects.filter(reservation__in=started, service__company=company)
-        .values('service_id', name=F('service__name'))
-        .annotate(count=Count('pk'))
-        .order_by('-count', 'name', 'service_id')
-        .values('name', 'count')
-    )
-    categories = (
-        started.values(name=F('vessel__category__name'))
-        .annotate(count=Count('pk'))
-        .order_by('-count', 'name')
-    )
     return {
         'from': start.isoformat(),
         'to': end.isoformat(),
         'occupancy_percent': int(percent.quantize(1, rounding=ROUND_HALF_UP)),
-        'reservation_count': totals['reservation_count'],
-        'revenue': format(totals['revenue'], '.2f'),
-        'services': list(services),
-        'categories': list(categories),
+        'reservation_count': count,
+        'revenue': format(revenue, '.2f'),
+        'services': json.loads(services or '[]'),
+        'categories': json.loads(categories or '[]'),
     }
 
 
