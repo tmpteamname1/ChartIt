@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .views import (
+    CompanyReservationViewSet,
     CompanyStatisticsExportView,
     CompanyStatisticsView,
     CustomerLookupView,
@@ -12,6 +13,7 @@ from .views import (
 
 router = SimpleRouter()
 router.register('my-reservations', MyReservationViewSet, basename='my-reservation')
+router.register('company/reservations', CompanyReservationViewSet, basename='company-reservation')
 
 urlpatterns = [
     path('company/statistics/', CompanyStatisticsView.as_view(), name='company-statistics'),

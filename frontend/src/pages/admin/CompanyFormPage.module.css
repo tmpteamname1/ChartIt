@@ -1,0 +1,42 @@
+.form {
+  --mantine-color-error: var(--mantine-color-red-9);
+}
+
+.form input:read-only {
+  background-color: var(--mantine-color-gray-0);
+  color: var(--mantine-color-gray-7);
+}
+
+.form input:focus-visible {
+  outline: 2px solid var(--mantine-color-blue-7);
+  outline-offset: 2px;
+}
+
+.success {
+  color: color-mix(in srgb, var(--mantine-color-green-9) 75%, black);
+}
+
+.active {
+  color: color-mix(in srgb, var(--mantine-color-green-9) 75%, black);
+}
+
+.inactive {
+  color: var(--mantine-color-gray-8);
+}
+
+.deactivate {
+  color: var(--mantine-color-red-9);
+}
+
+.dialogTitle {
+  font-size: var(--mantine-font-size-lg);
+  font-weight: 700;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.candidateCard {
+  background-color: var(--mantine-color-gray-0);
+}
