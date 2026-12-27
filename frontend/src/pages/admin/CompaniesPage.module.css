@@ -1,0 +1,16 @@
+.active {
+  color: color-mix(in srgb, var(--mantine-color-green-9) 75%, black);
+}
+
+.inactive {
+  color: var(--mantine-color-gray-8);
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.oib {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
