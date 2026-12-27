@@ -11,22 +11,24 @@ import {
 } from '@mantine/core'
 import { IconChevronLeft } from '@tabler/icons-react'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { ApiError } from '../../api/client'
 import {
   getCompanyReservation,
   invalidateBooking,
   recordPickup,
   recordReturn,
+  removeCompanyReservations,
   reservationKeys,
   RESERVATION_STATUS_LABELS,
   type CompanyReservation,
 } from '../../api/reservations'
 import { useAuth } from '../../auth/AuthContext'
 import { LoadError } from '../../components/LoadError'
-import PageLoader from '../../components/PageLoader'
-import { formatDateRange, formatDateTime, formatPrice } from '../../utils/format'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
+import { formatDate, formatDateTime, formatPrice } from '../../utils/format'
 import { ReservationBadge } from '../../components/ReservationBadge'
 import styles from './CompanyReservationDetailsPage.module.css'
 
@@ -37,8 +39,31 @@ type HandoffFeedback = {
   message: string
 }
 
+const SUCCESS_MESSAGES: Record<HandoffAction, string> = {
+  pickup: 'Preuzimanje je evidentirano.',
+  return: 'Povrat je evidentiran. Najam je završen.',
+}
+
 function isUnavailable(error: unknown) {
   return error instanceof ApiError && (error.status === 403 || error.status === 404)
+}
+
+function isForbidden(error: unknown) {
+  return error instanceof ApiError && error.status === 403
+}
+
+function isConflict(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === 'invalid_status_transition'
+}
+
+// A dropped connection or an unreadable success response can follow a saved change.
+function isUnknownOutcome(error: unknown) {
+  return error instanceof ApiError ? error.status >= 500 : true
+}
+
+function canRecord(reservation: CompanyReservation, action: HandoffAction) {
+  if (reservation.status !== 'CONFIRMED' || reservation.returned_at) return false
+  return action === 'pickup' ? !reservation.picked_up_at : !!reservation.picked_up_at
 }
 
 function statusText(reservation: CompanyReservation) {
@@ -51,26 +76,63 @@ function statusText(reservation: CompanyReservation) {
 }
 
 function handoffErrorMessage(error: unknown, action: HandoffAction, startedOnline: boolean) {
-  const actionName = action === 'pickup' ? 'preuzimanje' : 'povrat'
+  const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
 
-  if (error instanceof ApiError && error.code === 'invalid_status_transition') {
+  if (isConflict(error)) {
     return `${error.message} Provjeravamo trenutačno stanje rezervacije.`
   }
   if (error instanceof TypeError && !startedOnline) {
-    return `Mrežna veza nije dostupna. ${actionName[0].toUpperCase()}${actionName.slice(1)} nije poslano.`
+    return action === 'pickup'
+      ? 'Mrežna veza nije dostupna. Preuzimanje nije poslano.'
+      : 'Mrežna veza nije dostupna. Povrat nije poslan.'
   }
-  if (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)) {
-    return `Nije moguće potvrditi je li ${actionName} evidentirano. Provjeravamo trenutačno stanje rezervacije.`
+  if (isUnknownOutcome(error)) {
+    return `Nije moguće potvrditi je li ${recorded}. Provjeravamo trenutačno stanje rezervacije.`
   }
-  if (error instanceof ApiError) return error.message
+  // Without a structured body the client's message is technical and in English.
+  if (error instanceof ApiError && error.code !== 'error') return error.message
   return `Radnju nije moguće završiti. Provjerite stanje rezervacije i pokušajte ponovno.`
 }
 
+// After a lost or rejected response, only the refreshed reservation tells what really happened.
+function checkedFeedback(
+  error: unknown,
+  action: HandoffAction,
+  refreshed: CompanyReservation | null,
+): HandoffFeedback {
+  const conflict = isConflict(error)
+  const recorded = action === 'pickup' ? 'preuzimanje evidentirano' : 'povrat evidentiran'
+
+  if (!refreshed) {
+    return {
+      color: 'red',
+      message: conflict
+        ? `${error.message} Trenutačno stanje rezervacije nije moguće provjeriti.`
+        : `Nije moguće potvrditi je li ${recorded}. Provjerite stanje rezervacije prije ponovnog pokušaja.`,
+    }
+  }
+  if (conflict) {
+    return {
+      color: 'red',
+      message: `${error.message} Prikazano je trenutačno stanje rezervacije.`,
+    }
+  }
+  if (action === 'pickup' ? refreshed.picked_up_at : refreshed.returned_at) {
+    return { color: 'teal', message: SUCCESS_MESSAGES[action] }
+  }
+  const notRecorded =
+    action === 'pickup' ? 'Preuzimanje nije evidentirano.' : 'Povrat nije evidentiran.'
+  return {
+    color: 'red',
+    message: canRecord(refreshed, action)
+      ? `${notRecorded} Pokušajte ponovno.`
+      : `${notRecorded} Prikazano je trenutačno stanje rezervacije.`,
+  }
+}
+
 function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
-  const canRecordPickup =
-    reservation.status === 'CONFIRMED' && !reservation.picked_up_at && !reservation.returned_at
-  const canRecordReturn =
-    reservation.status === 'CONFIRMED' && !!reservation.picked_up_at && !reservation.returned_at
+  const canRecordPickup = canRecord(reservation, 'pickup')
+  const canRecordReturn = canRecord(reservation, 'return')
 
   return (
     <Card withBorder>
@@ -103,19 +165,42 @@ function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
   )
 }
 
-function ReservationDetails({ id }: { id: number }) {
+// States without a loaded reservation still need the page heading.
+function DetailsFallback({ children }: { children: ReactNode }) {
+  return (
+    <Stack gap="md">
+      <Title order={1}>Detalji rezervacije</Title>
+      {children}
+    </Stack>
+  )
+}
+
+function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
   const client = useQueryClient()
   const feedbackRef = useRef<HTMLDivElement>(null)
+  // State updates only on the next render, so a fast second click needs a synchronous guard.
+  const sendingRef = useRef(false)
   const [feedback, setFeedback] = useState<HandoffFeedback | null>(null)
   const [checkingState, setCheckingState] = useState(false)
+  // A failed action that no refreshed reservation has confirmed as recorded yet.
+  const [unresolved, setUnresolved] = useState<{ error: unknown; kind: HandoffAction } | null>(null)
   const detailKey = reservationKeys.companyDetail(id)
   const query = useQuery({
     queryKey: detailKey,
-    queryFn: ({ signal }) => getCompanyReservation(id, signal),
+    queryFn: ({ signal }) =>
+      getCompanyReservation(id, signal).catch((error: unknown) => {
+        if (isForbidden(error)) removeCompanyReservations(client)
+        // Clear cached details so a later network failure cannot reveal them again.
+        if (isUnavailable(error)) return null
+        throw error
+      }),
     retry: false,
   })
-  const handoffKey = [...reservationKeys.companyDetail(id), 'handoff'] as const
+  const handoffKey = [...reservationKeys.companyDetail(id), 'handoff', userId] as const
   const pending = useIsMutating({ mutationKey: handoffKey }) > 0
+  // Another user may log in from another tab before the response arrives. The cache then belongs
+  // to that user, so the late response must not change it.
+  const isSameUser = () => client.getQueryData<CurrentUser | null>(authKeys.me())?.id === userId
   const action = useMutation({
     mutationKey: handoffKey,
     mutationFn: ({ kind }: { kind: HandoffAction; startedOnline: boolean }) =>
@@ -123,25 +208,28 @@ function ReservationDetails({ id }: { id: number }) {
     networkMode: 'always',
     retry: false,
     onSuccess: (updated, variables) => {
-      client.setQueryData<CompanyReservation>(detailKey, updated)
-      setFeedback({
-        color: 'teal',
-        message:
-          variables.kind === 'pickup'
-            ? 'Preuzimanje je evidentirano.'
-            : 'Povrat je evidentiran. Najam je završen.',
-      })
+      if (!isSameUser()) return
+      // A refresh may have hidden the details or already advanced the rental.
+      // A late POST must not undo either change. Still recheck access with a GET.
+      const current = client.getQueryData<CompanyReservation | null>(detailKey)
+      if (current && canRecord(current, variables.kind)) {
+        client.setQueryData(detailKey, updated)
+        setFeedback({ color: 'teal', message: SUCCESS_MESSAGES[variables.kind] })
+      }
       invalidateBooking(client, updated.vessel.id)
     },
     onError: async (error, variables) => {
+      if (!isSameUser()) return
       setFeedback({
         color: 'red',
         message: handoffErrorMessage(error, variables.kind, variables.startedOnline),
       })
-      const current = client.getQueryData<CompanyReservation>(detailKey)
-      const shouldCheckServer =
-        error instanceof ApiError || (error instanceof TypeError && variables.startedOnline)
-      if (!shouldCheckServer) return
+      const current = client.getQueryData<CompanyReservation | null>(detailKey)
+      // A denied action hides the details at once. Only a successful refresh can bring them back.
+      if (isUnavailable(error)) client.setQueryData(detailKey, null)
+      if (isForbidden(error)) removeCompanyReservations(client)
+      const notSent = error instanceof TypeError && !variables.startedOnline
+      if (notSent) return
 
       setCheckingState(true)
       try {
@@ -157,14 +245,43 @@ function ReservationDetails({ id }: { id: number }) {
             : []),
         ]
         await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })))
+        if (isUnknownOutcome(error) || isConflict(error)) {
+          setFeedback(checkedFeedback(error, variables.kind, null))
+          setUnresolved({ error, kind: variables.kind })
+        }
       } finally {
         setCheckingState(false)
       }
     },
+    onSettled: () => {
+      sendingRef.current = false
+    },
   })
   const reservation = query.data
-  const unavailable = isUnavailable(query.error)
   const busy = action.isPending || pending || checkingState
+  const idle = query.fetchStatus === 'idle'
+
+  // Every successful refresh updates the outcome until one shows that the action was recorded.
+  if (
+    unresolved &&
+    reservation &&
+    query.isSuccess &&
+    idle &&
+    !client.getQueryState(detailKey)?.isInvalidated
+  ) {
+    const checked = checkedFeedback(unresolved.error, unresolved.kind, reservation)
+    if (checked.color === 'teal') setUnresolved(null)
+    if (checked.message !== feedback?.message) setFeedback(checked)
+  }
+
+  function startHandoff(kind: HandoffAction) {
+    if (sendingRef.current || busy || query.isError || !idle) return
+    sendingRef.current = true
+    action.reset()
+    setFeedback(null)
+    setUnresolved(null)
+    action.mutate({ kind, startedOnline: navigator.onLine })
+  }
 
   useEffect(() => {
     if (feedback && !checkingState) {
@@ -173,17 +290,32 @@ function ReservationDetails({ id }: { id: number }) {
     }
   }, [feedback, checkingState])
 
-  if (query.isPending) return <PageLoader />
-  if (unavailable || (!reservation && query.isSuccess)) {
-    return <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+  // null is the answer to a denied request, also when a later refresh fails.
+  if (reservation === null) {
+    return (
+      <DetailsFallback>
+        <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
+      </DetailsFallback>
+    )
   }
-  if (!reservation && query.isError) {
-    return <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
+  if (!reservation) {
+    return (
+      <DetailsFallback>
+        {query.isPaused ? (
+          <PausedLoad />
+        ) : query.isError ? (
+          <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
+        ) : (
+          <PageLoader />
+        )}
+      </DetailsFallback>
+    )
   }
 
   return (
     <Stack gap="md" className={styles.page}>
-      {query.isError && reservation && (
+      {query.isPaused && <PausedLoad previousResults />}
+      {query.isError && !query.isPaused && (
         <LoadError
           retry={() => void query.refetch()}
           pending={query.isFetching}
@@ -197,7 +329,6 @@ function ReservationDetails({ id }: { id: number }) {
           </Alert>
         </div>
       )}
-      {checkingState && <Text role="status">Provjeravamo trenutačno stanje rezervacije…</Text>}
 
       {reservation && (
         <>
@@ -232,9 +363,15 @@ function ReservationDetails({ id }: { id: number }) {
                 </Text>
                 <Text>
                   <Text component="span" c="dimmed">
-                    Termin:{' '}
+                    Datum preuzimanja:{' '}
                   </Text>
-                  {formatDateRange(reservation.start_date, reservation.end_date)}
+                  {formatDate(reservation.start_date)}
+                </Text>
+                <Text>
+                  <Text component="span" c="dimmed">
+                    Datum povrata:{' '}
+                  </Text>
+                  {formatDate(reservation.end_date)}
                 </Text>
               </Stack>
             </Card>
@@ -298,36 +435,26 @@ function ReservationDetails({ id }: { id: number }) {
 
           <HandoffDetails reservation={reservation} />
 
-          {reservation.status === 'CONFIRMED' && !reservation.returned_at && (
+          {(canRecord(reservation, 'pickup') || canRecord(reservation, 'return')) && (
             <Group gap="sm" wrap="wrap">
-              {!reservation.picked_up_at && (
+              {canRecord(reservation, 'pickup') && (
                 <Button
                   mih={44}
                   loading={busy && action.variables?.kind === 'pickup'}
-                  disabled={busy || query.isError || query.isFetching}
-                  onClick={() => {
-                    if (busy || query.isError || query.fetchStatus !== 'idle') return
-                    action.reset()
-                    setFeedback(null)
-                    action.mutate({ kind: 'pickup', startedOnline: navigator.onLine })
-                  }}
+                  disabled={busy || query.isError || !idle}
+                  onClick={() => startHandoff('pickup')}
                 >
                   {busy && action.variables?.kind !== 'pickup'
                     ? 'Radnja se obrađuje…'
                     : 'Evidentiraj preuzimanje'}
                 </Button>
               )}
-              {!!reservation.picked_up_at && (
+              {canRecord(reservation, 'return') && (
                 <Button
                   mih={44}
                   loading={busy && action.variables?.kind === 'return'}
-                  disabled={busy || query.isError || query.isFetching}
-                  onClick={() => {
-                    if (busy || query.isError || query.fetchStatus !== 'idle') return
-                    action.reset()
-                    setFeedback(null)
-                    action.mutate({ kind: 'return', startedOnline: navigator.onLine })
-                  }}
+                  disabled={busy || query.isError || !idle}
+                  onClick={() => startHandoff('return')}
                 >
                   {busy && action.variables?.kind !== 'return'
                     ? 'Radnja se obrađuje…'
@@ -384,12 +511,11 @@ export default function CompanyReservationDetailsPage() {
         {backLabel}
       </Button>
       {valid ? (
-        <ReservationDetails key={`${user?.id}-${id}`} id={reservationId} />
+        <ReservationDetails key={`${user?.id}-${id}`} id={reservationId} userId={user?.id} />
       ) : (
-        <Stack gap="md">
-          <Title order={1}>Detalji rezervacije</Title>
+        <DetailsFallback>
           <Alert role="alert">Traženi podaci nisu dostupni.</Alert>
-        </Stack>
+        </DetailsFallback>
       )}
     </Container>
   )

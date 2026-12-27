@@ -12,6 +12,10 @@ export interface CurrentUser {
   role: Role
 }
 
+export const authKeys = {
+  me: () => ['auth', 'me'] as const,
+}
+
 // Returns null when nobody is logged in (401); other errors are thrown.
 export async function getCurrentUser(signal?: AbortSignal): Promise<CurrentUser | null> {
   try {

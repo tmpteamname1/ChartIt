@@ -44,6 +44,7 @@ import {
   getQuote,
   getVesselServices,
   invalidateBooking,
+  removeCompanyReservations,
   lookupCustomer,
   reservationKeys,
   RESERVATION_STATUS_LABELS,
@@ -326,7 +327,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   function handleAccessError(error: unknown) {
     if (!(error instanceof ApiError && error.status === 403)) throw error
-    queryClient.removeQueries({ queryKey: reservationKeys.company(), type: 'inactive' })
+    removeCompanyReservations(queryClient)
     return null
   }
 
@@ -391,7 +392,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     // Invalidation alone preserves the previous data if either access check fails.
     const queryKey = reservationKeys.company()
     void queryClient.cancelQueries({ queryKey })
-    queryClient.removeQueries({ queryKey, type: 'inactive' })
+    removeCompanyReservations(queryClient)
     queryClient.setQueriesData({ queryKey, type: 'active' }, () => null)
     void queryClient.invalidateQueries({ queryKey })
     return true

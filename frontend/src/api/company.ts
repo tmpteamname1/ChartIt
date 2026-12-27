@@ -1,10 +1,10 @@
 // Company panel API for the owner (VLASNIK): fleet (#101, #102, #210), vessel photos (#211),
-// additional services (#212) and unavailability periods (#213).
+// additional services (#212), unavailability periods (#213), employees (#220) and profile (#221).
 // The backend limits every call to the logged-in user's company (ADR-02); another company's
 // vessel or service answers 404. Request and response keep DecimalField values as strings.
 // Photo calls use an in-memory mock until #211 is merged; the rest call the backend.
 
-import type { NamedRef, Paginated, VesselPhoto } from './catalog'
+import type { Company, NamedRef, Paginated, VesselPhoto } from './catalog'
 import { apiGet, apiPatch, apiPost, toQueryString } from './client'
 import { photoMock } from './mocks/company-photos'
 
@@ -104,6 +104,10 @@ export interface ConflictingReservation {
 //   reservationKeys.busyPeriods(vesselId) and reservationKeys.quotes(vesselId).
 export const companyKeys = {
   all: ['company'] as const,
+  // Add or update can change the order on every page. Profile changes also affect catalogKeys.all.
+  employees: () => [...companyKeys.all, 'employees'] as const,
+  employeePage: (page: number) => [...companyKeys.employees(), page] as const,
+  profile: () => [...companyKeys.all, 'profile'] as const,
   vesselLists: () => [...companyKeys.all, 'vessels'] as const,
   vessels: (page: number) => [...companyKeys.vesselLists(), page] as const,
   vessel: (id: number) => [...companyKeys.all, 'vessel', id] as const,
@@ -200,4 +204,41 @@ export function createUnavailability(
   data: UnavailabilityInput,
 ): Promise<Unavailability> {
   return apiPost<Unavailability>(`/api/company/vessels/${vesselId}/unavailabilities/`, data)
+}
+
+export interface Employee {
+  id: number
+  first_name: string
+  last_name: string
+  email: string
+  is_active: boolean
+}
+
+export type EmployeeUpdate = Partial<Pick<Employee, 'first_name' | 'last_name' | 'is_active'>>
+export type CompanyProfile = Company & { oib: string }
+export type CompanyProfileUpdate = Partial<Pick<CompanyProfile, 'address' | 'email' | 'phone'>>
+
+// GET /api/company/employees/?page=N
+export function getEmployees(page = 1, signal?: AbortSignal): Promise<Paginated<Employee>> {
+  return apiGet('/api/company/employees/' + pageQuery(page), signal)
+}
+
+// POST /api/company/employees/
+export function addEmployee(email: string): Promise<Employee> {
+  return apiPost('/api/company/employees/', { email })
+}
+
+// PATCH /api/company/employees/<id>/
+export function updateEmployee(id: number, data: EmployeeUpdate): Promise<Employee> {
+  return apiPatch(`/api/company/employees/${id}/`, data)
+}
+
+// GET /api/company/profile/
+export function getCompanyProfile(signal?: AbortSignal): Promise<CompanyProfile> {
+  return apiGet('/api/company/profile/', signal)
+}
+
+// PATCH /api/company/profile/
+export function updateCompanyProfile(data: CompanyProfileUpdate): Promise<CompanyProfile> {
+  return apiPatch('/api/company/profile/', data)
 }

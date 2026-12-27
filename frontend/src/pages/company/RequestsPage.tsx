@@ -42,6 +42,7 @@ import {
   getCompanyReservations,
   invalidateBooking,
   rejectReservation,
+  removeCompanyReservations,
   reservationKeys,
   type CompanyReservation,
 } from '../../api/reservations'
@@ -349,10 +350,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       getCompanyReservations(REQUEST_FILTERS, page, signal).catch((error: unknown) => {
         if (!(error instanceof ApiError && error.status === 403)) throw error
         // A later network failure must not bring back pages from before access was denied.
-        queryClient.removeQueries({
-          queryKey: reservationKeys.companyLists(REQUEST_FILTERS),
-          type: 'inactive',
-        })
+        removeCompanyReservations(queryClient)
         return null
       }),
     placeholderData: keepPreviousData,
