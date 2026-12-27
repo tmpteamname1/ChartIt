@@ -1,5 +1,6 @@
 from django.db.models import Prefetch
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
@@ -7,13 +8,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import HasActiveCompany, IsCompanyEmployee, IsCustomer
+from companies.mixins import CompanyScopedMixin
+from fleet.filters import StableOrderingFilter
 
 from .domain import RentalPeriod
+from .filters import CompanyReservationFilter
 from .models import Reservation, SelectedService
 from .serializers import (
     CancelReservationSerializer,
+    CompanyReservationCreateSerializer,
+    CompanyReservationSerializer,
     CustomerLookupQuerySerializer,
     CustomerLookupSerializer,
+    RejectReservationSerializer,
     ReservationQuoteQuerySerializer,
     ReservationQuoteSerializer,
     ReservationRequestSerializer,
@@ -150,3 +157,125 @@ class CustomerLookupView(APIView):
         query.is_valid(raise_exception=True)
         customer = default_service().find_customer(request.user, query.validated_data['email'])
         return Response(CustomerLookupSerializer(customer).data)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary='Popis rezervacija tvrtke',
+        description=(
+            'Rezervacije plovila tvrtke prijavljenog vlasnika ili djelatnika. Filtri: '
+            '`status`, `vessel`, `start_date_from`, `start_date_to`. Sortiranje: '
+            '`ordering` po `start_date` ili `created_at` (zadano `start_date`).'
+        ),
+    ),
+    retrieve=extend_schema(
+        summary='Detalji rezervacije tvrtke',
+        description='Rezervacija druge tvrtke vraća 404, kao da ne postoji.',
+    ),
+    create=extend_schema(
+        summary='Nova rezervacija za korisnika',
+        description=(
+            'Djelatnik unosi potvrđenu rezervaciju za registriranog korisnika (UC-05). '
+            'Tvrtka se uzima iz prijavljenog korisnika. Plovilo druge tvrtke vraća 400 '
+            'uz polje `vessel`, a nepostojeći ili nekorisnički račun 400 uz '
+            '`customer_email`. Zauzet termin vraća 409 `period_unavailable`.'
+        ),
+        request=CompanyReservationCreateSerializer,
+        responses={
+            201: CompanyReservationSerializer,
+            400: OpenApiResponse(description='Neispravni podaci (greške po poljima).'),
+            409: OpenApiResponse(description='period_unavailable: termin je zauzet.'),
+        },
+    ),
+)
+class CompanyReservationViewSet(
+    CompanyScopedMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Rezervacije tvrtke u panelu (UC-05, UC-12). Tuđa rezervacija daje 404."""
+
+    company_field = 'vessel__company'
+    permission_classes = [IsCompanyEmployee]
+    serializer_class = CompanyReservationSerializer
+    queryset = reservations_with_details().select_related('customer', 'processed_by')
+    http_method_names = ['get', 'post', 'head', 'options']
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
+    filterset_class = CompanyReservationFilter
+    ordering_fields = ['start_date', 'created_at']
+    ordering = ['start_date']
+
+    def filter_queryset(self, queryset):
+        # Filteri i sortiranje vrijede samo za popis, ne za detalje i akcije.
+        if self.action != 'list':
+            return queryset
+        return super().filter_queryset(queryset)
+
+    def _data(self, reservation):
+        """Ponovno učitana rezervacija (sa svim vezama) nakon promjene."""
+        return CompanyReservationSerializer(self.get_queryset().get(pk=reservation.pk)).data
+
+    def create(self, request, *args, **kwargs):
+        body = CompanyReservationCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        reservation = default_service().create_for_customer(
+            employee=request.user,
+            customer_email=data['customer_email'],
+            vessel_id=data['vessel'],
+            period=RentalPeriod(data['start_date'], data['end_date']),
+            number_of_people=data['number_of_people'],
+            service_ids=data['services'],
+        )
+        return Response(self._data(reservation), status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        summary='Potvrdi zahtjev za rezervaciju',
+        request=None,
+        responses={
+            200: CompanyReservationSerializer,
+            404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
+            409: OpenApiResponse(description='invalid_status_transition.'),
+        },
+    )
+    @action(detail=True, methods=['post'])
+    def confirm(self, request, pk=None):
+        reservation = self.get_object()  # tuđa tvrtka: 404
+        default_service().confirm(request.user, reservation.pk)
+        return Response(self._data(reservation))
+
+    @extend_schema(
+        summary='Odbij zahtjev za rezervaciju',
+        request=RejectReservationSerializer,
+        responses={
+            200: CompanyReservationSerializer,
+            400: OpenApiResponse(description='Razlog je obavezan (polje `reason`).'),
+            404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
+            409: OpenApiResponse(description='invalid_status_transition.'),
+        },
+    )
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+        reservation = self.get_object()
+        body = RejectReservationSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        default_service().reject(request.user, reservation.pk, body.validated_data['reason'])
+        return Response(self._data(reservation))
+
+    @extend_schema(
+        summary='Otkaži rezervaciju',
+        request=CancelReservationSerializer,
+        responses={
+            200: CompanyReservationSerializer,
+            404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
+            409: OpenApiResponse(description='invalid_status_transition.'),
+        },
+    )
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        reservation = self.get_object()
+        body = CancelReservationSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        default_service().cancel(request.user, reservation.pk, body.validated_data['reason'])
+        return Response(self._data(reservation))
