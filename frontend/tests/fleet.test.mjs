@@ -1113,3 +1113,46 @@ test('a late reorder cannot change which photo the owner confirms removing', asy
   await page.getByText('Fotografije (1/10)').waitFor()
   assert.notEqual(await page.locator('form img').getAttribute('src'), target)
 })
+
+test('late third photo after creation refreshes an already open edit form', async (t) => {
+  const saved = companyVessel(94, { name: 'Školjić' })
+  const pending = Promise.withResolvers()
+  let creates = 0
+  let reads = 0
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        creates++
+        return send(saved, 201)
+      }
+      return send(list(creates ? [saved] : []))
+    },
+    [api + '94/']: async (send) => {
+      // Only delay the third upload's access check. The edit form must load meanwhile.
+      if (++reads === 3) await pending.promise
+      return send(saved)
+    },
+  })
+  t.after(() => pending.resolve())
+  await page.goto(fleet)
+  await add(page).click()
+  await fillForm(page)
+  await page.locator('input[type=file]').setInputFiles(['a.png', 'b.png', 'c.png'].map(photoFile))
+  await page.getByText('Fotografije (3/10)').waitFor()
+  await save(page).click()
+  await page.getByText('Prijenos 3 od 3 – c.png').waitFor()
+  await page.goBack()
+  await page.getByRole('table').getByRole('link', { name: 'Izmijeni' }).click()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  await field(page, 'name').fill('Nespremljeni naziv')
+  pending.resolve()
+  await page.getByText('Fotografije (3/10)').waitFor()
+  const images = page.locator('form img')
+  const first = await images.first().getAttribute('src')
+  await button(page, 'Pomakni desno – fotografija 1').click()
+  await page.getByText('Fotografija je sada na mjestu 2.').waitFor()
+  assert.equal(await images.nth(1).getAttribute('src'), first)
+  assert.equal(await field(page, 'name').inputValue(), 'Nespremljeni naziv')
+  assert.equal(creates, 1)
+})

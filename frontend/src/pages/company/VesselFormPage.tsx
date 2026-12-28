@@ -527,6 +527,8 @@ function NewVesselForm() {
     mutationFn: async (values: VesselCreate) => {
       const vessel = await createVessel(values)
       const { failures } = await uploadPhotos(vessel.id, files, setProgress)
+      // The owner may already have opened the edit form while the uploads were in progress.
+      void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
       return { vessel, failures }
     },
     // Never queue or retry a creation if the connection drops during submission.
