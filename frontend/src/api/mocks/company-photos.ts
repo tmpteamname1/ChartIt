@@ -15,7 +15,7 @@ const photosByVessel = new Map<number, VesselPhoto[]>()
 // One counter for placeholder and uploaded photos, so every photo id is unique.
 let nextPhotoId = 1
 
-// Every vessel starts with 1–3 placeholder photos, the same count on every load.
+// Each pre-existing vessel starts with 1–3 placeholder photos, the same count on every load.
 function photosOf(vesselId: number): VesselPhoto[] {
   let photos = photosByVessel.get(vesselId)
   if (!photos) {
@@ -71,6 +71,10 @@ function copy(photos: VesselPhoto[]): VesselPhoto[] {
 }
 
 export const photoMock = {
+  initializeEmpty(vesselId: number) {
+    photosByVessel.set(vesselId, [])
+  },
+
   // Photos of a vessel whose access the caller has already checked.
   list(vesselId: number): VesselPhoto[] {
     return copy(photosOf(vesselId))

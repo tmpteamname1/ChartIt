@@ -29,13 +29,17 @@ import {
   getCompanyVessel,
   updateVessel,
   type CompanyVessel,
+  type CompanyVesselDetail,
   type VesselCreate,
   type VesselUpdate,
 } from '../../api/company'
 import { reservationKeys } from '../../api/reservations'
+import { useAuth } from '../../auth/AuthContext'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import PageTitle from '../../layouts/PageTitle'
+import VesselPhotos from './VesselPhotos'
+import { usePhotoUpload } from './photoUpload'
 import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
@@ -243,6 +247,8 @@ interface VesselFormFieldsProps {
   title: string
   submitLabel: string
   returnTo: string
+  photosBusy: boolean
+  photos: ReactNode
   initialVessel?: CompanyVessel
   categories?: NamedRef[]
   ports?: NamedRef[]
@@ -263,6 +269,8 @@ function VesselFormView({
   title,
   submitLabel,
   returnTo,
+  photosBusy,
+  photos,
   initialVessel,
   categories,
   ports,
@@ -314,7 +322,7 @@ function VesselFormView({
         </Alert>
       )}
       <Box component="form" className={styles.form} ref={formRef} onSubmit={onSubmit} noValidate>
-        <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
+        <Fieldset variant="unstyled" disabled={isPending || photosBusy}>
           <Stack>
             <Card>
               <Stack>
@@ -451,6 +459,7 @@ function VesselFormView({
                 </SimpleGrid>
               </Stack>
             </Card>
+            {photos}
             <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end" gap="sm">
               <Button type="button" variant="default" onClick={() => void navigate(returnTo)}>
                 Odustani
@@ -493,10 +502,15 @@ function useFocusFormErrors(
 }
 
 function NewVesselForm() {
+  const uploadPhotos = usePhotoUpload()
+  const { user } = useAuth()
+  const [files, setFiles] = useState<File[]>([])
+  const [progress, setProgress] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
+  const [photosBusy, setPhotosBusy] = useState(false)
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
@@ -510,7 +524,13 @@ function NewVesselForm() {
     queryFn: ({ signal }) => getPorts(signal),
   })
   const { mutate, isPending } = useMutation({
-    mutationFn: createVessel,
+    mutationFn: async (values: VesselCreate) => {
+      const vessel = await createVessel(values)
+      const { failures } = await uploadPhotos(vessel.id, files, setProgress)
+      // The owner may already have opened the edit form while the uploads were in progress.
+      void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
+      return { vessel, failures }
+    },
     // Never queue or retry a creation if the connection drops during submission.
     networkMode: 'always',
     retry: false,
@@ -533,7 +553,15 @@ function NewVesselForm() {
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || isPending || loadingOptions || optionsError || optionsEmpty) return
+    if (
+      photosBusy ||
+      submitting.current ||
+      isPending ||
+      loadingOptions ||
+      optionsError ||
+      optionsEmpty
+    )
+      return
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
@@ -552,7 +580,14 @@ function NewVesselForm() {
 
     submitting.current = true
     mutate(values, {
-      onSuccess: (vessel) => {
+      onSuccess: ({ vessel, failures }) => {
+        if (failures.length) {
+          void navigate(`${fleetPath}/${vessel.id}`, {
+            replace: true,
+            state: { createdId: vessel.id, ownerId: user?.id, photoFailures: failures },
+          })
+          return
+        }
         void navigate(fleetPath, {
           replace: true,
           state: { fleetNotice: { title: 'Plovilo je dodano u flotu.', body: vessel.name } },
@@ -589,6 +624,15 @@ function NewVesselForm() {
   return (
     <VesselFormView
       title="Novo plovilo"
+      photos={
+        <VesselPhotos
+          files={files}
+          onChange={setFiles}
+          progress={progress}
+          busy={photosBusy}
+          onBusy={setPhotosBusy}
+        />
+      }
       submitLabel="Spremi plovilo"
       returnTo={fleetPath}
       categories={categories.data}
@@ -602,6 +646,7 @@ function NewVesselForm() {
         if (ports.isError) void ports.refetch()
       }}
       isPending={isPending}
+      photosBusy={photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -617,7 +662,7 @@ function EditVesselForm({
   ports,
   returnTo,
 }: {
-  vessel: CompanyVessel
+  vessel: CompanyVesselDetail
   categories: NamedRef[]
   ports: NamedRef[]
   returnTo: string
@@ -626,6 +671,7 @@ function EditVesselForm({
   const queryClient = useQueryClient()
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
+  const [photosBusy, setPhotosBusy] = useState(false)
   const submitting = useRef(false)
   const baselineRef = useRef<VesselCreate>(toVesselFormValues(vessel))
   const uncertainFieldsRef = useRef<Set<keyof VesselCreate>>(new Set())
@@ -684,7 +730,7 @@ function EditVesselForm({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || isPending) return
+    if (photosBusy || submitting.current || isPending) return
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
@@ -756,6 +802,7 @@ function EditVesselForm({
       title="Izmjena plovila"
       submitLabel="Spremi promjene"
       returnTo={returnTo}
+      photos={<VesselPhotos vessel={vessel} busy={photosBusy} onBusy={setPhotosBusy} />}
       initialVessel={vessel}
       categories={categories}
       ports={ports}
@@ -765,6 +812,7 @@ function EditVesselForm({
       optionsFetching={false}
       onRetryOptions={() => {}}
       isPending={isPending}
+      photosBusy={photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -803,7 +851,7 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
   // Freeze the initial snapshot once all three resources have loaded so a background
   // refetch never remounts the form or clears unsaved user input.
   const [snapshot, setSnapshot] = useState<{
-    vessel: CompanyVessel
+    vessel: CompanyVesselDetail
     categories: NamedRef[]
     ports: NamedRef[]
   } | null>(null)
@@ -825,8 +873,10 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
     })
   }
 
-  if (vesselQuery.error instanceof ApiError && vesselQuery.error.status === 404) {
-    return <VesselNotFound />
+  if (vesselQuery.error instanceof ApiError) {
+    // Drop the frozen form on loss of access. A retry must load a fresh snapshot.
+    if (snapshot && [403, 404].includes(vesselQuery.error.status)) setSnapshot(null)
+    if (vesselQuery.error.status === 404) return <VesselNotFound />
   }
 
   const pageTitle = snapshot ? `Izmjena plovila – ${snapshot.vessel.name}` : 'Izmjena plovila'
@@ -836,7 +886,11 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
       <>
         <PageTitle title={pageTitle} />
         <EditVesselForm
-          vessel={snapshot.vessel}
+          // Keep the text fields frozen, but include uploads completed after this form opened.
+          vessel={{
+            ...snapshot.vessel,
+            photos: vesselQuery.data?.photos ?? snapshot.vessel.photos,
+          }}
           categories={snapshot.categories}
           ports={snapshot.ports}
           returnTo={returnTo}
@@ -890,14 +944,15 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
 
 function VesselFormPage() {
   const { id } = useParams()
+  const { user } = useAuth()
   useEffect(() => {
     window.scrollTo({ top: 0 })
   }, [id])
-  if (!id) return <NewVesselForm />
+  if (!id) return <NewVesselForm key={user?.id} />
   const vesselId = Number(id)
   const validId = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(vesselId)
   if (!validId) return <VesselNotFound />
-  return <EditVesselPage key={vesselId} vesselId={vesselId} />
+  return <EditVesselPage key={`${user?.id}-${vesselId}`} vesselId={vesselId} />
 }
 
 export default VesselFormPage
