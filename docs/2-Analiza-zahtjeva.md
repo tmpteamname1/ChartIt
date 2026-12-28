@@ -102,8 +102,8 @@ Stanje realizacije u tablici odnosi se na prvu predaju od 20. 11. 2026. Oznaka *
 | F-10 | UC-09 | Panel tvrtke; Upravljanje flotom | *na čekanju* |
 | F-11 | UC-05, UC-12 | Panel tvrtke; Usluga rezervacija | CompanyReservationApiTests provjerava popis s filtrima, detalje, potvrdu, odbijanje, otkazivanje i stvaranje rezervacije za korisnika (UC-05). Tuđa tvrtka daje 404, a korisnik i administrator 403. Drugi djelatnik koji obradi isti zahtjev dobiva invalid_status_transition (UC-12, 3a). API je spojen nakon predaje (#158). |
 | F-12 | UC-03 | Korisnički dio; Usluga rezervacija. `POST /api/my-reservations/<id>/cancel/` i polje `can_cancel` spojeni su nakon predaje (#157). | `CustomerApiTests` provjerava otkazivanje vlastite rezervacije, odbijanje na dan početka najma (`invalid_status_transition`) i `can_cancel` za sva stanja. Rok otkazivanja provjeravaju i testovi domene (#155). Ekran otkazivanja bio je planiran. |
-| F-13 | UC-06, UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
-| F-14 | UC-13 | Panel tvrtke; Usluga rezervacija | *na čekanju* |
+| F-13 | UC-06, UC-13 | Panel tvrtke; Usluga rezervacija | CompanyReservationApiTests provjerava raspored: preuzimanje potvrđene rezervacije s početkom u razdoblju, povrat potvrđene ili završene rezervacije s krajem u razdoblju, granične dane i redoslijed po datumu. Tuđa tvrtka ne vidi događaje, razdoblje dulje od 31 dan ili s krajem prije početka daje 400, a korisnik i administrator 403. API je spojen nakon predaje (#159). |
+| F-14 | UC-13 | Panel tvrtke; Usluga rezervacija | CompanyReservationApiTests provjerava evidentiranje preuzimanja i povrata: vrijeme postavlja poslužitelj, a nakon povrata rezervacija je COMPLETED i ima returned_at. Povrat bez preuzimanja, drugo preuzimanje i drugi povrat daju invalid_status_transition (409) bez promjene stanja. API je spojen nakon predaje (#159). |
 | F-15 | UC-07 | Panel tvrtke; Statistika i izvještaj | *na čekanju* |
 | F-16 | UC-11 | Usluga vremenske prognoze (ADR-05) | *na čekanju* |
 | F-17 | UC-11 | Web klijent (kartografske pločice iz preglednika) | *na čekanju* |

@@ -205,3 +205,57 @@ class CompanyReservationCreateSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+
+
+class ScheduleQuerySerializer(serializers.Serializer):
+    """Query parameters for an inclusive range of up to 31 days."""
+
+    MAX_DAYS = 31
+
+    to = serializers.DateField(help_text='Zadnji dan razdoblja (uključivo).')
+
+    def get_fields(self):
+        # "from" is a Python keyword.
+        return {
+            'from': serializers.DateField(help_text='Prvi dan razdoblja (uključivo).'),
+            **super().get_fields(),
+        }
+
+    def validate(self, attrs):
+        start, end = attrs['from'], attrs['to']
+        if start > end:
+            raise serializers.ValidationError({'to': 'Kraj razdoblja ne smije biti prije početka.'})
+        if (end - start).days + 1 > self.MAX_DAYS:
+            raise serializers.ValidationError({'to': 'Razdoblje može imati najviše 31 dan.'})
+        return attrs
+
+
+class ScheduleVesselSerializer(serializers.Serializer):
+    # The schedule uses the home port at booking, even if the vessel has since moved.
+    id = serializers.IntegerField(source='vessel_id')
+    name = serializers.CharField(source='vessel.name')
+    home_port = ReservationPortSerializer(source='pickup_port', read_only=True)
+
+
+class ScheduleCustomerSerializer(serializers.Serializer):
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    email = serializers.EmailField()
+
+
+class ScheduleReservationSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=Reservation.Status.choices)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    number_of_people = serializers.IntegerField()
+    picked_up_at = serializers.DateTimeField(allow_null=True)
+    returned_at = serializers.DateTimeField(allow_null=True)
+    vessel = ScheduleVesselSerializer(source='*')
+    customer = ScheduleCustomerSerializer()
+
+
+class ScheduleEventSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    type = serializers.ChoiceField(choices=['pickup', 'return'])
+    reservation = ScheduleReservationSerializer()
