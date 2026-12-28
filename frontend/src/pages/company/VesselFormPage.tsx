@@ -884,7 +884,11 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
       <>
         <PageTitle title={pageTitle} />
         <EditVesselForm
-          vessel={snapshot.vessel}
+          // Keep the text fields frozen, but include uploads completed after this form opened.
+          vessel={{
+            ...snapshot.vessel,
+            photos: vesselQuery.data?.photos ?? snapshot.vessel.photos,
+          }}
           categories={snapshot.categories}
           ports={snapshot.ports}
           returnTo={returnTo}

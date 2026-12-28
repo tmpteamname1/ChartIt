@@ -80,7 +80,7 @@ export default function VesselPhotos(props: Props) {
   const { user } = useAuth()
   const uploadPhotos = usePhotoUpload()
   const vessel = 'vessel' in props ? props.vessel : undefined
-  const [saved, setSaved] = useState(vessel?.photos ?? [])
+  const saved = vessel?.photos ?? []
   const [initialFailures] = useState<string[]>(() =>
     vessel &&
     state?.createdId === vessel.id &&
@@ -97,7 +97,7 @@ export default function VesselPhotos(props: Props) {
   }, [initialFailures, state, navigate, pathname, search, hash])
   const [status, setStatus] = useState('')
   const busy = props.busy
-  const [removing, setRemoving] = useState<number | null>(null)
+  const [removeTarget, setRemoveTarget] = useState<File | number | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLButtonElement>(null)
   const alert = useRef<HTMLDivElement>(null)
@@ -107,7 +107,11 @@ export default function VesselPhotos(props: Props) {
   const items = 'files' in props ? props.files : saved
   const progress = 'progress' in props ? props.progress : ''
   const full = items.length >= maxPhotos
-  const selected = removing === null ? null : items[removing]
+  // The list can change while the confirmation dialog is open.
+  const removing = items.findIndex(
+    (item) => (item instanceof File ? item : item.id) === removeTarget,
+  )
+  const selected = items[removing]
   const removeTrigger = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
@@ -137,6 +141,14 @@ export default function VesselPhotos(props: Props) {
     }
   }
 
+  function updatePhotos(photos: VesselPhoto[]) {
+    if (!vessel) return
+    // Do not overwrite a newer response or recreate the cache after a session change.
+    client.setQueryData<CompanyVesselDetail>(companyKeys.vessel(vessel.id), (current) =>
+      current?.photos === saved ? { ...current, photos } : undefined,
+    )
+  }
+
   function refresh() {
     if (!vessel) return
     void client.invalidateQueries({ queryKey: companyKeys.vessel(vessel.id) })
@@ -162,7 +174,7 @@ export default function VesselPhotos(props: Props) {
       setStatus('')
     } else {
       const { uploaded, failures } = await uploadPhotos(props.vessel.id, valid, setStatus)
-      setSaved([...saved, ...uploaded])
+      if (uploaded.length) updatePhotos([...saved, ...uploaded])
       errors.push(...failures)
       setStatus(uploaded.length ? `Broj prenesenih fotografija: ${uploaded.length}.` : '')
       if (valid.length) refresh()
@@ -186,7 +198,7 @@ export default function VesselPhotos(props: Props) {
       const [photo] = next.splice(index, 1)
       if (offset) {
         next.splice(index + offset, 0, photo)
-        setSaved(
+        updatePhotos(
           await reorderVesselPhotos(
             props.vessel.id,
             next.map((p) => p.id),
@@ -194,7 +206,7 @@ export default function VesselPhotos(props: Props) {
         )
       } else {
         await deleteVesselPhoto(props.vessel.id, photo.id)
-        setSaved(next)
+        updatePhotos(next)
       }
       refresh()
     }
@@ -342,7 +354,7 @@ export default function VesselPhotos(props: Props) {
                       disabled={busy}
                       onClick={(event) => {
                         removeTrigger.current = event.currentTarget
-                        setRemoving(index)
+                        setRemoveTarget(item instanceof File ? item : item.id)
                       }}
                     >
                       <IconTrash aria-hidden size={18} />
@@ -366,9 +378,9 @@ export default function VesselPhotos(props: Props) {
         )}
       </Stack>
       <Modal
-        opened={removing !== null}
+        opened={removing >= 0}
         onClose={() => {
-          if (!busy) setRemoving(null)
+          if (!busy) setRemoveTarget(null)
         }}
         title="Ukloniti fotografiju?"
         withCloseButton={false}
@@ -389,7 +401,9 @@ export default function VesselPhotos(props: Props) {
           <Text style={{ overflowWrap: 'anywhere' }}>
             {selected instanceof File
               ? `„${selected.name}”`
-              : `Fotografija broj ${(removing ?? 0) + 1}`}{' '}
+              : selected
+                ? `Fotografija broj ${removing + 1}`
+                : 'Fotografija'}{' '}
             {vessel ? 'uklonit će se s plovila odmah.' : 'neće se prenijeti pri spremanju plovila.'}
           </Text>
           <Group justify="flex-end">
@@ -398,7 +412,7 @@ export default function VesselPhotos(props: Props) {
               disabled={busy}
               data-autofocus
               variant="default"
-              onClick={() => setRemoving(null)}
+              onClick={() => setRemoveTarget(null)}
             >
               Odustani
             </Button>
@@ -407,10 +421,10 @@ export default function VesselPhotos(props: Props) {
               color="red"
               loading={busy}
               onClick={async () => {
-                if (removing === null || busy) return
+                if (removing < 0 || busy) return
                 removeTrigger.current = null
                 await run(() => change(removing, 0))
-                setRemoving(null)
+                setRemoveTarget(null)
               }}
             >
               Ukloni

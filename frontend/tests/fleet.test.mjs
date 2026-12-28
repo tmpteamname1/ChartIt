@@ -1045,3 +1045,71 @@ test('vessel photos keep the original order and unsaved data on server rejection
   await page.getByText('Fotografija je sada na mjestu 2.').waitFor()
   assert.deepEqual(await sources(), before.reverse())
 })
+
+async function openFleetWithDelayedPhotoAction(t) {
+  const vessel = companyVessel(82)
+  const pending = Promise.withResolvers()
+  let delayNext = false
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send) => send(list([vessel])),
+    [api + '82/']: async (send) => {
+      // The photo mock checks access with a GET before adding the file.
+      if (delayNext) {
+        delayNext = false
+        await pending.promise
+      }
+      return send(vessel)
+    },
+  })
+  await page.route('**/mock-photos/**', (route) =>
+    route.fulfill({ contentType: 'image/png', body: photoFile('a.png').buffer }),
+  )
+  const edit = page.getByRole('table').getByRole('link', { name: 'Izmijeni' })
+  await page.goto(fleet)
+  await edit.click()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  const delay = () => {
+    delayNext = true
+    return page.waitForRequest('**/api/company/vessels/82/')
+  }
+  return { page, edit, delay, finish: pending.resolve }
+}
+
+test('late photo upload refreshes a reopened edit form without replacing unsaved fields', async (t) => {
+  const { page, edit, delay, finish } = await openFleetWithDelayedPhotoAction(t)
+  const started = delay()
+  await page.locator('input[type=file]').setInputFiles(photoFile('krma.png'))
+  await started
+  await page.goBack()
+  await edit.click()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  await field(page, 'name').fill('Nespremljeni naziv')
+  finish()
+  await page.getByText('Fotografije (3/10)').waitFor()
+  const uploaded = page.locator('form img[src^="blob:"]')
+  await uploaded.waitFor()
+  await button(page, 'Pomakni desno – fotografija 2').click()
+  await page.getByText('Fotografija je sada na mjestu 3.').waitFor()
+  assert.match(await page.locator('form img').nth(1).getAttribute('src'), /^blob:/)
+  assert.equal(await field(page, 'name').inputValue(), 'Nespremljeni naziv')
+})
+
+test('a late reorder cannot change which photo the owner confirms removing', async (t) => {
+  const { page, edit, delay, finish } = await openFleetWithDelayedPhotoAction(t)
+  const started = delay()
+  await button(page, 'Pomakni desno – fotografija 1').click()
+  await started
+  await page.goBack()
+  await edit.click()
+  await button(page, 'Ukloni fotografiju 1').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(/Fotografija broj 1/).waitFor()
+  const target = await dialog.locator('img').getAttribute('src')
+  finish()
+  await dialog.getByText(/Fotografija broj 2/).waitFor()
+  assert.equal(await dialog.locator('img').getAttribute('src'), target)
+  await button(dialog, 'Ukloni').click()
+  await page.getByText('Fotografije (1/10)').waitFor()
+  assert.notEqual(await page.locator('form img').getAttribute('src'), target)
+})
