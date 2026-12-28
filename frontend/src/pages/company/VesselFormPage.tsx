@@ -29,6 +29,7 @@ import {
   getCompanyVessel,
   updateVessel,
   type CompanyVessel,
+  type CompanyVesselDetail,
   type VesselCreate,
   type VesselUpdate,
 } from '../../api/company'
@@ -36,6 +37,8 @@ import { reservationKeys } from '../../api/reservations'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import PageTitle from '../../layouts/PageTitle'
+import VesselPhotos from './VesselPhotos'
+import { uploadPhotos } from './photoUpload'
 import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
@@ -243,6 +246,7 @@ interface VesselFormFieldsProps {
   title: string
   submitLabel: string
   returnTo: string
+  photos: ReactNode
   initialVessel?: CompanyVessel
   categories?: NamedRef[]
   ports?: NamedRef[]
@@ -263,6 +267,7 @@ function VesselFormView({
   title,
   submitLabel,
   returnTo,
+  photos,
   initialVessel,
   categories,
   ports,
@@ -451,6 +456,7 @@ function VesselFormView({
                 </SimpleGrid>
               </Stack>
             </Card>
+            {photos}
             <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end" gap="sm">
               <Button type="button" variant="default" onClick={() => void navigate(returnTo)}>
                 Odustani
@@ -493,10 +499,13 @@ function useFocusFormErrors(
 }
 
 function NewVesselForm() {
+  const [files, setFiles] = useState<File[]>([])
+  const [progress, setProgress] = useState('')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
+  const [photosBusy, setPhotosBusy] = useState(false)
   const submitting = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
@@ -510,7 +519,11 @@ function NewVesselForm() {
     queryFn: ({ signal }) => getPorts(signal),
   })
   const { mutate, isPending } = useMutation({
-    mutationFn: createVessel,
+    mutationFn: async (values: VesselCreate) => {
+      const vessel = await createVessel(values)
+      const { failures } = await uploadPhotos(vessel.id, files, setProgress)
+      return { vessel, failures }
+    },
     // Never queue or retry a creation if the connection drops during submission.
     networkMode: 'always',
     retry: false,
@@ -533,7 +546,15 @@ function NewVesselForm() {
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || isPending || loadingOptions || optionsError || optionsEmpty) return
+    if (
+      photosBusy ||
+      submitting.current ||
+      isPending ||
+      loadingOptions ||
+      optionsError ||
+      optionsEmpty
+    )
+      return
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
@@ -552,7 +573,14 @@ function NewVesselForm() {
 
     submitting.current = true
     mutate(values, {
-      onSuccess: (vessel) => {
+      onSuccess: ({ vessel, failures }) => {
+        if (failures.length) {
+          void navigate(`${fleetPath}/${vessel.id}`, {
+            replace: true,
+            state: { createdId: vessel.id, photoFailures: failures },
+          })
+          return
+        }
         void navigate(fleetPath, {
           replace: true,
           state: { fleetNotice: { title: 'Plovilo je dodano u flotu.', body: vessel.name } },
@@ -589,6 +617,14 @@ function NewVesselForm() {
   return (
     <VesselFormView
       title="Novo plovilo"
+      photos={
+        <VesselPhotos
+          files={files}
+          onChange={setFiles}
+          progress={progress}
+          onBusy={setPhotosBusy}
+        />
+      }
       submitLabel="Spremi plovilo"
       returnTo={fleetPath}
       categories={categories.data}
@@ -601,7 +637,7 @@ function NewVesselForm() {
         if (categories.isError) void categories.refetch()
         if (ports.isError) void ports.refetch()
       }}
-      isPending={isPending}
+      isPending={isPending || photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -617,7 +653,7 @@ function EditVesselForm({
   ports,
   returnTo,
 }: {
-  vessel: CompanyVessel
+  vessel: CompanyVesselDetail
   categories: NamedRef[]
   ports: NamedRef[]
   returnTo: string
@@ -626,6 +662,7 @@ function EditVesselForm({
   const queryClient = useQueryClient()
   const formRef = useRef<HTMLFormElement>(null)
   const formErrorRef = useRef<HTMLDivElement>(null)
+  const [photosBusy, setPhotosBusy] = useState(false)
   const submitting = useRef(false)
   const baselineRef = useRef<VesselCreate>(toVesselFormValues(vessel))
   const uncertainFieldsRef = useRef<Set<keyof VesselCreate>>(new Set())
@@ -684,7 +721,7 @@ function EditVesselForm({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || isPending) return
+    if (photosBusy || submitting.current || isPending) return
 
     const { values, errors } = readVesselForm(event.currentTarget)
     setFieldErrors(errors)
@@ -756,6 +793,7 @@ function EditVesselForm({
       title="Izmjena plovila"
       submitLabel="Spremi promjene"
       returnTo={returnTo}
+      photos={<VesselPhotos vessel={vessel} onBusy={setPhotosBusy} />}
       initialVessel={vessel}
       categories={categories}
       ports={ports}
@@ -764,7 +802,7 @@ function EditVesselForm({
       optionsPaused={false}
       optionsFetching={false}
       onRetryOptions={() => {}}
-      isPending={isPending}
+      isPending={isPending || photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -803,7 +841,7 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
   // Freeze the initial snapshot once all three resources have loaded so a background
   // refetch never remounts the form or clears unsaved user input.
   const [snapshot, setSnapshot] = useState<{
-    vessel: CompanyVessel
+    vessel: CompanyVesselDetail
     categories: NamedRef[]
     ports: NamedRef[]
   } | null>(null)

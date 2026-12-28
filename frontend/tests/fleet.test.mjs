@@ -821,3 +821,106 @@ test('after a lost PATCH response, retry reverts only the field changed back by 
   await page.waitForURL(fleet)
   assert.deepEqual(patches, [{ name: 'Adria 2', daily_price: '215.50' }, { name: 'Adria 1' }])
 })
+
+const photoFile = (name) => ({
+  name,
+  mimeType: 'image/png',
+  buffer: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  ),
+})
+
+test('vessel photos validate files and limit before sending, even at mobile width', async (t) => {
+  const page = await setup(t, owner)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(form)
+  const input = page.locator('input[type=file]')
+  await input.setInputFiles([
+    { ...photoFile('tekst.txt'), mimeType: 'text/plain' },
+    { ...photoFile('velika.png'), buffer: Buffer.alloc(5 * 1024 * 1024 + 1) },
+    { ...photoFile('oštećena.png'), buffer: Buffer.from('bad') },
+    photoFile('x'.repeat(100) + '.PNG'),
+  ])
+  const errors = page.getByRole('alert').filter({ hasText: 'oštećena.png' })
+  await errors.and(page.locator(':focus')).waitFor()
+  assert.match(await errors.innerText(), /tekst.txt/)
+  assert.match(await errors.innerText(), /velika.png/)
+  await page.getByText('Fotografije (1/10)').waitFor()
+  await noOverflow(page)
+  const files = Array.from({ length: 10 }, (_, i) => photoFile(i + '.png'))
+  await input.setInputFiles(files)
+  await page.getByText(/može imati najviše 10/).waitFor()
+  await input.setInputFiles(files.slice(1))
+  await page.getByText('Fotografije (10/10)').waitFor()
+  assert(await button(page, 'Prenesi fotografije').isDisabled())
+  await noOverflow(page)
+})
+
+test('vessel photos upload in selected order after creation, continue past failure and open edit', async (t) => {
+  const saved = companyVessel(47)
+  const first = Promise.withResolvers()
+  let creates = 0,
+    reads = 0
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send) => {
+      creates++
+      return send(saved, 201)
+    },
+    [api + '47/']: async (send) => {
+      reads++
+      if (reads === 1) await first.promise
+      if (reads === 2)
+        return send(
+          { code: 'invalid', detail: 'Provjerite unos.', errors: { image: ['Prijenos odbijen.'] } },
+          400,
+        )
+      return send(saved)
+    },
+  })
+  await page.goto(form)
+  await fillForm(page)
+  await page.locator('input[type=file]').setInputFiles(['a.png', 'b.png', 'c.png'].map(photoFile))
+  await button(page, 'Pomakni desno – fotografija 1').press('Enter')
+  await page.getByText('1. b.png').waitFor()
+  assert.equal(reads, 0)
+  await save(page).click()
+  await page.getByText('Prijenos 1 od 3 – b.png').waitFor()
+  assert(await button(page, 'Prenesi fotografije').isDisabled())
+  await page.locator('form').evaluate((f) => f.requestSubmit())
+  assert.equal(reads, 1)
+  first.resolve()
+  await page.waitForURL(fleet + '/47')
+  await page.getByText('a.png – Prijenos odbijen.').waitFor()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  assert.equal(creates, 1)
+  assert.equal(await page.locator('form img[src^="blob:"]').count(), 2)
+  assert.equal(await field(page, 'name').inputValue(), saved.name)
+})
+
+test('vessel photos on edit preserve unsaved fields, reorder by keyboard and confirm deletion', async (t) => {
+  const page = await setup(t, { ...owner, [api + '81/']: (send) => send(companyVessel(81)) })
+  await page.goto(fleet + '/81')
+  await field(page, 'name').fill('Novi naziv')
+  await page
+    .locator('input[type=file]')
+    .setInputFiles([photoFile('krma.png'), photoFile('pramac.png')])
+  await page.getByText('Fotografije (3/10)').waitFor()
+  const images = page.locator('form img')
+  const last = await images.last().getAttribute('src')
+  await button(page, 'Pomakni lijevo – fotografija 3').press('Enter')
+  await page.getByText('Fotografija je sada na mjestu 2.').waitFor()
+  assert.equal(await images.nth(1).getAttribute('src'), last)
+  const remove = button(page, 'Ukloni fotografiju 2')
+  await remove.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await button(dialog, 'Odustani').and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Escape')
+  await remove.and(page.locator(':focus')).waitFor()
+  await remove.press('Enter')
+  await button(dialog, 'Ukloni').click()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  assert.notEqual(await images.last().getAttribute('src'), last)
+  assert.equal(await field(page, 'name').inputValue(), 'Novi naziv')
+})

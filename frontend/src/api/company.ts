@@ -140,8 +140,10 @@ export async function getCompanyVessel(
 }
 
 // POST /api/company/vessels/ (201 Created). Invalid input answers 400 with per-field errors.
-export function createVessel(data: VesselCreate): Promise<CompanyVessel> {
-  return apiPost<CompanyVessel>('/api/company/vessels/', data)
+export async function createVessel(data: VesselCreate): Promise<CompanyVessel> {
+  const vessel = await apiPost<CompanyVessel>('/api/company/vessels/', data)
+  photoMock.initializeEmpty(vessel.id)
+  return vessel
 }
 
 // PATCH /api/company/vessels/<id>/ (200). Invalid input answers 400 with per-field errors.
