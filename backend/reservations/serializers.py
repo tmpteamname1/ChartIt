@@ -205,3 +205,61 @@ class CompanyReservationCreateSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+
+
+class ScheduleQuerySerializer(serializers.Serializer):
+    """Parametri GET /api/company/schedule/: razdoblje od najviše 31 dan (oba dana uključena)."""
+
+    MAX_DAYS = 31
+
+    to = serializers.DateField(help_text='Zadnji dan razdoblja (uključivo).')
+
+    def get_fields(self):
+        # "from" je ključna riječ u Pythonu.
+        return {
+            'from': serializers.DateField(help_text='Prvi dan razdoblja (uključivo).'),
+            **super().get_fields(),
+        }
+
+    def validate(self, attrs):
+        start, end = attrs['from'], attrs['to']
+        if start > end:
+            raise serializers.ValidationError({'to': 'Kraj razdoblja ne smije biti prije početka.'})
+        if (end - start).days + 1 > self.MAX_DAYS:
+            raise serializers.ValidationError({'to': 'Razdoblje može imati najviše 31 dan.'})
+        return attrs
+
+
+class ScheduleNamedRefSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class ScheduleVesselSerializer(ScheduleNamedRefSerializer):
+    home_port = ScheduleNamedRefSerializer()
+
+
+class ScheduleCustomerSerializer(serializers.Serializer):
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    email = serializers.EmailField()
+
+
+class ScheduleReservationSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=Reservation.Status.choices)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    number_of_people = serializers.IntegerField()
+    picked_up_at = serializers.DateTimeField(allow_null=True)
+    returned_at = serializers.DateTimeField(allow_null=True)
+    vessel = ScheduleVesselSerializer()
+    customer = ScheduleCustomerSerializer()
+
+
+class ScheduleEventSerializer(serializers.Serializer):
+    """Jedan događaj rasporeda: preuzimanje ili povrat (UC-06)."""
+
+    date = serializers.DateField()
+    type = serializers.ChoiceField(choices=['pickup', 'return'])
+    reservation = ScheduleReservationSerializer()

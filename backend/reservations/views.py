@@ -17,6 +17,7 @@ from fleet.filters import StableOrderingFilter
 from .domain import RentalPeriod
 from .filters import CompanyReservationFilter
 from .models import Reservation, SelectedService
+from .schedule import schedule_events
 from .serializers import (
     CancelReservationSerializer,
     CompanyReservationCreateSerializer,
@@ -29,6 +30,8 @@ from .serializers import (
     ReservationQuoteSerializer,
     ReservationRequestSerializer,
     ReservationSerializer,
+    ScheduleEventSerializer,
+    ScheduleQuerySerializer,
     StatisticsPeriodSerializer,
 )
 from .services import default_service
@@ -382,3 +385,27 @@ class CompanyReservationViewSet(
         reservation = self.get_object()
         default_service().record_return(request.user, reservation.pk)
         return Response(self._data(reservation))
+
+
+class ScheduleView(APIView):
+    permission_classes = [IsCompanyEmployee, HasActiveCompany]
+
+    @extend_schema(
+        summary='Raspored preuzimanja i povrata',
+        description=schedule_events.__doc__,
+        parameters=[ScheduleQuerySerializer],
+        responses={
+            200: ScheduleEventSerializer(many=True),
+            400: OpenApiResponse(
+                description='Neispravno razdoblje: najviše 31 dan, početak ne nakon kraja.'
+            ),
+            401: OpenApiResponse(description='Potrebna je prijava.'),
+            403: OpenApiResponse(description='Potreban je djelatnik ili vlasnik aktivne tvrtke.'),
+        },
+    )
+    def get(self, request):
+        query = ScheduleQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        dates = query.validated_data
+        events = schedule_events(request.user.company, dates['from'], dates['to'])
+        return Response(ScheduleEventSerializer(events, many=True).data)
