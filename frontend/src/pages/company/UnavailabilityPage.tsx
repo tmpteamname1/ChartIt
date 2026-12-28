@@ -17,6 +17,7 @@ import { IconSailboat } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { Link, useParams } from 'react-router'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { catalogKeys } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
@@ -180,6 +181,10 @@ function PeriodList({ periods }: { periods: Unavailability[] }) {
 
 function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: string }) {
   const client = useQueryClient()
+  const { user } = useAuth()
+  // A login in another tab can change the owner before the POST finishes.
+  const isSameUser = () =>
+    user && client.getQueryData<CurrentUser | null>(authKeys.me())?.id === user.id
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const formRef = useRef<HTMLFormElement>(null)
   const alertRef = useRef<HTMLDivElement>(null)
@@ -202,12 +207,14 @@ function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: st
     networkMode: 'always',
     retry: false,
     onSuccess: (period) => {
+      if (!isSameUser()) return
       setStart(null)
       setEnd(null)
       setReason('')
       setNotice(`Razdoblje ${formatDateRange(period.start_date, period.end_date)} je dodano.`)
     },
     onError: (error) => {
+      if (!isSameUser()) return
       const denied = deniedStatus(error)
       if (denied) {
         // Hide the periods at once. Only a successful refresh can bring them back.
@@ -221,6 +228,7 @@ function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: st
     },
     onSettled: (_, error) => {
       sending.current = false
+      if (!isSameUser()) return
       if (error && !isUncertainOutcome(error) && !deniedStatus(error)) return
       for (const queryKey of [
         companyKeys.unavailabilities(vesselId),
@@ -252,7 +260,7 @@ function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: st
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending.current || formError?.conflict) return
+    if (sending.current || formError?.conflict || !isSameUser()) return
     setNotice('')
     setFormError(null)
     if (!start || !end) {
@@ -365,20 +373,22 @@ function VesselUnavailability({ id }: { id: number }) {
   const retry = (count: number, error: Error) =>
     count < 3 && !(error instanceof ApiError && error.status < 500)
   const client = useQueryClient()
-  function handleDenied(error: unknown): Denied {
+  function handleDenied(error: unknown, signal: AbortSignal): Denied {
     const denied = deniedStatus(error)
-    if (!denied) throw error
+    if (signal.aborted || !denied) throw error
     if (denied === 403) removeCompanyData(client)
     return denied
   }
   const vessel = useQuery({
     queryKey: headingKey(id),
-    queryFn: ({ signal }) => getCompanyVessel(id, signal).catch(handleDenied),
+    queryFn: ({ signal }) =>
+      getCompanyVessel(id, signal).catch((error: unknown) => handleDenied(error, signal)),
     retry,
   })
   const periods = useQuery({
     queryKey: companyKeys.unavailabilities(id),
-    queryFn: ({ signal }) => getUnavailabilities(id, signal).catch(handleDenied),
+    queryFn: ({ signal }) =>
+      getUnavailabilities(id, signal).catch((error: unknown) => handleDenied(error, signal)),
     retry,
   })
   const queries = [vessel, periods]

@@ -298,31 +298,111 @@ for (const [status, text] of [
   })
 }
 
-test('a user who logs in from another tab does not see the entered data or a late result', async (t) => {
-  let user = 1
-  const pending = Promise.withResolvers()
-  const { page } = await open(t, {
-    '/api/auth/me/': (send) =>
-      send({
-        id: user,
-        first_name: 'Ana',
-        last_name: 'Test',
-        email: 'ana@example.com',
-        role: 'VLASNIK',
-      }),
-    write: async ({ send, apply }) => {
-      await pending.promise
-      return send(apply(), 201)
-    },
-  })
+async function submitPendingPeriod(page) {
   await fill(page)
+  const started = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith(api),
+  )
   await save(page).click()
-  user = 2
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await page.waitForFunction(() => document.querySelector('main input')?.value === '')
-  const late = page.waitForResponse((response) => response.request().method() === 'POST')
-  pending.resolve()
-  await late
-  await page.waitForTimeout(150)
-  assert.equal(await page.getByText(/je dodano/).count(), 0)
-})
+  return started
+}
+
+for (const status of [201, 403, 404]) {
+  test(`a late POST ${status} leaves the next owner's period and draft intact`, async (t) => {
+    let user = 1
+    let reads = 0
+    const pending = Promise.withResolvers()
+    const { page } = await open(t, {
+      '/api/auth/me/': (send) =>
+        send({
+          id: user,
+          first_name: 'Ana',
+          last_name: 'Test',
+          email: 'ana@example.com',
+          role: 'VLASNIK',
+        }),
+      [api]: async (send, _, route) => {
+        if (route.request().method() === 'GET') {
+          reads++
+          return send([{ ...service, reason: user === 1 ? service.reason : 'Bojanje trupa' }])
+        }
+        await pending.promise
+        return status === 201
+          ? send({ id: 9, ...route.request().postDataJSON() }, status)
+          : send(error('denied', 'Nedostupno.'), status)
+      },
+    })
+    const request = await submitPendingPeriod(page)
+    user = 2
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await page.getByRole('cell', { name: 'Bojanje trupa' }).waitFor()
+    assert.equal(await reason(page).inputValue(), '')
+    await fill(page)
+    await reason(page).fill('Novi vlasnik')
+    const before = reads
+    pending.resolve()
+    await (await request.response()).finished()
+    await page.waitForTimeout(150)
+    assert.equal(await reason(page).inputValue(), 'Novi vlasnik')
+    await field(page, 'Početak').getByText('14. 6. 2027.').waitFor()
+    await field(page, 'Kraj').getByText('16. 6. 2027.').waitFor()
+    assert.equal(reads, before)
+    assert.equal(await page.getByText(/je dodano/).count(), 0)
+  })
+}
+
+for (const refresh of ['failed', 'pending']) {
+  test(`a late period 403 hides the same owner's fleet during a ${refresh} refresh`, async (t) => {
+    const fleetApi = '/api/company/vessels/'
+    const boat = { ...vessel(5), is_active: true }
+    const pending = Promise.withResolvers()
+    const stale = Promise.withResolvers()
+    let returning = false
+    let denied = false
+    const { page } = await open(t, {
+      url: '/tvrtka/flota',
+      write: async ({ send }) => {
+        await pending.promise
+        denied = true
+        return send(error('permission_denied', 'Nemate pristup.'), 403)
+      },
+      [fleetApi]: async (send) => {
+        if (denied) return send({}, 400)
+        if (returning) {
+          if (refresh === 'failed') return send({}, 400)
+          await stale.promise
+        }
+        return send({ count: 1, results: [boat], next: null, previous: null })
+      },
+    })
+    const row = page.getByRole('row').filter({ hasText: boat.name })
+    await row.getByRole('link', { name: 'Nedostupnost' }).click()
+    await submitPendingPeriod(page)
+    returning = true
+    const refreshRequest = page.waitForRequest('**' + fleetApi)
+    await page.getByRole('link', { name: 'Flota', exact: true }).click()
+    const request = await refreshRequest
+    await row.waitFor()
+    if (refresh === 'failed') await page.getByText(/Flotu nije moguće osvježiti/).waitFor()
+    else await button(page, 'Deaktiviraj').click()
+
+    const recheck = page.waitForResponse('**' + fleetApi)
+    pending.resolve()
+    await recheck
+    if (refresh === 'pending') {
+      stale.resolve()
+      assert.equal(await request.response(), null)
+    }
+    await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+    assert.equal(await page.getByText(boat.name).count(), 0)
+    assert.equal(await page.getByText('150,00 €').count(), 0)
+    assert.equal(await page.getByRole('link', { name: 'Izmijeni' }).count(), 0)
+    assert.equal(await button(page, 'Deaktiviraj').count(), 0)
+
+    denied = false
+    returning = false
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await row.waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+  })
+}
