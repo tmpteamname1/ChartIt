@@ -5,7 +5,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.generics import GenericAPIView
+from rest_framework.generics import GenericAPIView, ListAPIView
 from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 from accounts.permissions import HasActiveCompany, IsCompanyEmployee, IsCompanyOwner, IsCustomer
 from companies.mixins import CompanyScopedMixin
 from fleet.filters import StableOrderingFilter
+from fleet.models import Vessel
 
 from .domain import RentalPeriod
 from .filters import CompanyReservationFilter
@@ -31,6 +32,7 @@ from .serializers import (
     ReservationQuoteSerializer,
     ReservationRequestSerializer,
     ReservationSerializer,
+    ReservationVesselOptionSerializer,
     ScheduleEventSerializer,
     ScheduleQuerySerializer,
     StatisticsPeriodSerializer,
@@ -202,6 +204,26 @@ class ReservationQuoteView(APIView):
             service_ids=data['services'],
         )
         return Response(ReservationQuoteSerializer(quote).data)
+
+
+@extend_schema_view(
+    get=extend_schema(
+        summary='Aktivna plovila tvrtke za odabir pri rezervaciji',
+        responses={
+            200: ReservationVesselOptionSerializer(many=True),
+            401: OpenApiResponse(description='Potrebna je prijava.'),
+            403: OpenApiResponse(description='Samo djelatnik ili vlasnik aktivne tvrtke.'),
+        },
+    )
+)
+class ReservationVesselListView(CompanyScopedMixin, ListAPIView):
+    permission_classes = [IsCompanyEmployee]
+    filter_backends = []
+    serializer_class = ReservationVesselOptionSerializer
+    pagination_class = None
+    queryset = (
+        Vessel.objects.filter(is_active=True).select_related('home_port').order_by('name', 'id')
+    )
 
 
 class CustomerLookupView(APIView):

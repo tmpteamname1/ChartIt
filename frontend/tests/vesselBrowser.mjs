@@ -56,33 +56,11 @@ export const vessel = (id) => ({
 let browser
 const assets = new Map()
 before(async () => {
-  // Replace only the pending reservation endpoints in the test build. Keep the
-  // real API client, query keys, routing and mounted application throughout.
   const bundle = await build({
     logLevel: 'silent',
     // Include React's development checks for duplicate sibling keys.
     define: { 'process.env.NODE_ENV': JSON.stringify('development') },
     build: { write: false },
-    plugins: [
-      {
-        name: 'reservation-test-api',
-        enforce: 'pre',
-        load(id) {
-          if (!id.replaceAll('\\', '/').endsWith('/src/api/mocks/reservations.ts')) return
-          return `import {apiGet,apiPost,toQueryString} from '../client'
-        export const reservationMock = {
-          createReservationRequest: (data) => apiPost('/api/reservation-requests/',data),
-          getMyReservations: (filters, page, signal) => apiGet('/api/my-reservations/'+toQueryString({...filters,page}),signal),
-          getMyReservation: (id, signal) => apiGet('/api/my-reservations/'+id+'/',signal),
-          cancelMyReservation: (id) => apiPost('/api/my-reservations/'+id+'/cancel/',{}),
-          getBusyPeriods: (id, signal) => apiGet('/api/vessels/'+id+'/busy-periods/',signal),
-          getVesselServices: (id, signal) => apiGet('/api/vessels/'+id+'/services/',signal),
-          getQuote: (params, signal) => apiGet('/api/reservation-quotes/?'+new URLSearchParams(params),signal),
-          getSchedule: async () => [],
-        }`
-        },
-      },
-    ],
   })
   for (const file of bundle.output) assets.set('/' + file.fileName, file.code ?? file.source)
   browser = await chromium.launch()

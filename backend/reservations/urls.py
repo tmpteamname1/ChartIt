@@ -9,6 +9,7 @@ from .views import (
     MyReservationViewSet,
     ReservationQuoteView,
     ReservationRequestView,
+    ReservationVesselListView,
     ScheduleView,
 )
 
@@ -25,6 +26,11 @@ urlpatterns = [
     ),
     path('reservation-requests/', ReservationRequestView.as_view(), name='reservation-request'),
     path('reservation-quotes/', ReservationQuoteView.as_view(), name='reservation-quote'),
+    path(
+        'company/reservation-vessels/',
+        ReservationVesselListView.as_view(),
+        name='reservation-vessels',
+    ),
     path('company/customers/lookup/', CustomerLookupView.as_view(), name='customer-lookup'),
     path('company/schedule/', ScheduleView.as_view(), name='company-schedule'),
     *router.urls,

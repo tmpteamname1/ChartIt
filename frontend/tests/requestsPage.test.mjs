@@ -12,32 +12,6 @@ before(async () => {
     logLevel: 'silent',
     define: { 'process.env.NODE_ENV': JSON.stringify('development') },
     build: { write: false },
-    plugins: [
-      {
-        name: 'requests-page-test-api',
-        enforce: 'pre',
-        load(id) {
-          if (!id.replaceAll('\\', '/').endsWith('/src/api/mocks/reservations.ts')) return
-          return `import { apiGet, apiPost, toQueryString } from '../client'
-          export const reservationMock = {
-            getBusyPeriods: (id, signal) => apiGet('/api/vessels/' + id + '/busy-periods/', signal),
-            getVesselServices: (id, signal) => apiGet('/api/vessels/' + id + '/services/', signal),
-            getQuote: (params, signal) => apiGet('/api/reservation-quotes/' + toQueryString({ ...params, services: params.services?.join(',') }), signal),
-            createReservationRequest: (data) => apiPost('/api/reservation-requests/', data),
-            getMyReservations: (filters = {}, page = 1, signal) => apiGet('/api/my-reservations/' + toQueryString({ ...filters, page }), signal),
-            getMyReservation: (id, signal) => apiGet('/api/my-reservations/' + id + '/', signal),
-            cancelMyReservation: (id, reason = '') => apiPost('/api/my-reservations/' + id + '/cancel/', { reason }),
-            getCompanyReservations: (filters = {}, page = 1, signal) => apiGet('/api/company/reservations/' + toQueryString({ ...filters, page }), signal),
-            getCompanyReservationVessels: (signal) => apiGet('/api/company/reservation-vessels/', signal),
-            getCompanyReservation: (id, signal) => apiGet('/api/company/reservations/' + id + '/', signal),
-            companyAction: (id, action, reason = '') => apiPost('/api/company/reservations/' + id + '/' + action + '/', action === 'cancel' || action === 'reject' ? { reason } : undefined),
-            createCompanyReservation: (data) => apiPost('/api/company/reservations/', data),
-            lookupCustomer: (email, signal) => apiGet('/api/company/customers/lookup/' + toQueryString({ email }), signal),
-            getSchedule: (from, to, signal) => apiGet('/api/company/schedule/' + toQueryString({ from, to }), signal),
-          }`
-        },
-      },
-    ],
   })
   for (const file of bundle.output) assets.set('/' + file.fileName, file.code ?? file.source)
   browser = await chromium.launch()
