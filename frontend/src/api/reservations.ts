@@ -1,7 +1,7 @@
 // Reservation API contracts (#156–#159, #162). Dates are YYYY-MM-DD and amounts are decimal strings.
 import type { QueryClient } from '@tanstack/react-query'
-import type { Company, NamedRef, VesselListItem } from './catalog'
-import { reservationMock } from './mocks/reservations'
+import type { Company, NamedRef, Paginated, VesselListItem } from './catalog'
+import { apiGet, apiPost, toQueryString } from './client'
 
 export type ReservationStatus = 'REQUESTED' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED' | 'COMPLETED'
 
@@ -171,67 +171,94 @@ export function removeCompanyReservations(client: QueryClient) {
   client.setQueriesData({ queryKey: reservationKeys.schedule(), type: 'active' }, () => null)
 }
 
-// GET /api/vessels/<id>/busy-periods/
-export const getBusyPeriods = reservationMock.getBusyPeriods
-
-// GET /api/vessels/<id>/services/
-export const getVesselServices = reservationMock.getVesselServices
-
-// GET /api/reservation-quotes/?vessel=…&start_date=…&end_date=…&services=3,5
-export const getQuote = reservationMock.getQuote
-
-// POST /api/reservation-requests/
-export const createReservationRequest = reservationMock.createReservationRequest
-
-// GET /api/my-reservations/?status=…&page=…
-export const getMyReservations = reservationMock.getMyReservations
-
-// GET /api/my-reservations/<id>/
-export const getMyReservation = reservationMock.getMyReservation
-
-// POST /api/my-reservations/<id>/cancel/ with { reason } when provided.
-export const cancelMyReservation = reservationMock.cancelMyReservation
-
-// GET /api/company/reservations/?status=…&vessel=…&start_date_from=…&start_date_to=…&ordering=…&page=…
-export const getCompanyReservations = reservationMock.getCompanyReservations
-
-// For reservation filters and creation only. Uses the reservation mock's company scope
-// together with GET /api/vessels/?company=… so it works for employees and owners alike.
-export const getCompanyReservationVessels = reservationMock.getCompanyReservationVessels
-
-// GET /api/company/reservations/<id>/
-export const getCompanyReservation = reservationMock.getCompanyReservation
-
-// POST /api/company/reservations/<id>/confirm/
-export function confirmReservation(id: number): Promise<CompanyReservation> {
-  return reservationMock.companyAction(id, 'confirm')
+export function getBusyPeriods(id: number, signal?: AbortSignal) {
+  return apiGet<BusyPeriod[]>(`/api/vessels/${id}/busy-periods/`, signal)
 }
 
-// POST /api/company/reservations/<id>/reject/ with { reason }.
-export function rejectReservation(id: number, reason: string): Promise<CompanyReservation> {
-  return reservationMock.companyAction(id, 'reject', reason)
+export function getVesselServices(id: number, signal?: AbortSignal) {
+  return apiGet<VesselService[]>(`/api/vessels/${id}/services/`, signal)
 }
 
-// POST /api/company/reservations/<id>/cancel/ with { reason }.
-export function cancelCompanyReservation(id: number, reason = ''): Promise<CompanyReservation> {
-  return reservationMock.companyAction(id, 'cancel', reason)
+export function getQuote({ services, ...params }: QuoteParams, signal?: AbortSignal) {
+  const query = toQueryString({ ...params, services: services?.join(',') })
+  return apiGet<Quote>('/api/reservation-quotes/' + query, signal)
 }
 
-// POST /api/company/reservations/
-export const createCompanyReservation = reservationMock.createCompanyReservation
-
-// GET /api/company/customers/lookup/?email=…
-export const lookupCustomer = reservationMock.lookupCustomer
-
-// GET /api/company/schedule/?from=…&to=…
-export const getSchedule = reservationMock.getSchedule
-
-// POST /api/company/reservations/<id>/pickup/
-export function recordPickup(id: number): Promise<CompanyReservation> {
-  return reservationMock.companyAction(id, 'pickup')
+export function createReservationRequest(data: ReservationRequestCreate) {
+  return apiPost<MyReservation>('/api/reservation-requests/', data)
 }
 
-// POST /api/company/reservations/<id>/return/
-export function recordReturn(id: number): Promise<CompanyReservation> {
-  return reservationMock.companyAction(id, 'return')
+export function getMyReservations(
+  filters: MyReservationFilters = {},
+  page = 1,
+  signal?: AbortSignal,
+) {
+  return apiGet<Paginated<MyReservation>>(
+    '/api/my-reservations/' + toQueryString({ ...filters, page }),
+    signal,
+  )
+}
+
+export function getMyReservation(id: number, signal?: AbortSignal) {
+  return apiGet<MyReservation>(`/api/my-reservations/${id}/`, signal)
+}
+
+export function cancelMyReservation(id: number, reason = '') {
+  return apiPost<MyReservation>(`/api/my-reservations/${id}/cancel/`, { reason })
+}
+
+const companyReservations = '/api/company/reservations/'
+
+export function getCompanyReservations(
+  filters: CompanyReservationFilters = {},
+  page = 1,
+  signal?: AbortSignal,
+) {
+  return apiGet<Paginated<CompanyReservation>>(
+    companyReservations + toQueryString({ ...filters, page }),
+    signal,
+  )
+}
+
+export function getCompanyReservationVessels(signal?: AbortSignal) {
+  return apiGet<CompanyReservationVessel[]>('/api/company/reservation-vessels/', signal)
+}
+
+export function getCompanyReservation(id: number, signal?: AbortSignal) {
+  return apiGet<CompanyReservation>(`${companyReservations}${id}/`, signal)
+}
+
+export function confirmReservation(id: number) {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/confirm/`)
+}
+
+export function rejectReservation(id: number, reason: string) {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/reject/`, { reason })
+}
+
+export function cancelCompanyReservation(id: number, reason = '') {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/cancel/`, { reason })
+}
+
+export function createCompanyReservation(data: CompanyReservationCreate) {
+  return apiPost<CompanyReservation>(companyReservations, data)
+}
+
+export function lookupCustomer(email: string, signal?: AbortSignal) {
+  return apiGet<CustomerLookup>(
+    '/api/company/customers/lookup/' + toQueryString({ email: email.trim() }),
+    signal,
+  )
+}
+
+export function getSchedule(from: string, to: string, signal?: AbortSignal) {
+  return apiGet<ScheduleEvent[]>('/api/company/schedule/' + toQueryString({ from, to }), signal)
+}
+
+export function recordPickup(id: number) {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/pickup/`)
+}
+
+export function recordReturn(id: number) {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/return/`)
 }

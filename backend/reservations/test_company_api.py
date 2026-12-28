@@ -15,6 +15,7 @@ from .models import Reservation, SelectedService
 
 Status = Reservation.Status
 BASE = '/api/company/reservations/'
+VESSELS = '/api/company/reservation-vessels/'
 SCHEDULE = '/api/company/schedule/'
 NOT_A_CUSTOMER = 'Rezervacija se može stvoriti samo za korisnički račun.'
 
@@ -106,6 +107,42 @@ class CompanyReservationApiTests(TestCase):
 
     def ids(self, response):
         return [item['id'] for item in response.json()['results']]
+
+    def test_reservation_vessels_are_active_scoped_and_available_before_first_booking(self):
+        inactive = self.make_vessel(self.company, 'A')
+        inactive.is_active = False
+        inactive.save(update_fields=['is_active'])
+        for user in (self.employee, self.owner):
+            self.client.force_login(user)
+            response = self.client.get(VESSELS, {'company': self.other_company.pk, 'page_size': 1})
+            self.assertEqual(response.status_code, 200)
+            rows = response.json()
+            self.assertEqual([row['id'] for row in rows], [self.vessel.pk, self.second_vessel.pk])
+            self.assertEqual(
+                rows[0],
+                {
+                    'id': self.vessel.pk,
+                    'name': 'Burin',
+                    'daily_price': '100.00',
+                    'max_people': 6,
+                    'home_port': {'id': self.port.pk, 'name': 'Split'},
+                },
+            )
+        self.client.force_login(self.other_owner)
+        self.assertEqual(
+            [row['id'] for row in self.client.get(VESSELS).json()], [self.other_vessel.pk]
+        )
+
+    def test_reservation_vessels_require_active_company_staff(self):
+        self.assertEqual(self.client.get(VESSELS).status_code, 401)
+        for user in (self.customer, self.administrator):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(VESSELS).status_code, 403)
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.post(VESSELS, {}).status_code, 405)
+        self.company.is_active = False
+        self.company.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(VESSELS).status_code, 403)
 
     # --- popis i filteri ---
 

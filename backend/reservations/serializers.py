@@ -86,6 +86,14 @@ class ReservationPortSerializer(serializers.ModelSerializer):
         fields = ['id', 'name']
 
 
+class ReservationVesselOptionSerializer(serializers.ModelSerializer):
+    home_port = ReservationPortSerializer(read_only=True)
+
+    class Meta:
+        model = Vessel
+        fields = ['id', 'name', 'home_port', 'max_people', 'daily_price']
+
+
 class ReservationCompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
@@ -175,7 +183,7 @@ class CompanyReservationSerializer(ReservationSerializer):
     """Rezervacija u panelu tvrtke: isti oblik kao #157 plus korisnik i tko je obradio."""
 
     customer = CustomerLookupSerializer(read_only=True)
-    processed_by = PersonNameSerializer(read_only=True)
+    processed_by = PersonNameSerializer(read_only=True, allow_null=True)
 
     class Meta(ReservationSerializer.Meta):
         fields = [*ReservationSerializer.Meta.fields, 'customer', 'processed_by']
