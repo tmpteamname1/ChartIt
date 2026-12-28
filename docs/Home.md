@@ -119,6 +119,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |
 | OpenAI Codex | GPT-6 | Bartulović | Izrada i provjera ekrana rezervacija tvrtke (#167) i regresijskih testova u pregledniku |
 | Claude | Claude Opus 5.6 | Bartulović | Ispravci nakon pregleda PR-ova #255 i #256 i regresijski testovi: detalji rezervacije tvrtke (#168) i tjedni raspored preuzimanja i povrata (#169) |
+| Claude | Claude Opus 5.6 | Bartulović | Izrada i provjera ekrana nedostupnosti plovila (#218) i regresijskih testova u Chromiumu |
 | OpenAI Codex | GPT-6 | Rušev | Pregled i dorada detalja rezervacije tvrtke (#168, PR #255) te regresijski testovi za zakašnjele odgovore pri preuzimanju i povratu. |
 | Google Antigravity | Gemini 4 Neon | Rušev | Ispravak obrade zakašnjelog odgovora 403 za aktivne upite tvrtke prema Nikolićevu pregledu PR-a #255 i regresijski test (#168). |
 | OpenAI Codex | GPT-6 | Rušev | Dorada tjednog rasporeda (#169, PR #256), provjera gubitka pristupa pri povratku s detalja rezervacije te regresijski testovi navigacije i prikaza vremena povrata. |
