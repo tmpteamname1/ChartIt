@@ -208,14 +208,14 @@ class CompanyReservationCreateSerializer(serializers.Serializer):
 
 
 class ScheduleQuerySerializer(serializers.Serializer):
-    """Parametri GET /api/company/schedule/: razdoblje od najviše 31 dan (oba dana uključena)."""
+    """Query parameters for an inclusive range of up to 31 days."""
 
     MAX_DAYS = 31
 
     to = serializers.DateField(help_text='Zadnji dan razdoblja (uključivo).')
 
     def get_fields(self):
-        # "from" je ključna riječ u Pythonu.
+        # "from" is a Python keyword.
         return {
             'from': serializers.DateField(help_text='Prvi dan razdoblja (uključivo).'),
             **super().get_fields(),
@@ -230,13 +230,11 @@ class ScheduleQuerySerializer(serializers.Serializer):
         return attrs
 
 
-class ScheduleNamedRefSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    name = serializers.CharField()
-
-
-class ScheduleVesselSerializer(ScheduleNamedRefSerializer):
-    home_port = ScheduleNamedRefSerializer()
+class ScheduleVesselSerializer(serializers.Serializer):
+    # The schedule uses the home port at booking, even if the vessel has since moved.
+    id = serializers.IntegerField(source='vessel_id')
+    name = serializers.CharField(source='vessel.name')
+    home_port = ReservationPortSerializer(source='pickup_port', read_only=True)
 
 
 class ScheduleCustomerSerializer(serializers.Serializer):
@@ -253,13 +251,11 @@ class ScheduleReservationSerializer(serializers.Serializer):
     number_of_people = serializers.IntegerField()
     picked_up_at = serializers.DateTimeField(allow_null=True)
     returned_at = serializers.DateTimeField(allow_null=True)
-    vessel = ScheduleVesselSerializer()
+    vessel = ScheduleVesselSerializer(source='*')
     customer = ScheduleCustomerSerializer()
 
 
 class ScheduleEventSerializer(serializers.Serializer):
-    """Jedan događaj rasporeda: preuzimanje ili povrat (UC-06)."""
-
     date = serializers.DateField()
     type = serializers.ChoiceField(choices=['pickup', 'return'])
     reservation = ScheduleReservationSerializer()

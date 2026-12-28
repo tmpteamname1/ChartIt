@@ -231,12 +231,19 @@ class CompanyReservationApiTests(TestCase):
     def test_anonymous_gets_401(self):
         reservation = self.reserve(self.vessel, 10)
         self.assertEqual(self.client.get(BASE).status_code, 401)
-        self.assertEqual(self.post(f'{BASE}{reservation.id}/confirm/').status_code, 401)
+        for action in ('confirm', 'pickup', 'return'):
+            with self.subTest(action=action):
+                self.assertEqual(self.post(f'{BASE}{reservation.id}/{action}/').status_code, 401)
 
     def test_staff_of_inactive_company_gets_403(self):
+        reservation = self.reserve(self.vessel, 10, status=Status.CONFIRMED)
         Company.objects.filter(pk=self.company.pk).update(is_active=False)
         self.client.force_login(self.owner)
         self.assertEqual(self.client.get(BASE).status_code, 403)
+        self.assertEqual(self.get_schedule(self.owner, 10, 12).status_code, 403)
+        for action in ('pickup', 'return'):
+            with self.subTest(action=action):
+                self.assertEqual(self.post(f'{BASE}{reservation.id}/{action}/').status_code, 403)
 
     # --- confirm ---
 
@@ -362,7 +369,7 @@ class CompanyReservationApiTests(TestCase):
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.CONFIRMED)
 
-    # --- pickup i return ---
+    # --- pickup and return ---
 
     def test_pickup_time_is_set_by_server(self):
         reservation = self.reserve(self.vessel, 0, nights=3, status=Status.CONFIRMED)
@@ -373,23 +380,31 @@ class CompanyReservationApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'CONFIRMED')
+        self.assertFalse(response.json()['can_cancel'])
         self.assertIsNotNone(response.json()['picked_up_at'])
         reservation.refresh_from_db()
         self.assertGreaterEqual(reservation.picked_up_at, before)
 
     def test_return_after_pickup_completes_reservation(self):
-        reservation = self.reserve(
-            self.vessel, -2, nights=3, status=Status.CONFIRMED, picked_up_at=timezone.now()
-        )
+        reservation = self.reserve(self.vessel, -2, status=Status.CONFIRMED)
         self.client.force_login(self.owner)
-        response = self.post(f'{BASE}{reservation.id}/return/')
+        pickup = self.post(f'{BASE}{reservation.id}/pickup/')
+        self.assertEqual(pickup.status_code, 200)
+        before = timezone.now()
+        response = self.post(
+            f'{BASE}{reservation.id}/return/', {'returned_at': '2000-01-01T00:00:00Z'}
+        )
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body['status'], 'COMPLETED')
+        self.assertEqual(body['picked_up_at'], pickup.json()['picked_up_at'])
         self.assertIsNotNone(body['returned_at'])
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.COMPLETED)
-        self.assertIsNotNone(reservation.returned_at)
+        self.assertGreaterEqual(reservation.returned_at, before)
+        schedule = self.get_schedule(self.employee, -2, 0)
+        self.assertEqual(self.schedule_pairs(schedule), [(self.day(0), 'return')])
+        self.assertEqual(schedule.json()[0]['reservation']['returned_at'], body['returned_at'])
 
     def test_return_without_pickup_gets_409_and_changes_nothing(self):
         reservation = self.reserve(self.vessel, 0, nights=3, status=Status.CONFIRMED)
@@ -537,7 +552,7 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(response.json()['count'], 10)
         self.assertEqual(len(many), len(one))
 
-    # --- raspored ---
+    # --- schedule ---
 
     def day(self, offset):
         return str(self.today + timedelta(days=offset))
@@ -596,6 +611,30 @@ class CompanyReservationApiTests(TestCase):
         ids = {event['reservation']['id'] for event in response.json()}
         self.assertEqual(ids, {reservation.id})
 
+    def test_same_day_return_and_next_pickup_keep_their_booked_ports(self):
+        ending = self.reserve(self.vessel, 10, status=Status.CONFIRMED)
+        new_port = Port.objects.create(name='Zadar', latitude='44.1194', longitude='15.2314')
+        self.vessel.home_port = new_port
+        self.vessel.save(update_fields=['home_port'])
+        starting = self.reserve(self.vessel, 12, status=Status.CONFIRMED)
+
+        response = self.get_schedule(self.employee, 12, 12)
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(
+            [
+                (
+                    event['type'],
+                    event['reservation']['id'],
+                    event['reservation']['vessel']['home_port'],
+                )
+                for event in response.json()
+            ],
+            [
+                ('return', ending.id, {'id': self.port.id, 'name': 'Split'}),
+                ('pickup', starting.id, {'id': new_port.id, 'name': 'Zadar'}),
+            ],
+        )
+
     def test_started_before_period_has_only_return_event(self):
         reservation = self.reserve(
             self.vessel, 8, nights=3, status=Status.CONFIRMED, picked_up_at=timezone.now()
@@ -627,7 +666,7 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(response.json(), [])
 
     def test_boundary_days_are_included_and_neighbouring_days_are_not(self):
-        # Stvoreno namjerno obrnutim redom: odgovor mora biti poredan po datumu.
+        # Insert in reverse order to check that the response is sorted by date.
         self.reserve(self.second_vessel, 17, nights=1, status=Status.CONFIRMED)
         self.reserve(self.second_vessel, 14, status=Status.CONFIRMED)
         self.reserve(self.vessel, 10, nights=1, status=Status.CONFIRMED)
@@ -764,14 +803,18 @@ class ConcurrentCompanyReservationTests(TransactionTestCase):
         losers = [result for result in results.values() if result[0] != 200]
         self.assertEqual(len(winners), 1, results)
         self.assertEqual(losers, [(409, 'invalid_status_transition')])
-        winning_action = {employee.pk: action for employee, action, _ in calls}[winners[0]]
-        expected = {'confirm': Status.CONFIRMED, 'reject': Status.REJECTED}[winning_action]
         self.reservation.refresh_from_db()
+        return winners[0]
+
+    def assert_single_decision(self, calls):
+        winner = self.assert_exactly_one_succeeds(calls)
+        winning_action = {employee.pk: action for employee, action, _ in calls}[winner]
+        expected = {'confirm': Status.CONFIRMED, 'reject': Status.REJECTED}[winning_action]
         self.assertEqual(self.reservation.status, expected)
-        self.assertEqual(self.reservation.processed_by_id, winners[0])
+        self.assertEqual(self.reservation.processed_by_id, winner)
 
     def test_confirm_and_reject_at_the_same_time(self):
-        self.assert_exactly_one_succeeds(
+        self.assert_single_decision(
             [
                 (self.employees[0], 'confirm', {}),
                 (self.employees[1], 'reject', {'reason': 'Plovilo je u servisu'}),
@@ -779,9 +822,24 @@ class ConcurrentCompanyReservationTests(TransactionTestCase):
         )
 
     def test_two_confirmations_at_the_same_time(self):
-        self.assert_exactly_one_succeeds(
+        self.assert_single_decision(
             [
                 (self.employees[0], 'confirm', {}),
                 (self.employees[1], 'confirm', {}),
             ]
         )
+
+    def test_concurrent_pickups_and_returns_each_succeed_once(self):
+        self.reservation.status = Status.CONFIRMED
+        self.reservation.save(update_fields=['status'])
+
+        self.assert_exactly_one_succeeds([(user, 'pickup', {}) for user in self.employees])
+        self.assertEqual(self.reservation.status, Status.CONFIRMED)
+        picked_up_at = self.reservation.picked_up_at
+        self.assertIsNotNone(picked_up_at)
+        self.assertIsNone(self.reservation.returned_at)
+
+        self.assert_exactly_one_succeeds([(user, 'return', {}) for user in self.employees])
+        self.assertEqual(self.reservation.status, Status.COMPLETED)
+        self.assertEqual(self.reservation.picked_up_at, picked_up_at)
+        self.assertIsNotNone(self.reservation.returned_at)

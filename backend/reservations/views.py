@@ -5,6 +5,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.generics import GenericAPIView
 from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -357,13 +358,15 @@ class CompanyReservationViewSet(
         request=None,
         responses={
             200: CompanyReservationSerializer,
+            401: OpenApiResponse(description='Potrebna je prijava.'),
+            403: OpenApiResponse(description='Potreban je djelatnik ili vlasnik aktivne tvrtke.'),
             404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
             409: OpenApiResponse(description='invalid_status_transition.'),
         },
     )
     @action(detail=True, methods=['post'])
     def pickup(self, request, pk=None):
-        reservation = self.get_object()  # tuđa tvrtka: 404
+        reservation = self.get_object()
         default_service().record_pickup(request.user, reservation.pk)
         return Response(self._data(reservation))
 
@@ -376,23 +379,35 @@ class CompanyReservationViewSet(
         request=None,
         responses={
             200: CompanyReservationSerializer,
+            401: OpenApiResponse(description='Potrebna je prijava.'),
+            403: OpenApiResponse(description='Potreban je djelatnik ili vlasnik aktivne tvrtke.'),
             404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
             409: OpenApiResponse(description='invalid_status_transition.'),
         },
     )
     @action(detail=True, methods=['post'], url_path='return', url_name='return')
-    def return_(self, request, pk=None):  # `return` je rezervirana riječ u Pythonu
+    def record_return(self, request, pk=None):
         reservation = self.get_object()
         default_service().record_return(request.user, reservation.pk)
         return Response(self._data(reservation))
 
 
-class ScheduleView(APIView):
-    permission_classes = [IsCompanyEmployee, HasActiveCompany]
+class ScheduleView(CompanyScopedMixin, GenericAPIView):
+    company_field = 'vessel__company'
+    queryset = Reservation.objects.all()
+    permission_classes = [IsCompanyEmployee]
+    serializer_class = ScheduleEventSerializer
+    filter_backends = []
+    pagination_class = None
 
     @extend_schema(
         summary='Raspored preuzimanja i povrata',
-        description=schedule_events.__doc__,
+        description=(
+            'Događaji tvrtke po datumu, od `from` do `to` uključivo (najviše 31 dan). '
+            'Preuzimanje se prikazuje na početku potvrđene rezervacije, a povrat na kraju '
+            'potvrđene ili završene rezervacije. Polje `vessel.home_port` prikazuje luku '
+            'preuzimanja spremljenu na rezervaciji.'
+        ),
         parameters=[ScheduleQuerySerializer],
         responses={
             200: ScheduleEventSerializer(many=True),
@@ -407,5 +422,5 @@ class ScheduleView(APIView):
         query = ScheduleQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         dates = query.validated_data
-        events = schedule_events(request.user.company, dates['from'], dates['to'])
-        return Response(ScheduleEventSerializer(events, many=True).data)
+        events = schedule_events(self.get_queryset(), dates['from'], dates['to'])
+        return Response(self.get_serializer(events, many=True).data)
