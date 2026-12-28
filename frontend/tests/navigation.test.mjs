@@ -430,10 +430,13 @@ for (const path of ['/tvrtka/flota/', '/TVRTKA/FLOTA']) {
   })
 }
 
-test('keyboard users can skip the header and sidebar and leave unfinished screens', async (t) => {
-  const page = await setup(t, session('VLASNIK'))
+test('keyboard users can skip the header and sidebar', async (t) => {
+  const page = await setup(t, {
+    ...session('VLASNIK'),
+    '/api/company/services/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
   await page.goto('/tvrtka/usluge')
-  await page.getByText('Ova stranica još nije dostupna.').waitFor()
+  await page.getByText('Još nemate dodatnih usluga').waitFor()
   await page.keyboard.press('Tab')
   await page
     .getByRole('button', { name: 'Preskoči na sadržaj' })
@@ -442,7 +445,7 @@ test('keyboard users can skip the header and sidebar and leave unfinished screen
   await page.keyboard.press('Enter')
   await page.locator('main:focus').waitFor()
   await page.keyboard.press('Tab')
-  await link(page, 'Na zahtjeve').and(page.locator(':focus')).waitFor()
+  await page.getByRole('button', { name: 'Dodaj uslugu' }).and(page.locator(':focus')).waitFor()
   await page.keyboard.press('Enter')
-  await page.waitForURL('/tvrtka/zahtjevi')
+  await page.getByRole('dialog', { name: 'Dodaj uslugu' }).waitFor()
 })

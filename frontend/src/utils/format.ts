@@ -9,7 +9,7 @@ const dateTimeFormat = new Intl.DateTimeFormat('hr-HR', {
 
 // API amounts are decimal strings ("150.00" → "150,00 €").
 export function formatPrice(amount: string): string {
-  return priceFormat.format(Number(amount))
+  return priceFormat.format(amount as Intl.StringNumericLiteral)
 }
 
 export function formatCapacity(people: number): string {

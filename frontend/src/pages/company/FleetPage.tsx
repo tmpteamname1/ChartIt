@@ -35,11 +35,15 @@ import { LoadError } from '../../components/LoadError'
 import { PausedLoad } from '../../components/PageLoader'
 import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { formatPrice } from '../../utils/format'
+import ForbiddenPage from '../errors/ForbiddenPage'
 import styles from './Fleet.module.css'
 import type { FleetNotice } from './FleetRoute'
 
 // Names the table for screen readers after the visible list heading.
 const LIST_HEADING_ID = 'fleet-list-heading'
+
+// null marks a denied fleet until a new GET confirms access.
+type FleetData = Paginated<CompanyVessel> | null
 
 // Owners and admins type these names, so a name without spaces must still wrap.
 // Only names get it: on headers or prices it would split words and amounts when space is short.
@@ -293,7 +297,7 @@ function VesselList({
   onActivate,
 }: {
   page: number
-  query: UseQueryResult<Paginated<CompanyVessel>>
+  query: UseQueryResult<FleetData>
   onPageChange: (page: number) => void
   returnTo: string
   actionsDisabled: boolean
@@ -391,7 +395,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   const showPageError = (message: string) => setPageError({ id: ++errorSeqRef.current, message })
   const showModalError = (message: string) => setModalError({ id: ++errorSeqRef.current, message })
 
-  const query = useQuery({
+  const query = useQuery<FleetData>({
     queryKey: companyKeys.vessels(page),
     queryFn: ({ signal }) => getCompanyVessels(page, signal),
     // The current page stays on screen while the next one loads.
@@ -407,15 +411,13 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
     networkMode: 'always',
     retry: false,
     onSuccess: (updated, { active }) => {
-      queryClient.setQueriesData<Paginated<CompanyVessel>>(
-        { queryKey: companyKeys.vesselLists() },
-        (current) =>
-          current
-            ? {
-                ...current,
-                results: current.results.map((item) => (item.id === updated.id ? updated : item)),
-              }
-            : current,
+      queryClient.setQueriesData<FleetData>({ queryKey: companyKeys.vesselLists() }, (current) =>
+        current
+          ? {
+              ...current,
+              results: current.results.map((item) => (item.id === updated.id ? updated : item)),
+            }
+          : current,
       )
       void queryClient.invalidateQueries({ queryKey: companyKeys.vesselLists() })
       void queryClient.invalidateQueries({ queryKey: companyKeys.vessel(updated.id) })
@@ -534,6 +536,13 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
 
   const deactivatingPending = toggleMutation.isPending && activatingId === null
   const actionsDisabled = toggleMutation.isPending || query.isPlaceholderData
+
+  // A late 403 from another panel page also invalidates the open confirmation.
+  if (query.data === null) {
+    if (deactivating) setDeactivating(null)
+    if (modalError) setModalError(null)
+    return <ForbiddenPage />
+  }
 
   return (
     <Stack>

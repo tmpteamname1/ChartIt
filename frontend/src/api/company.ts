@@ -4,9 +4,11 @@
 // vessel or service answers 404. Request and response keep DecimalField values as strings.
 // Photo calls use an in-memory mock until #211 is merged; the rest call the backend.
 
+import type { QueryClient } from '@tanstack/react-query'
 import type { Company, NamedRef, Paginated, VesselPhoto } from './catalog'
 import { apiGet, apiPatch, apiPost, toQueryString } from './client'
 import { photoMock } from './mocks/company-photos'
+import { removeCompanyReservations } from './reservations'
 
 export type { VesselPhoto } from './catalog'
 
@@ -115,6 +117,19 @@ export const companyKeys = {
   servicePage: (page: number) => [...companyKeys.services(), page] as const,
   unavailabilities: (vesselId: number) =>
     [...companyKeys.all, 'unavailabilities', vesselId] as const,
+}
+
+// A 403 means that access to the whole panel is lost, so data loaded by its other pages must not
+// come back from the cache if their next request fails.
+export function removeCompanyData(client: QueryClient) {
+  client.removeQueries({ queryKey: companyKeys.all, type: 'inactive' })
+  // Back can reopen the fleet while a write on another page is still pending.
+  // Cancel the older GET before hiding the rows. Only a fresh GET may restore them.
+  const fleet = { queryKey: companyKeys.vesselLists(), type: 'active' } as const
+  void client.cancelQueries(fleet)
+  client.setQueriesData(fleet, () => null)
+  void client.invalidateQueries(fleet)
+  removeCompanyReservations(client)
 }
 
 function pageQuery(page: number): string {

@@ -120,6 +120,8 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 | Claude | Claude Sonnet 5.5 | Crnković | Pomoć pri pisanju koda i otklanjanju grešaka |
 | OpenAI Codex | GPT-6.1 Sol | Bartulović | Izrada i provjera javne pretrage plovila (#95) i prelaska javnog kataloga na API (#96) |
 | OpenAI Codex | GPT-6 | Bartulović | Izrada i provjera ekrana rezervacija tvrtke (#167) i regresijskih testova u pregledniku |
+| Claude | Claude Opus 5.6 | Bartulović | Izrada i provjera ekrana dodatnih usluga (#217) i regresijskih testova u Chromiumu |
+| OpenAI Codex | GPT-6 | Rušev | Ispravci nakon pregleda PR-a #274 (#217) i regresijski testovi za gubitak odgovora pri spremanju usluge, neuspješno osvježavanje cjenika i promjenu vlasnika u drugoj kartici. Provjera prikaza cijena bez pretvorbe u broj. Nakon Nikolićeva pregleda dodane su provjere skrivanja flote i zatvaranja dijaloga deaktivacije kad nakon povratka na flotu stigne odgovor 403. |
 | Claude | Claude Opus 5.6 | Bartulović | Ispravci nakon pregleda PR-ova #255 i #256 i regresijski testovi: detalji rezervacije tvrtke (#168) i tjedni raspored preuzimanja i povrata (#169) |
 | OpenAI Codex | GPT-6 | Rušev | Pregled i dorada detalja rezervacije tvrtke (#168, PR #255) te regresijski testovi za zakašnjele odgovore pri preuzimanju i povratu. |
 | Google Antigravity | Gemini 4 Neon | Rušev | Ispravak obrade zakašnjelog odgovora 403 za aktivne upite tvrtke prema Nikolićevu pregledu PR-a #255 i regresijski test (#168). |
