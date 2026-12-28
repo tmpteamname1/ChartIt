@@ -344,3 +344,41 @@ class CompanyReservationViewSet(
         body.is_valid(raise_exception=True)
         default_service().cancel(request.user, reservation.pk, body.validated_data['reason'])
         return Response(self._data(reservation))
+
+    @extend_schema(
+        summary='Evidentiraj preuzimanje plovila',
+        description=(
+            'Vrijeme preuzimanja postavlja poslužitelj. Ponovljeno preuzimanje ili '
+            'rezervacija koja nije potvrđena vraća 409, bez promjene stanja.'
+        ),
+        request=None,
+        responses={
+            200: CompanyReservationSerializer,
+            404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
+            409: OpenApiResponse(description='invalid_status_transition.'),
+        },
+    )
+    @action(detail=True, methods=['post'])
+    def pickup(self, request, pk=None):
+        reservation = self.get_object()  # tuđa tvrtka: 404
+        default_service().record_pickup(request.user, reservation.pk)
+        return Response(self._data(reservation))
+
+    @extend_schema(
+        summary='Evidentiraj povrat plovila',
+        description=(
+            'Vrijeme povrata postavlja poslužitelj, a rezervacija postaje „završeni najam”. '
+            'Povrat bez preuzimanja ili ponovljeni povrat vraća 409, bez promjene stanja.'
+        ),
+        request=None,
+        responses={
+            200: CompanyReservationSerializer,
+            404: OpenApiResponse(description='Rezervacija ne postoji ili nije vaše tvrtke.'),
+            409: OpenApiResponse(description='invalid_status_transition.'),
+        },
+    )
+    @action(detail=True, methods=['post'], url_path='return', url_name='return')
+    def return_(self, request, pk=None):  # `return` je rezervirana riječ u Pythonu
+        reservation = self.get_object()
+        default_service().record_return(request.user, reservation.pk)
+        return Response(self._data(reservation))

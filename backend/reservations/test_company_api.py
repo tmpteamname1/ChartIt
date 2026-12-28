@@ -193,7 +193,7 @@ class CompanyReservationApiTests(TestCase):
         response = self.client.get(f'{BASE}{reservation.id}/')
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()['code'], 'not_found')
-        for action in ('confirm', 'reject', 'cancel'):
+        for action in ('confirm', 'reject', 'cancel', 'pickup', 'return'):
             with self.subTest(action=action):
                 response = self.post(f'{BASE}{reservation.id}/{action}/', {'reason': 'Razlog'})
                 self.assertEqual(response.status_code, 404)
@@ -220,7 +220,7 @@ class CompanyReservationApiTests(TestCase):
                 self.assertEqual(self.client.get(BASE).status_code, 403)
                 self.assertEqual(self.client.get(f'{BASE}{reservation.id}/').status_code, 403)
                 self.assertEqual(self.post(BASE, self.create_payload()).status_code, 403)
-                for action in ('confirm', 'reject', 'cancel'):
+                for action in ('confirm', 'reject', 'cancel', 'pickup', 'return'):
                     response = self.post(f'{BASE}{reservation.id}/{action}/', {'reason': 'x'})
                     self.assertEqual(response.status_code, 403)
         reservation.refresh_from_db()
@@ -360,6 +360,79 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(response.json()['code'], 'invalid_status_transition')
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.CONFIRMED)
+
+        # --- pickup i return ---
+
+    def test_pickup_time_is_set_by_server(self):
+        reservation = self.reserve(self.vessel, 0, nights=3, status=Status.CONFIRMED)
+        self.client.force_login(self.employee)
+        before = timezone.now()
+        response = self.post(
+            f'{BASE}{reservation.id}/pickup/', {'picked_up_at': '2000-01-01T00:00:00Z'}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'CONFIRMED')
+        self.assertIsNotNone(response.json()['picked_up_at'])
+        reservation.refresh_from_db()
+        self.assertGreaterEqual(reservation.picked_up_at, before)
+
+    def test_return_after_pickup_completes_reservation(self):
+        reservation = self.reserve(
+            self.vessel, -2, nights=3, status=Status.CONFIRMED, picked_up_at=timezone.now()
+        )
+        self.client.force_login(self.owner)
+        response = self.post(f'{BASE}{reservation.id}/return/')
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['status'], 'COMPLETED')
+        self.assertIsNotNone(body['returned_at'])
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.COMPLETED)
+        self.assertIsNotNone(reservation.returned_at)
+
+    def test_return_without_pickup_gets_409_and_changes_nothing(self):
+        reservation = self.reserve(self.vessel, 0, nights=3, status=Status.CONFIRMED)
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/return/')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'invalid_status_transition')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.CONFIRMED)
+        self.assertIsNone(reservation.returned_at)
+
+    def test_second_pickup_gets_409_and_keeps_first_time(self):
+        picked_up_at = timezone.now() - timedelta(hours=2)
+        reservation = self.reserve(
+            self.vessel, -1, nights=3, status=Status.CONFIRMED, picked_up_at=picked_up_at
+        )
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/pickup/')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'invalid_status_transition')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.picked_up_at, picked_up_at)
+
+    def test_second_return_gets_409_and_keeps_status(self):
+        now = timezone.now()
+        reservation = self.reserve(
+            self.vessel, -3, nights=3, status=Status.COMPLETED, picked_up_at=now, returned_at=now
+        )
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/return/')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'invalid_status_transition')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.COMPLETED)
+        self.assertEqual(reservation.returned_at, now)
+
+    def test_pickup_of_unconfirmed_request_gets_409(self):
+        reservation = self.reserve(self.vessel, 0, nights=3)
+        self.client.force_login(self.employee)
+        response = self.post(f'{BASE}{reservation.id}/pickup/')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'invalid_status_transition')
+        reservation.refresh_from_db()
+        self.assertIsNone(reservation.picked_up_at)
 
     # --- nova rezervacija ---
 
