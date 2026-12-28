@@ -721,16 +721,31 @@ class CompanyReservationApiTests(TestCase):
         response = Client().get(SCHEDULE, {'from': self.day(10), 'to': self.day(16)})
         self.assertEqual(response.status_code, 401)
 
-    def test_query_count_does_not_depend_on_number_of_events(self):
+    def test_schedule_schema_has_only_the_two_required_date_parameters(self):
+        operation = self.client.get('/api/schema/').data['paths'][SCHEDULE]['get']
+        self.assertCountEqual(
+            [
+                (param['name'], param['required'], param['schema'].get('format'))
+                for param in operation['parameters']
+            ],
+            [('from', True, 'date'), ('to', True, 'date')],
+        )
+        response = operation['responses']['200']['content']['application/json']
+        self.assertEqual(response['schema']['type'], 'array')
+
+    def test_full_schedule_is_unpaginated_with_constant_query_count(self):
         client = self.schedule_client(self.employee)
         params = {'from': self.day(10), 'to': self.day(20)}
         self.reserve(self.vessel, 11, status=Status.CONFIRMED)
         with CaptureQueriesContext(connection) as few:
             self.assertEqual(client.get(SCHEDULE, params).status_code, 200)
-        for offset in (11, 14, 17):
-            self.reserve(self.second_vessel, offset, status=Status.CONFIRMED)
+        # Include more than the default page of 20 events, with same-day handovers.
+        for offset in range(10, 20):
+            self.reserve(self.second_vessel, offset, nights=1, status=Status.CONFIRMED)
         with CaptureQueriesContext(connection) as many:
-            self.assertEqual(client.get(SCHEDULE, params).status_code, 200)
+            response = client.get(SCHEDULE, params)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 22)
         self.assertEqual(len(many), len(few))
 
 

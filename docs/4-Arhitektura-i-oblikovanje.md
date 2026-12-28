@@ -456,7 +456,9 @@ Svaki endpoint popisa vraća stranicu rezultata (20 po zadanom):
 
 Queryset pogleda popisa mora imati zadani poredak (`order_by` ili `Meta.ordering`), inače straničenje nije stabilno i Django javlja upozorenje.
 
-Iznimka su šifrarnici, koji su kratki i vraćaju se cijeli, kao jednostavan JSON niz bez straničenja (`GET /api/categories/`, `GET /api/ports/`):
+Raspored tvrtke (`GET /api/company/schedule/?from=2027-07-01&to=2027-07-07`) vraća sve događaje u jednom JSON nizu bez straničenja, poredane po datumu. Oba su datuma obvezna i ulaze u ograničenje od 31 dana. Polje `reservation.vessel.home_port` sadrži luku preuzimanja spremljenu na rezervaciji, čak i ako se matična luka plovila naknadno promijeni.
+
+Šifrarnici se također vraćaju cijeli, kao jednostavan JSON niz bez straničenja (`GET /api/categories/`, `GET /api/ports/`):
 
 ```json
 [
