@@ -904,11 +904,55 @@ async function setupPhotos(t, vessel, count, { beforeWrite, ...routes } = {}) {
     assert.equal(route.request().method(), 'DELETE')
     const id = Number(new URL(route.request().url()).pathname.split('/').at(-2))
     assert(vessel.photos.some((p) => p.id === id))
+    if (await beforeWrite?.((json, status) => route.fulfill({ json, status }))) return
     vessel.photos = vessel.photos.filter((p) => p.id !== id)
     await route.fulfill({ status: 204 })
   })
   return page
 }
+
+test('vessel photos use thumbnails and fall back to the original when a thumbnail fails', async (t) => {
+  const vessel = companyVessel(83)
+  const page = await setupPhotos(t, vessel, 2)
+  const [first, second] = vessel.photos
+  first.thumbnail = '/media/preview.png'
+  second.thumbnail = '/media/missing.png'
+  await page.route('**/media/missing.png', (route) => route.fulfill({ status: 404 }))
+  const missing = page.waitForResponse('**/media/missing.png')
+  await page.goto(fleet + '/83')
+  assert.equal((await missing).status(), 404)
+  for (const src of [first.thumbnail, second.image]) {
+    const image = page.locator(`form img[src="${src}"]`)
+    await image.evaluate((img) => img.decode())
+  }
+})
+
+test('failed photo deletion keeps the photo and unsaved fields until a successful retry', async (t) => {
+  let attempts = 0
+  const page = await setupPhotos(t, companyVessel(84), 1, {
+    beforeWrite: async (send) => {
+      if (++attempts === 1) {
+        await send({ code: 'error', detail: 'Greška' }, 500)
+        return true
+      }
+    },
+  })
+  await page.goto(fleet + '/84')
+  await field(page, 'name').fill('Novi naziv')
+  const remove = async () => {
+    await button(page, 'Ukloni fotografiju 1').click()
+    await button(page.getByRole('dialog'), 'Ukloni').click()
+  }
+  await remove()
+  const alert = page.getByRole('alert').filter({ hasText: 'Provjerite vezu i popis fotografija' })
+  await alert.waitFor()
+  await page.getByText('Fotografije (1/10)').waitFor()
+  await remove()
+  await page.getByText('Fotografije (0/10)').waitFor()
+  assert.equal(await alert.count(), 0)
+  assert.equal(await field(page, 'name').inputValue(), 'Novi naziv')
+  assert.equal(attempts, 2)
+})
 
 test('vessel photos upload in selected order after creation, continue past failure and open edit', async (t) => {
   const saved = companyVessel(47)
@@ -1080,7 +1124,7 @@ test('vessel photos keep the original order and unsaved data on server rejection
     beforeWrite: async (send) => {
       if (!fail) return
       await send(
-        { code: 'invalid', detail: 'Gre�ka', errors: { ids: ['Provjerite redoslijed.'] } },
+        { code: 'invalid', detail: 'Greška', errors: { ids: ['Provjerite redoslijed.'] } },
         400,
       )
       return true
