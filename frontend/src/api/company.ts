@@ -2,12 +2,10 @@
 // additional services (#212), unavailability periods (#213), employees (#220) and profile (#221).
 // The backend limits every call to the logged-in user's company (ADR-02); another company's
 // vessel or service answers 404. Request and response keep DecimalField values as strings.
-// Photo calls use an in-memory mock until #211 is merged; the rest call the backend.
 
 import type { QueryClient } from '@tanstack/react-query'
 import type { Company, NamedRef, Paginated, VesselPhoto } from './catalog'
-import { apiGet, apiPatch, apiPost, toQueryString } from './client'
-import { photoMock } from './mocks/company-photos'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, apiUpload, toQueryString } from './client'
 import { removeCompanyReservations } from './reservations'
 
 export type { VesselPhoto } from './catalog'
@@ -145,20 +143,14 @@ export function getCompanyVessels(
   return apiGet<Paginated<CompanyVessel>>(`/api/company/vessels/${pageQuery(page)}`, signal)
 }
 
-// GET /api/company/vessels/<id>/, also for an inactive vessel. Photos come from the mock (#211).
-export async function getCompanyVessel(
-  id: number,
-  signal?: AbortSignal,
-): Promise<CompanyVesselDetail> {
-  const vessel = await apiGet<CompanyVessel>(`/api/company/vessels/${id}/`, signal)
-  return { ...vessel, photos: photoMock.list(id) }
+// GET /api/company/vessels/<id>/, also for an inactive vessel.
+export function getCompanyVessel(id: number, signal?: AbortSignal): Promise<CompanyVesselDetail> {
+  return apiGet<CompanyVesselDetail>(`/api/company/vessels/${id}/`, signal)
 }
 
 // POST /api/company/vessels/ (201 Created). Invalid input answers 400 with per-field errors.
-export async function createVessel(data: VesselCreate): Promise<CompanyVessel> {
-  const vessel = await apiPost<CompanyVessel>('/api/company/vessels/', data)
-  photoMock.initializeEmpty(vessel.id)
-  return vessel
+export function createVessel(data: VesselCreate): Promise<CompanyVessel> {
+  return apiPost<CompanyVessel>('/api/company/vessels/', data)
 }
 
 // PATCH /api/company/vessels/<id>/ (200). Invalid input answers 400 with per-field errors.
@@ -169,22 +161,20 @@ export function updateVessel(id: number, data: VesselUpdate): Promise<CompanyVes
 // POST /api/company/vessels/<id>/photos/ as multipart/form-data with the field image (201).
 // One file per request. A bad file or the 11th photo answers 400 on the field image.
 export function uploadVesselPhoto(vesselId: number, file: File): Promise<VesselPhoto> {
-  // Real call after #211: build FormData with append('image', file) and call
-  // apiUpload<VesselPhoto>(`/api/company/vessels/${vesselId}/photos/`, form).
-  return photoMock.upload(vesselId, file)
+  const form = new FormData()
+  form.append('image', file)
+  return apiUpload<VesselPhoto>(`/api/company/vessels/${vesselId}/photos/`, form)
 }
 
 // DELETE /api/company/vessels/<id>/photos/<photo_id>/ (204).
 export function deleteVesselPhoto(vesselId: number, photoId: number): Promise<void> {
-  // Real call after #211: apiDelete(`/api/company/vessels/${vesselId}/photos/${photoId}/`).
-  return photoMock.remove(vesselId, photoId)
+  return apiDelete(`/api/company/vessels/${vesselId}/photos/${photoId}/`)
 }
 
 // PUT /api/company/vessels/<id>/photos/order/ with { ids } (200, photos in the new order).
 // ids must list every photo of the vessel exactly once, otherwise 400.
 export function reorderVesselPhotos(vesselId: number, ids: number[]): Promise<VesselPhoto[]> {
-  // Real call after #211: apiPut(`/api/company/vessels/${vesselId}/photos/order/`, { ids }).
-  return photoMock.reorder(vesselId, ids)
+  return apiPut<VesselPhoto[]>(`/api/company/vessels/${vesselId}/photos/order/`, { ids })
 }
 
 // GET /api/company/services/?page=N, active and inactive services sorted by name.

@@ -381,6 +381,7 @@ const companyVessel = (id, overrides = {}) => ({
   year_built: 2021,
   daily_price: '190.00',
   is_active: true,
+  photos: [],
   ...overrides,
 })
 
@@ -858,26 +859,77 @@ test('vessel photos validate files and limit before sending, even at mobile widt
   await noOverflow(page)
 })
 
+async function setupPhotos(t, vessel, count, { beforeWrite, ...routes } = {}) {
+  const detail = api + vessel.id + '/'
+  const photos = detail + 'photos/'
+  let nextId = 501
+  const newPhoto = () => {
+    const id = nextId++
+    return { id, image: `/media/${id}.png`, thumbnail: null, sort_order: id - 501 }
+  }
+  vessel.photos = Array.from({ length: count }, newPhoto)
+  const page = await setup(t, {
+    ...owner,
+    [detail]: (send) => send(vessel),
+    [photos]: async (send, _, route) => {
+      const request = route.request()
+      assert.equal(request.method(), 'POST')
+      assert.match(request.headers()['content-type'], /^multipart\/form-data; boundary=/)
+      const name = request
+        .postDataBuffer()
+        .toString()
+        .match(/name="image"; filename="([^"]+)"/)[1]
+      if (await beforeWrite?.(send, name)) return
+      const photo = newPhoto()
+      vessel.photos.push(photo)
+      return send(photo, 201)
+    },
+    [photos + 'order/']: async (send, _, route) => {
+      assert.equal(route.request().method(), 'PUT')
+      const { ids } = route.request().postDataJSON()
+      assert.deepEqual(ids.toSorted(), vessel.photos.map((p) => p.id).sort())
+      if (await beforeWrite?.(send)) return
+      vessel.photos = ids.map((id, sort_order) => ({
+        ...vessel.photos.find((p) => p.id === id),
+        sort_order,
+      }))
+      return send(vessel.photos)
+    },
+    ...routes,
+  })
+  await page.route('**/media/*.png', (route) =>
+    route.fulfill({ contentType: 'image/png', body: photoFile('a.png').buffer }),
+  )
+  await page.route(new RegExp(`${photos}\\d+/$`), async (route) => {
+    assert.equal(route.request().method(), 'DELETE')
+    const id = Number(new URL(route.request().url()).pathname.split('/').at(-2))
+    assert(vessel.photos.some((p) => p.id === id))
+    vessel.photos = vessel.photos.filter((p) => p.id !== id)
+    await route.fulfill({ status: 204 })
+  })
+  return page
+}
+
 test('vessel photos upload in selected order after creation, continue past failure and open edit', async (t) => {
   const saved = companyVessel(47)
   const first = Promise.withResolvers()
-  let creates = 0,
-    reads = 0
-  const page = await setup(t, {
-    ...owner,
+  let creates = 0
+  const uploads = []
+  const page = await setupPhotos(t, saved, 0, {
     [api]: (send) => {
       creates++
       return send(saved, 201)
     },
-    [api + '47/']: async (send) => {
-      reads++
-      if (reads === 1) await first.promise
-      if (reads === 2)
-        return send(
+    beforeWrite: async (send, name) => {
+      uploads.push(name)
+      if (uploads.length === 1) await first.promise
+      if (uploads.length === 2) {
+        await send(
           { code: 'invalid', detail: 'Provjerite unos.', errors: { image: ['Prijenos odbijen.'] } },
           400,
         )
-      return send(saved)
+        return true
+      }
     },
   })
   await page.setViewportSize({ width: 320, height: 480 })
@@ -886,7 +938,7 @@ test('vessel photos upload in selected order after creation, continue past failu
   await page.locator('input[type=file]').setInputFiles(['a.png', 'b.png', 'c.png'].map(photoFile))
   await button(page, 'Pomakni desno – fotografija 1').press('Enter')
   await page.getByText('1. b.png').waitFor()
-  assert.equal(reads, 0)
+  assert.equal(uploads.length, 0)
   await save(page).click()
   await page.getByText('Prijenos 1 od 3 – b.png').waitFor()
   const progress = page.locator('form').getByRole('status')
@@ -895,13 +947,14 @@ test('vessel photos upload in selected order after creation, continue past failu
   assert(box.y >= 60 && box.y + box.height <= 480)
   assert(await button(page, 'Prenesi fotografije').isDisabled())
   await page.locator('form').evaluate((f) => f.requestSubmit())
-  assert.equal(reads, 1)
+  assert.equal(uploads.length, 1)
   first.resolve()
   await page.waitForURL(fleet + '/47')
   await page.getByText('a.png – Prijenos odbijen.').waitFor()
   await page.getByText('Fotografije (2/10)').waitFor()
   assert.equal(creates, 1)
-  assert.equal(await page.locator('form img[src^="blob:"]').count(), 2)
+  assert.deepEqual(uploads, ['b.png', 'a.png', 'c.png'])
+  assert.equal(await page.locator('form img[src^="/media/"]').count(), 2)
   assert.equal(await field(page, 'name').inputValue(), saved.name)
   await page.reload()
   await field(page, 'name').waitFor()
@@ -909,19 +962,19 @@ test('vessel photos upload in selected order after creation, continue past failu
 })
 
 test('vessel photos on edit preserve unsaved fields, reorder by keyboard and confirm deletion', async (t) => {
-  const page = await setup(t, { ...owner, [api + '81/']: (send) => send(companyVessel(81)) })
+  const page = await setupPhotos(t, companyVessel(81), 1)
   await page.goto(fleet + '/81')
   await field(page, 'name').fill('Novi naziv')
   await page
     .locator('input[type=file]')
     .setInputFiles([photoFile('krma.png'), photoFile('pramac.png')])
   await page.getByText('Fotografije (3/10)').waitFor()
-  const images = page.locator('form img[src^="blob:"]')
-  const last = await images.last().getAttribute('src')
+  const images = page.locator('form img')
+  const last = await images.nth(2).getAttribute('src')
   await button(page, 'Pomakni lijevo – fotografija 3').press('Enter')
   await page.getByText('Fotografija je sada na mjestu 2.').waitFor()
   await page.getByText('Fotografija 2', { exact: true }).and(page.locator(':focus')).waitFor()
-  assert.equal(await images.first().getAttribute('src'), last)
+  assert.equal(await images.nth(1).getAttribute('src'), last)
   const remove = button(page, 'Ukloni fotografiju 2')
   await remove.press('Enter')
   const dialog = page.getByRole('dialog')
@@ -931,8 +984,14 @@ test('vessel photos on edit preserve unsaved fields, reorder by keyboard and con
   await remove.press('Enter')
   await button(dialog, 'Ukloni').click()
   await page.getByText('Fotografije (2/10)').waitFor()
-  assert.notEqual(await images.last().getAttribute('src'), last)
   assert.equal(await field(page, 'name').inputValue(), 'Novi naziv')
+  await page.reload()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  assert(
+    !(await images.evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')))).includes(
+      last,
+    ),
+  )
 })
 
 test('vessel photos reject a renamed GIF, accept 5 MB and release room after removal', async (t) => {
@@ -993,12 +1052,13 @@ test('vessel photos stop the batch on lost access and never submit the remaining
     requests = 0
   const page = await setup(t, {
     ...owner,
-    [api + '72/']: (send) => {
-      if (deny) {
-        requests++
-        return send({ code: 'forbidden', detail: 'Nemate pristup plovilu.' }, 403)
-      }
-      return send(companyVessel(72))
+    [api + '72/']: (send) =>
+      deny
+        ? send({}, 403)
+        : send(companyVessel(72, { photos: [{ id: 8, image: '/media/8.png', sort_order: 0 }] })),
+    [api + '72/photos/']: (send) => {
+      requests++
+      return send({ code: 'forbidden', detail: 'Nemate pristup plovilu.' }, 403)
     },
   })
   await page.goto(fleet + '/72')
@@ -1006,8 +1066,7 @@ test('vessel photos stop the batch on lost access and never submit the remaining
   deny = true
   await page.locator('input[type=file]').setInputFiles(['a.png', 'b.png', 'c.png'].map(photoFile))
   await page.getByText('Podatke o plovilu nije moguće učitati.').waitFor()
-  // First access check and the detail refetch, no further uploads.
-  assert.equal(requests, 2)
+  assert.equal(requests, 1)
   assert.equal(await field(page, 'name').count(), 0)
   assert.equal(await page.title(), 'Izmjena plovila – ChartIt')
   deny = false
@@ -1017,19 +1076,16 @@ test('vessel photos stop the batch on lost access and never submit the remaining
 
 test('vessel photos keep the original order and unsaved data on server rejection', async (t) => {
   let fail = false
-  const page = await setup(t, {
-    ...owner,
-    [api + '82/']: (send) =>
-      fail
-        ? send(
-            { code: 'invalid', detail: 'Greška', errors: { ids: ['Provjerite redoslijed.'] } },
-            400,
-          )
-        : send(companyVessel(82)),
+  const page = await setupPhotos(t, companyVessel(82), 2, {
+    beforeWrite: async (send) => {
+      if (!fail) return
+      await send(
+        { code: 'invalid', detail: 'Gre�ka', errors: { ids: ['Provjerite redoslijed.'] } },
+        400,
+      )
+      return true
+    },
   })
-  await page.route('**/mock-photos/**', (route) =>
-    route.fulfill({ contentType: 'image/png', body: photoFile('a.png').buffer }),
-  )
   await page.goto(fleet + '/82')
   await field(page, 'name').fill('Novi naziv')
   const sources = () => page.locator('form img').evaluateAll((imgs) => imgs.map((img) => img.src))
@@ -1050,28 +1106,22 @@ async function openFleetWithDelayedPhotoAction(t) {
   const vessel = companyVessel(82)
   const pending = Promise.withResolvers()
   let delayNext = false
-  const page = await setup(t, {
-    ...owner,
+  const page = await setupPhotos(t, vessel, 2, {
     [api]: (send) => send(list([vessel])),
-    [api + '82/']: async (send) => {
-      // The photo mock checks access with a GET before adding the file.
+    beforeWrite: async () => {
       if (delayNext) {
         delayNext = false
         await pending.promise
       }
-      return send(vessel)
     },
   })
-  await page.route('**/mock-photos/**', (route) =>
-    route.fulfill({ contentType: 'image/png', body: photoFile('a.png').buffer }),
-  )
   const edit = page.getByRole('table').getByRole('link', { name: 'Izmijeni' })
   await page.goto(fleet)
   await edit.click()
   await page.getByText('Fotografije (2/10)').waitFor()
   const delay = () => {
     delayNext = true
-    return page.waitForRequest('**/api/company/vessels/82/')
+    return page.waitForRequest('**/api/company/vessels/82/photos/**')
   }
   return { page, edit, delay, finish: pending.resolve }
 }
@@ -1087,11 +1137,11 @@ test('late photo upload refreshes a reopened edit form without replacing unsaved
   await field(page, 'name').fill('Nespremljeni naziv')
   finish()
   await page.getByText('Fotografije (3/10)').waitFor()
-  const uploaded = page.locator('form img[src^="blob:"]')
+  const uploaded = page.locator('form img[src="/media/503.png"]')
   await uploaded.waitFor()
   await button(page, 'Pomakni desno – fotografija 2').click()
   await page.getByText('Fotografija je sada na mjestu 3.').waitFor()
-  assert.match(await page.locator('form img').nth(1).getAttribute('src'), /^blob:/)
+  assert.match(await page.locator('form img').nth(1).getAttribute('src'), /503\.png$/)
   assert.equal(await field(page, 'name').inputValue(), 'Nespremljeni naziv')
 })
 
@@ -1118,9 +1168,8 @@ test('late third photo after creation refreshes an already open edit form', asyn
   const saved = companyVessel(94, { name: 'Školjić' })
   const pending = Promise.withResolvers()
   let creates = 0
-  let reads = 0
-  const page = await setup(t, {
-    ...owner,
+  let uploads = 0
+  const page = await setupPhotos(t, saved, 0, {
     [api]: (send, _, route) => {
       if (route.request().method() === 'POST') {
         creates++
@@ -1128,10 +1177,8 @@ test('late third photo after creation refreshes an already open edit form', asyn
       }
       return send(list(creates ? [saved] : []))
     },
-    [api + '94/']: async (send) => {
-      // Only delay the third upload's access check. The edit form must load meanwhile.
-      if (++reads === 3) await pending.promise
-      return send(saved)
+    beforeWrite: async (_, name) => {
+      if (name && ++uploads === 3) await pending.promise
     },
   })
   t.after(() => pending.resolve())
