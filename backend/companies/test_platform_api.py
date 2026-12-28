@@ -1,0 +1,197 @@
+from datetime import timedelta
+
+from django.core import mail
+from django.db import IntegrityError, transaction
+from django.test import TestCase
+from django.utils import timezone
+
+from accounts.models import User
+from fleet.models import Category, Port, Vessel
+from reservations.models import Reservation
+
+from .models import Company
+
+URL = '/api/platform/companies/'
+JSON = 'application/json'
+
+
+def make_user(username, role=User.Role.KORISNIK, company=None, **extra):
+    return User.objects.create_user(
+        username=username, email=f'{username}@example.com', role=role, company=company, **extra
+    )
+
+
+class PlatformCompanyApiTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        fields = {'address': 'Riva 1', 'email': 't@example.com', 'phone': '021123456'}
+        cls.company = Company.objects.create(name='Adria', oib='69435151530', **fields)
+        cls.other = Company.objects.create(name='Bura', oib='12345678903', **fields)
+        cls.admin = make_user('admin', User.Role.ADMINISTRATOR)
+        cls.owner = make_user('vlasnik', User.Role.VLASNIK, cls.company)
+        cls.employee = make_user('djelatnik', User.Role.DJELATNIK, cls.company)
+        cls.customer = make_user('ana')
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+        self.detail = f'{URL}{self.company.pk}/'
+
+    def post(self, url, data=None):
+        return self.client.post(url, data or {}, content_type=JSON)
+
+    def assign(self, email, replace=False, company=None):
+        url = f'{URL}{(company or self.company).pk}/owner/'
+        return self.post(url, {'email': email, 'replace': replace})
+
+    def test_other_roles_get_403_and_anonymous_401(self):
+        requests = [
+            ('get', URL),
+            ('post', URL),
+            ('get', self.detail),
+            ('patch', self.detail),
+            ('post', f'{self.detail}owner/'),
+            ('post', f'{self.detail}deactivate/'),
+            ('post', f'{self.detail}activate/'),
+        ]
+        for user, status in ((self.customer, 403), (self.employee, 403), (self.owner, 403)):
+            self.client.force_login(user)
+            for method, url in requests:
+                with self.subTest(user=user.username, method=method, url=url):
+                    self.assertEqual(getattr(self.client, method)(url).status_code, status)
+        self.client.logout()
+        self.assertEqual(self.client.get(URL).status_code, 401)
+
+    def test_list_searches_name_and_oib_and_shows_owner(self):
+        for search in ('adr', '6943515'):
+            with self.subTest(search=search):
+                results = self.client.get(URL, {'search': search}).json()['results']
+                self.assertEqual([c['name'] for c in results], ['Adria'])
+                self.assertEqual(results[0]['owner']['email'], 'vlasnik@example.com')
+        self.assertIsNone(self.client.get(URL, {'search': 'Bura'}).json()['results'][0]['owner'])
+        self.assertEqual(self.client.get(URL, {'is_active': 'false'}).json()['count'], 0)
+
+    def test_create_and_patch_validate_oib_and_ignore_is_active(self):
+        data = {
+            'name': 'Nova',
+            'oib': '00000000001',
+            'address': 'Obala 2',
+            'email': 'n@example.com',
+            'phone': '021000000',
+        }
+        response = self.post(URL, data)
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.json()['owner'])
+
+        duplicate = self.post(URL, {**data, 'oib': self.company.oib})
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertEqual(duplicate.json()['errors']['oib'], ['Tvrtka s ovim OIB-om već postoji.'])
+        self.assertEqual(self.post(URL, {**data, 'oib': '11111111111'}).status_code, 400)
+
+        response = self.client.patch(
+            self.detail, {'name': 'Adria 2', 'is_active': False}, content_type=JSON
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.json()['name'], response.json()['is_active']), ('Adria 2', True))
+
+    def test_assign_owner_errors(self):
+        make_user('neaktivan', is_active=False)
+        make_user('tudi', User.Role.DJELATNIK, self.other)
+        cases = {
+            'nitko@example.com': 'Nema korisnika s tom adresom e-pošte.',
+            'neaktivan@example.com': 'Nema korisnika s tom adresom e-pošte.',
+            'tudi@example.com': 'Korisnik već pripada drugoj tvrtki.',
+            'admin@example.com': 'Administrator ne može biti vlasnik tvrtke.',
+        }
+        for email, message in cases.items():
+            with self.subTest(email=email):
+                response = self.assign(email, replace=True)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors']['email'], [message])
+
+    def test_assign_owner_to_company_without_one(self):
+        response = self.assign('ANA@example.com', company=self.other)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['owner']['id'], self.customer.pk)
+        self.customer.refresh_from_db()
+        self.assertEqual(
+            (self.customer.role, self.customer.company), (User.Role.VLASNIK, self.other)
+        )
+
+    def test_replacing_owner_needs_confirmation_and_removes_panel_access(self):
+        response = self.assign(self.employee.email)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'owner_exists')
+
+        self.assertEqual(self.assign(self.employee.email, replace=True).status_code, 200)
+        self.owner.refresh_from_db()
+        self.employee.refresh_from_db()
+        self.assertEqual((self.owner.role, self.owner.company), (User.Role.KORISNIK, None))
+        self.assertEqual(self.employee.role, User.Role.VLASNIK)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get('/api/company/vessels/').status_code, 403)
+
+    def test_database_and_user_api_refuse_a_second_active_owner(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_user('drugi', User.Role.VLASNIK, self.company)
+        old = make_user('stari', User.Role.VLASNIK, self.company, is_active=False)
+        response = self.client.patch(
+            f'/api/platform/users/{old.pk}/', {'is_active': True}, content_type=JSON
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('is_active', response.json()['errors'])
+
+    def make_reservations(self):
+        port = Port.objects.create(name='Split', latitude='43.5', longitude='16.4')
+        vessel = Vessel.objects.create(
+            company=self.company,
+            category=Category.objects.create(name='Jedrilica'),
+            home_port=port,
+            name='Burin',
+            length_m='12.00',
+            max_people=6,
+            cabins=3,
+            year_built=2015,
+            daily_price='100.00',
+        )
+        result = []
+        for offset, status in ((10, 'REQUESTED'), (30, 'CONFIRMED')):
+            start = timezone.localdate() + timedelta(days=offset)
+            result.append(
+                Reservation.objects.create(
+                    customer=self.customer,
+                    vessel=vessel,
+                    pickup_port=port,
+                    start_date=start,
+                    end_date=start + timedelta(days=5),
+                    number_of_people=2,
+                    status=status,
+                    daily_price='100.00',
+                    total_price='500.00',
+                )
+            )
+        return result
+
+    def test_deactivate_rejects_requests_keeps_confirmed_and_hides_vessels(self):
+        requested, confirmed = self.make_reservations()
+        self.assertEqual(self.client.get(self.detail).json()['future_confirmed_count'], 1)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.post(f'{self.detail}deactivate/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['rejected_requests_count'], 1)
+        self.assertFalse(response.json()['is_active'])
+        requested.refresh_from_db()
+        confirmed.refresh_from_db()
+        self.assertEqual(requested.status, 'REJECTED')
+        self.assertEqual(requested.status_note, 'Tvrtka više ne prima rezervacije.')
+        self.assertEqual(confirmed.status, 'CONFIRMED')
+        self.assertEqual([m.to for m in mail.outbox], [[self.customer.email]])
+        self.assertEqual(self.client.get('/api/vessels/').json()['count'], 0)
+
+        again = self.post(f'{self.detail}deactivate/')
+        self.assertEqual((again.status_code, again.json()['rejected_requests_count']), (200, 0))
+
+        response = self.post(f'{self.detail}activate/')
+        self.assertTrue(response.json()['is_active'])
+        self.assertEqual(self.client.get('/api/vessels/').json()['count'], 1)

@@ -55,6 +55,9 @@ class ReservationRepository(Protocol):
     def get_for_update(self, reservation_id) -> Reservation:
         """Return the reservation locked until the end of the transaction, or raise NotFound."""
 
+    def pending_for_company(self, company_id) -> list[Reservation]:
+        """Requests waiting on the company's vessels, locked until the end of the transaction."""
+
     def has_conflict(self, vessel_id, period: RentalPeriod) -> bool:
         """Whether an active reservation or an unavailability period overlaps the period."""
 
@@ -222,6 +225,17 @@ class ReservationService:
             self._notify(self.notifier.notify_rejected, reservation)
         return reservation
 
+    def reject_pending_for_company(self, admin, company_id, reason):
+        """Reject every waiting request when a company is deactivated (UC-15). Returns the count."""
+        _require_role(admin, (User.Role.ADMINISTRATOR,))
+        with transaction.atomic():
+            pending = self.repository.pending_for_company(company_id)
+            for reservation in pending:
+                domain.reject(reservation, admin, reason)
+                self.repository.save(reservation)
+                self._notify(self.notifier.notify_rejected, reservation)
+        return len(pending)
+
     def cancel(self, actor, reservation_id, reason=''):
         """Customers cancel their own reservations, staff those of their company's vessels."""
         with transaction.atomic():
@@ -297,6 +311,14 @@ class DjangoReservationRepository:
         except Reservation.DoesNotExist:
             raise exceptions.NotFound() from None
 
+    def pending_for_company(self, company_id):
+        return list(
+            Reservation.objects.select_for_update(of=('self',))
+            .select_related('vessel')
+            .filter(vessel__company_id=company_id, status=Status.REQUESTED)
+            .order_by('pk')
+        )
+
     def has_conflict(self, vessel_id, period):
         overlapping = {
             'vessel_id': vessel_id,
@@ -329,13 +351,9 @@ class DjangoFleetCatalog:
         return Vessel.objects.select_related('company').filter(pk=vessel_id).first()
 
     def get_vessel_for_update(self, vessel_id):
-        # of=('self',) locks only the vessel row, not the joined company.
-        return (
-            Vessel.objects.select_for_update(of=('self',))
-            .select_related('company')
-            .filter(pk=vessel_id)
-            .first()
-        )
+        # No join: vessel.company is read after the lock is acquired, so a booking that waited
+        # for a company deactivation sees that the company is inactive.
+        return Vessel.objects.select_for_update().filter(pk=vessel_id).first()
 
     def get_services(self, service_ids):
         return list(Service.objects.filter(pk__in=service_ids).order_by('pk'))

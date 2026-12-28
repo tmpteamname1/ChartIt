@@ -51,4 +51,10 @@ class User(AbstractUser):
                 name='accounts_user_company_matches_role',
                 violation_error_message='Djelatnici i vlasnici moraju imati tvrtku, a korisnici i administratori ne smiju je imati.',
             ),
+            models.UniqueConstraint(
+                fields=['company'],
+                condition=Q(role='VLASNIK', is_active=True),
+                name='accounts_user_one_active_owner_per_company',
+                violation_error_message='Tvrtka već ima aktivnog vlasnika.',
+            ),
         ]
