@@ -34,11 +34,12 @@ import {
   type VesselUpdate,
 } from '../../api/company'
 import { reservationKeys } from '../../api/reservations'
+import { useAuth } from '../../auth/AuthContext'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import PageTitle from '../../layouts/PageTitle'
 import VesselPhotos from './VesselPhotos'
-import { uploadPhotos } from './photoUpload'
+import { usePhotoUpload } from './photoUpload'
 import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
@@ -246,6 +247,7 @@ interface VesselFormFieldsProps {
   title: string
   submitLabel: string
   returnTo: string
+  photosBusy: boolean
   photos: ReactNode
   initialVessel?: CompanyVessel
   categories?: NamedRef[]
@@ -267,6 +269,7 @@ function VesselFormView({
   title,
   submitLabel,
   returnTo,
+  photosBusy,
   photos,
   initialVessel,
   categories,
@@ -319,7 +322,7 @@ function VesselFormView({
         </Alert>
       )}
       <Box component="form" className={styles.form} ref={formRef} onSubmit={onSubmit} noValidate>
-        <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
+        <Fieldset variant="unstyled" disabled={isPending || photosBusy}>
           <Stack>
             <Card>
               <Stack>
@@ -499,6 +502,8 @@ function useFocusFormErrors(
 }
 
 function NewVesselForm() {
+  const uploadPhotos = usePhotoUpload()
+  const { user } = useAuth()
   const [files, setFiles] = useState<File[]>([])
   const [progress, setProgress] = useState('')
   const navigate = useNavigate()
@@ -577,7 +582,7 @@ function NewVesselForm() {
         if (failures.length) {
           void navigate(`${fleetPath}/${vessel.id}`, {
             replace: true,
-            state: { createdId: vessel.id, photoFailures: failures },
+            state: { createdId: vessel.id, ownerId: user?.id, photoFailures: failures },
           })
           return
         }
@@ -622,6 +627,7 @@ function NewVesselForm() {
           files={files}
           onChange={setFiles}
           progress={progress}
+          busy={photosBusy}
           onBusy={setPhotosBusy}
         />
       }
@@ -637,7 +643,8 @@ function NewVesselForm() {
         if (categories.isError) void categories.refetch()
         if (ports.isError) void ports.refetch()
       }}
-      isPending={isPending || photosBusy}
+      isPending={isPending}
+      photosBusy={photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -793,7 +800,7 @@ function EditVesselForm({
       title="Izmjena plovila"
       submitLabel="Spremi promjene"
       returnTo={returnTo}
-      photos={<VesselPhotos vessel={vessel} onBusy={setPhotosBusy} />}
+      photos={<VesselPhotos vessel={vessel} busy={photosBusy} onBusy={setPhotosBusy} />}
       initialVessel={vessel}
       categories={categories}
       ports={ports}
@@ -802,7 +809,8 @@ function EditVesselForm({
       optionsPaused={false}
       optionsFetching={false}
       onRetryOptions={() => {}}
-      isPending={isPending || photosBusy}
+      isPending={isPending}
+      photosBusy={photosBusy}
       fieldErrors={fieldErrors}
       formError={formError}
       formRef={formRef}
@@ -863,8 +871,10 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
     })
   }
 
-  if (vesselQuery.error instanceof ApiError && vesselQuery.error.status === 404) {
-    return <VesselNotFound />
+  if (vesselQuery.error instanceof ApiError) {
+    // Drop the frozen form on loss of access. A retry must load a fresh snapshot.
+    if (snapshot && [403, 404].includes(vesselQuery.error.status)) setSnapshot(null)
+    if (vesselQuery.error.status === 404) return <VesselNotFound />
   }
 
   const pageTitle = snapshot ? `Izmjena plovila – ${snapshot.vessel.name}` : 'Izmjena plovila'
@@ -928,14 +938,15 @@ function EditVesselPage({ vesselId }: { vesselId: number }) {
 
 function VesselFormPage() {
   const { id } = useParams()
+  const { user } = useAuth()
   useEffect(() => {
     window.scrollTo({ top: 0 })
   }, [id])
-  if (!id) return <NewVesselForm />
+  if (!id) return <NewVesselForm key={user?.id} />
   const vesselId = Number(id)
   const validId = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(vesselId)
   if (!validId) return <VesselNotFound />
-  return <EditVesselPage key={vesselId} vesselId={vesselId} />
+  return <EditVesselPage key={`${user?.id}-${vesselId}`} vesselId={vesselId} />
 }
 
 export default VesselFormPage

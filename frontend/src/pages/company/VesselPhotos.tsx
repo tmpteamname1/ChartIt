@@ -1,11 +1,14 @@
 import {
   ActionIcon,
   Alert,
+  Badge,
+  Box,
   Button,
   Card,
   FileButton,
   Group,
   Image,
+  Loader,
   Modal,
   SimpleGrid,
   Stack,
@@ -15,24 +18,30 @@ import {
 import { IconArrowLeft, IconArrowRight, IconPhotoPlus, IconTrash } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { catalogKeys } from '../../api/catalog'
+import { ApiError } from '../../api/client'
 import {
   companyKeys,
   deleteVesselPhoto,
   reorderVesselPhotos,
   type CompanyVesselDetail,
+  type VesselPhoto,
 } from '../../api/company'
-import { maxPhotos, photoError, uploadPhotos, validatePhoto } from './photoUpload'
+import { useAuth } from '../../auth/AuthContext'
+import { maxPhotos, photoError, usePhotoUpload, validatePhoto } from './photoUpload'
 
 type Props = {
+  busy: boolean
   onBusy: (busy: boolean) => void
 } & (
   | { vessel: CompanyVesselDetail }
   | { files: File[]; onChange: (files: File[]) => void; progress: string }
 )
 
-function Preview({ source }: { source: File | string }) {
+function Preview({ item }: { item: File | VesselPhoto }) {
+  const [failed, setFailed] = useState<File | VesselPhoto | null>(null)
+  const source = item instanceof File ? item : item.thumbnail || item.image
   const attach = useCallback(
     (image: HTMLImageElement | null) => {
       if (!image || typeof source === 'string') return
@@ -42,8 +51,19 @@ function Preview({ source }: { source: File | string }) {
     },
     [source],
   )
+  if (failed === item)
+    return (
+      <Box bg="gray.1" style={{ aspectRatio: '3 / 2', display: 'grid', placeItems: 'center' }}>
+        <Text size="sm">Pregled nije dostupan</Text>
+      </Box>
+    )
   return (
     <Image
+      onError={(event) => {
+        const img = event.currentTarget
+        if (!(item instanceof File) && img.getAttribute('src') !== item.image) img.src = item.image
+        else setFailed(item)
+      }}
       ref={attach}
       src={typeof source === 'string' ? source : undefined}
       alt=""
@@ -55,44 +75,64 @@ function Preview({ source }: { source: File | string }) {
 
 export default function VesselPhotos(props: Props) {
   const client = useQueryClient()
-  const { state } = useLocation()
+  const { state, pathname, search, hash } = useLocation()
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const uploadPhotos = usePhotoUpload()
   const vessel = 'vessel' in props ? props.vessel : undefined
   const [saved, setSaved] = useState(vessel?.photos ?? [])
-  const [messages, setMessages] = useState<string[]>(() =>
-    vessel && state?.createdId === vessel.id && Array.isArray(state.photoFailures)
+  const [initialFailures] = useState<string[]>(() =>
+    vessel &&
+    state?.createdId === vessel.id &&
+    state.ownerId === user?.id &&
+    Array.isArray(state.photoFailures)
       ? state.photoFailures
       : [],
   )
+  const [messages, setMessages] = useState(initialFailures)
+  useEffect(() => {
+    if (initialFailures.length && state?.photoFailures) {
+      void navigate({ pathname, search, hash }, { replace: true, state: null })
+    }
+  }, [initialFailures, state, navigate, pathname, search, hash])
   const [status, setStatus] = useState('')
-  const [busy, setBusy] = useState(false)
+  const busy = props.busy
   const [removing, setRemoving] = useState<number | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLButtonElement>(null)
   const alert = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const captions = useRef(new Map<number, HTMLParagraphElement>())
+  const progressRef = useRef<HTMLParagraphElement>(null)
   const items = 'files' in props ? props.files : saved
   const progress = 'progress' in props ? props.progress : ''
   const full = items.length >= maxPhotos
+  const selected = removing === null ? null : items[removing]
+  const removeTrigger = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (progress) progressRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [progress])
 
   useEffect(() => {
     if (messages.length) {
       alert.current?.focus({ preventScroll: true })
-      alert.current?.scrollIntoView({ block: 'center' })
+      alert.current?.scrollIntoView({ block: 'start' })
     }
   }, [messages])
 
   async function run(action: () => Promise<void>) {
-    setBusy(true)
+    if (busy) return
     props.onBusy(true)
     setStatus('')
     setMessages([])
     try {
       await action()
     } catch (error) {
+      if (error instanceof ApiError && [403, 404].includes(error.status)) refresh()
       setMessages([photoError(error)])
       setStatus('')
     } finally {
-      setBusy(false)
       props.onBusy(false)
     }
   }
@@ -128,7 +168,11 @@ export default function VesselPhotos(props: Props) {
       if (valid.length) refresh()
     }
     setMessages(errors)
-    if (!errors.length) requestAnimationFrame(() => heading.current?.focus())
+    if (!errors.length)
+      requestAnimationFrame(() => {
+        const target = picker.current?.disabled ? heading.current : picker.current
+        target?.focus({ preventScroll: true })
+      })
   }
 
   async function change(index: number, offset: number) {
@@ -157,10 +201,7 @@ export default function VesselPhotos(props: Props) {
     setStatus(
       offset ? `Fotografija je sada na mjestu ${index + offset + 1}.` : 'Fotografija je uklonjena.',
     )
-    requestAnimationFrame(() => {
-      if (offset) document.getElementById(`photo-${index + offset}`)?.focus()
-      else picker.current?.focus()
-    })
+    if (offset) requestAnimationFrame(() => captions.current.get(index + offset)?.focus())
   }
 
   return (
@@ -173,6 +214,7 @@ export default function VesselPhotos(props: Props) {
           <FileButton
             multiple
             accept="image/jpeg,image/png,image/webp"
+            disabled={busy || full || !!progress}
             ref={input}
             onChange={(files) => {
               if (files.length && !busy) void run(() => add(files))
@@ -206,94 +248,154 @@ export default function VesselPhotos(props: Props) {
             role="alert"
             ref={alert}
             id="photo-errors"
+            style={{ scrollMarginTop: 80 }}
             tabIndex={-1}
             title={
-              state?.photoFailures === messages
+              initialFailures === messages
                 ? 'Plovilo je spremljeno. Ponovno odaberite neprenesene fotografije.'
                 : 'Provjerite fotografije'
             }
           >
-            {messages.map((message, index) => (
-              <div key={index}>{message}</div>
-            ))}
+            <Stack gap="xs">
+              {messages.map((message, index) => (
+                <div key={index}>{message}</div>
+              ))}
+            </Stack>
           </Alert>
         )}
-        {(status || progress) && (
-          <Text role="status" size="sm">
-            {progress || status}
-          </Text>
+        {status && !progress && (
+          <Group role="status" gap="xs" wrap="nowrap">
+            {busy && <Loader size="xs" aria-hidden />}
+            <Text size="sm" miw={0}>
+              {status}
+            </Text>
+          </Group>
         )}
-        {!items.length && (
+        {!items.length && !busy && (
           <Text size="sm">Još nema fotografija. Odaberite datoteke za prijenos.</Text>
         )}
-        <SimpleGrid cols={{ base: 1, xs: 2, sm: 3 }} spacing="sm">
-          {items.map((item, index) => {
-            const name = item instanceof File ? item.name : 'Fotografija'
-            return (
-              <Stack
-                key={item instanceof File ? index : item.id}
-                gap="xs"
-                justify="space-between"
-                miw={0}
-              >
-                <Preview source={item instanceof File ? item : item.thumbnail || item.image} />
-                <Text size="sm" fw={500} id={`photo-${index}`} tabIndex={-1}>
-                  {index + 1}. {name}
-                </Text>
-                <Group gap={6}>
-                  {([-1, 1] as const).map((offset) => {
-                    const label = offset === -1 ? 'Pomakni lijevo' : 'Pomakni desno'
-                    const Icon = offset === -1 ? IconArrowLeft : IconArrowRight
-                    return (
-                      <ActionIcon
-                        key={offset}
-                        size={44}
-                        type="button"
-                        variant="default"
-                        aria-label={`${label} – fotografija ${index + 1}`}
-                        title={label}
-                        disabled={busy || !items[index + offset]}
-                        onClick={() => void run(() => change(index, offset))}
+        {items.length > 0 && (
+          <SimpleGrid cols={{ base: 1, xs: 2, sm: 3 }} spacing="sm">
+            {items.map((item, index) => {
+              const name = item instanceof File ? item.name : `Fotografija ${index + 1}`
+              return (
+                <Stack
+                  key={item instanceof File ? index : item.id}
+                  gap="xs"
+                  justify="space-between"
+                  miw={0}
+                >
+                  <Box pos="relative">
+                    <Preview item={item} />
+                    {index === 0 && (
+                      <Badge
+                        pos="absolute"
+                        left={8}
+                        top={8}
+                        variant="filled"
+                        color="blue.9"
+                        tt="none"
                       >
-                        <Icon size={18} aria-hidden />
-                      </ActionIcon>
-                    )
-                  })}
-                  <ActionIcon
-                    size={44}
-                    type="button"
-                    color="red"
-                    variant="light"
-                    ml="auto"
-                    aria-label={`Ukloni fotografiju ${index + 1}`}
-                    title="Ukloni fotografiju"
-                    disabled={busy}
-                    onClick={() => setRemoving(index)}
+                        Naslovna
+                      </Badge>
+                    )}
+                  </Box>
+                  <Text
+                    size="sm"
+                    fw={500}
+                    style={{ scrollMarginTop: 80 }}
+                    ref={(node) => {
+                      if (node) captions.current.set(index, node)
+                      else captions.current.delete(index)
+                    }}
+                    tabIndex={-1}
                   >
-                    <IconTrash aria-hidden size={18} />
-                  </ActionIcon>
-                </Group>
-              </Stack>
-            )
-          })}
-        </SimpleGrid>
+                    {item instanceof File ? `${index + 1}. ${name}` : name}
+                  </Text>
+                  <Group gap={6}>
+                    {([-1, 1] as const).map((offset) => {
+                      const label = offset === -1 ? 'Pomakni lijevo' : 'Pomakni desno'
+                      const Icon = offset === -1 ? IconArrowLeft : IconArrowRight
+                      return (
+                        <ActionIcon
+                          key={offset}
+                          size={44}
+                          type="button"
+                          variant="default"
+                          aria-label={`${label} – fotografija ${index + 1}`}
+                          title={label}
+                          disabled={busy || !items[index + offset]}
+                          onClick={() => void run(() => change(index, offset))}
+                        >
+                          <Icon size={18} aria-hidden />
+                        </ActionIcon>
+                      )
+                    })}
+                    <ActionIcon
+                      size={44}
+                      type="button"
+                      color="red"
+                      variant="light"
+                      ml="auto"
+                      aria-label={`Ukloni fotografiju ${index + 1}`}
+                      title="Ukloni fotografiju"
+                      disabled={busy}
+                      onClick={(event) => {
+                        removeTrigger.current = event.currentTarget
+                        setRemoving(index)
+                      }}
+                    >
+                      <IconTrash aria-hidden size={18} />
+                    </ActionIcon>
+                  </Group>
+                </Stack>
+              )
+            })}
+          </SimpleGrid>
+        )}
+        {progress && (
+          <Text
+            ref={progressRef}
+            role="status"
+            size="sm"
+            fw={500}
+            style={{ scrollMarginBlock: 80 }}
+          >
+            {progress}
+          </Text>
+        )}
       </Stack>
       <Modal
         opened={removing !== null}
-        onClose={() => setRemoving(null)}
+        onClose={() => {
+          if (!busy) setRemoving(null)
+        }}
         title="Ukloniti fotografiju?"
         withCloseButton={false}
         centered
-        returnFocus={!busy}
+        returnFocus={false}
+        onExitTransitionEnd={() => {
+          requestAnimationFrame(() =>
+            (removeTrigger.current ?? alert.current ?? picker.current)?.focus(),
+          )
+        }}
       >
         <Stack>
-          <Text>
-            Fotografija broj {(removing ?? 0) + 1}{' '}
+          {selected && (
+            <Box maw={260} w="100%" mx="auto">
+              <Preview item={selected} />
+            </Box>
+          )}
+          <Text style={{ overflowWrap: 'anywhere' }}>
+            {selected instanceof File
+              ? `„${selected.name}”`
+              : `Fotografija broj ${(removing ?? 0) + 1}`}{' '}
             {vessel ? 'uklonit će se s plovila odmah.' : 'neće se prenijeti pri spremanju plovila.'}
           </Text>
           <Group justify="flex-end">
             <Button
               type="button"
+              disabled={busy}
               data-autofocus
               variant="default"
               onClick={() => setRemoving(null)}
@@ -303,8 +405,11 @@ export default function VesselPhotos(props: Props) {
             <Button
               type="button"
               color="red"
-              onClick={() => {
-                if (removing !== null) void run(() => change(removing, 0))
+              loading={busy}
+              onClick={async () => {
+                if (removing === null || busy) return
+                removeTrigger.current = null
+                await run(() => change(removing, 0))
                 setRemoving(null)
               }}
             >
