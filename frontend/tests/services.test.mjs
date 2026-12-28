@@ -218,9 +218,75 @@ test('a lost response keeps the input, asks for a check and refreshes the list',
     .getByText(/Ne možemo potvrditi je li usluga spremljena/)
     .waitFor()
   assert.equal(await field(page, 'name').inputValue(), 'Kajak')
+  assert(await save(page).isDisabled())
+  await field(page, 'name').press('Enter')
   await button(page, 'Odustani').click()
   await row(page, 'Kajak').waitFor()
   assert.equal(writes.length, 1)
+})
+
+test('a lost PATCH response requires reopening the refreshed service before saving again', async (t) => {
+  const { page, writes } = await open(t, {
+    write: ({ route, apply, send, attempt }) => {
+      const saved = apply()
+      return attempt === 1 ? route.abort('connectionreset') : send(saved)
+    },
+  })
+  const edit = button(page, 'Izmijeni uslugu Završno čišćenje')
+  await edit.click()
+  await field(page, 'price').fill('90')
+  await save(page).click()
+  await page
+    .getByRole('alert')
+    .getByText(/Ne možemo potvrditi/)
+    .waitFor()
+  assert.equal(await field(page, 'price').inputValue(), '90')
+  assert(await save(page).isDisabled())
+  // A form submit must not bypass the disabled button or close as an unchanged edit.
+  await field(page, 'price').fill('85')
+  await field(page, 'price').evaluate((input) => input.form.requestSubmit())
+  await button(page, 'Odustani').click()
+  await row(page, cleaning.name).getByText('90,00 €').waitFor()
+
+  await edit.click()
+  assert.equal(await field(page, 'price').inputValue(), '90,00')
+  await field(page, 'price').fill('85')
+  await field(page, 'is_active').selectOption('false')
+  await save(page).click()
+  await row(page, cleaning.name).getByText('Neaktivna', { exact: true }).waitFor()
+  await row(page, cleaning.name).getByText('85,00 €').waitFor()
+  assert.deepEqual(writes, [
+    { method: 'PATCH', id: 1, body: { price: '90.00' } },
+    { method: 'PATCH', id: 1, body: { price: '85.00', is_active: false } },
+  ])
+})
+
+test('an uncertain save and failed refresh cannot reopen a stale service', async (t) => {
+  let failing = false
+  const { page } = await open(t, {
+    write: ({ send, apply }) => {
+      apply()
+      failing = true
+      return send({ detail: 'Greška.', code: 'error', errors: null }, 500)
+    },
+    read: (send, _, rows) =>
+      failing ? send({ detail: 'Greška.', code: 'error', errors: null }, 400) : send(list(rows)),
+  })
+  const edit = button(page, 'Izmijeni uslugu Završno čišćenje')
+  await edit.click()
+  await field(page, 'price').fill('90')
+  await save(page).click()
+  await page
+    .getByRole('dialog')
+    .getByText(/Ne možemo potvrditi/)
+    .waitFor()
+  await button(page, 'Odustani').click()
+  await button(page, 'Pokušaj ponovno').waitFor()
+  assert.equal(await edit.count(), 0)
+  failing = false
+  await button(page, 'Pokušaj ponovno').click()
+  await edit.click()
+  assert.equal(await field(page, 'price').inputValue(), '90,00')
 })
 
 test('a failed load can be retried and a page past the end returns to the first page', async (t) => {
@@ -256,7 +322,8 @@ test('lost access hides the price list and employees cannot open it', async (t) 
           ? send({ detail: 'Nemate pristup.', code: 'permission_denied', errors: null }, 403)
           : send(list(rows)),
   })
-  await row(page, 'Završno čišćenje').waitFor()
+  await button(page, 'Izmijeni uslugu Završno čišćenje').click()
+  await field(page, 'price').fill('90')
   forbidden = true
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
@@ -269,6 +336,13 @@ test('lost access hides the price list and employees cannot open it', async (t) 
   await page.waitForTimeout(150)
   await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
   assert.equal(await page.getByText('Završno čišćenje').count(), 0)
+
+  // A restored login must not bring back the previous edit target.
+  failing = false
+  forbidden = false
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await row(page, 'Završno čišćenje').waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
 
   const employee = await open(t, role('DJELATNIK'))
   await employee.page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
@@ -293,34 +367,49 @@ test('a denied save hides the price list even if the refresh fails', async (t) =
   assert.equal(await page.getByText('Završno čišćenje').count(), 0)
 })
 
-test('a user who logs in from another tab does not see the open dialog or a late result', async (t) => {
-  let user = 1
-  const pending = Promise.withResolvers()
-  const { page } = await open(t, {
-    '/api/auth/me/': (send) =>
-      send({
-        id: user,
-        first_name: 'Ana',
-        last_name: 'Test',
-        email: 'ana@example.com',
-        role: 'VLASNIK',
-      }),
-    read: (send, _, rows) => send(list(user === 1 ? rows : [board])),
-    write: async ({ send, apply }) => {
-      await pending.promise
-      return send(apply())
-    },
+for (const status of [200, 403]) {
+  test(`a late PATCH ${status} leaves the next owner's list and draft intact`, async (t) => {
+    let user = 1
+    let reads = 0
+    const pending = Promise.withResolvers()
+    const { page } = await open(t, {
+      '/api/auth/me/': (send) =>
+        send({
+          id: user,
+          first_name: 'Ana',
+          last_name: 'Test',
+          email: 'ana@example.com',
+          role: 'VLASNIK',
+        }),
+      read: (send) => {
+        reads++
+        return send(list(user === 1 ? [cleaning] : [board]))
+      },
+      write: async ({ send, apply }) => {
+        await pending.promise
+        if (status === 403)
+          return send({ detail: 'Nemate pristup.', code: 'permission_denied', errors: null }, 403)
+        return send(apply())
+      },
+    })
+    await button(page, 'Izmijeni uslugu Završno čišćenje').click()
+    await field(page, 'price').fill('90')
+    const started = page.waitForRequest((request) => request.method() === 'PATCH')
+    await save(page).click()
+    await started
+    user = 2
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await row(page, 'Daska za veslanje').waitFor()
+    await button(page, 'Dodaj uslugu').click()
+    await field(page, 'name').fill('Kajak')
+    const before = reads
+    const late = page.waitForResponse((response) => response.request().method() === 'PATCH')
+    pending.resolve()
+    await (await late).finished()
+    await page.waitForTimeout(150)
+    assert.equal(await field(page, 'name').inputValue(), 'Kajak')
+    assert.equal(reads, before)
+    assert.equal(await page.getByText('Završno čišćenje').count(), 0)
   })
-  await button(page, 'Izmijeni uslugu Završno čišćenje').click()
-  await field(page, 'price').fill('90')
-  await save(page).click()
-  user = 2
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await page.getByRole('dialog').waitFor({ state: 'detached' })
-  await row(page, 'Daska za veslanje').waitFor()
-  const late = page.waitForResponse((response) => response.request().method() === 'PATCH')
-  pending.resolve()
-  await late
-  await page.waitForTimeout(150)
-  assert.equal(await page.getByText('Završno čišćenje').count(), 0)
-})
+}

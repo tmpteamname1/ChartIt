@@ -22,6 +22,7 @@ import { IconCircleCheck, IconCircleMinus, IconPlus, IconSparkles } from '@table
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
@@ -100,7 +101,7 @@ function serverErrors(error: Error): { fields: FieldErrors; message: string } {
     return {
       fields: {},
       message:
-        'Ne možemo potvrditi je li usluga spremljena. Unos je sačuvan. Prije ponovnog slanja zatvorite dijalog i provjerite popis.',
+        'Ne možemo potvrditi je li usluga spremljena. Zatvorite dijalog i provjerite osvježeni popis prije ponovnog unosa.',
     }
   }
   if (hasStatus(error, 404)) return { fields: {}, message: 'Ova usluga više nije dostupna.' }
@@ -151,6 +152,10 @@ function ServiceDialog({
   onSaved: (message: string) => void
 }) {
   const client = useQueryClient()
+  const { user } = useAuth()
+  // The session may have changed in another tab while the write was in flight.
+  const isSameUser = () =>
+    user && client.getQueryData<CurrentUser | null>(authKeys.me())?.id === user.id
   const formRef = useRef<HTMLFormElement>(null)
   const alertRef = useRef<HTMLDivElement>(null)
   // State updates only on the next render, so a fast second submit needs a synchronous guard.
@@ -165,6 +170,7 @@ function ServiceDialog({
     networkMode: 'always',
     retry: false,
     onSuccess: (saved) => {
+      if (!isSameUser()) return
       onSaved(
         service
           ? `Promjene usluge „${saved.name}” su spremljene.`
@@ -172,6 +178,7 @@ function ServiceDialog({
       )
     },
     onError: (error) => {
+      if (!isSameUser()) return
       if (hasStatus(error, 403)) {
         // Hide the price list at once. Only a successful refresh can bring it back.
         client.setQueriesData({ queryKey: companyKeys.services(), type: 'active' }, () => null)
@@ -185,14 +192,20 @@ function ServiceDialog({
     },
     onSettled: (_, error) => {
       sending.current = false
+      if (!isSameUser()) return
       if (error instanceof ApiError && error.status < 500 && ![403, 404].includes(error.status))
         return
-      void client.invalidateQueries({ queryKey: companyKeys.services() })
+      const services = { queryKey: companyKeys.services() }
+      // Keep the 403 marker until access is confirmed. Otherwise, a stale row must not
+      // become the basis for another PATCH if the refresh fails.
+      if (hasStatus(error, 403)) void client.invalidateQueries(services)
+      else void client.resetQueries(services)
       // Public vessel services and quotes use the same price list.
       void client.invalidateQueries({ queryKey: reservationKeys.all })
     },
   })
   const busy = save.isPending
+  const uncertain = save.isError && isUncertainOutcome(save.error)
 
   useEffect(() => {
     if (busy) return
@@ -203,7 +216,7 @@ function ServiceDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending.current) return
+    if (sending.current || uncertain || !isSameUser()) return
     const { values, errors } = readForm(event.currentTarget)
     setFieldErrors(errors)
     setFormError('')
@@ -284,7 +297,7 @@ function ServiceDialog({
             <Button type="button" variant="default" disabled={busy} onClick={onClose}>
               Odustani
             </Button>
-            <Button type="submit" loading={busy}>
+            <Button type="submit" loading={busy} disabled={busy || uncertain}>
               Spremi uslugu
             </Button>
           </Group>
@@ -393,7 +406,7 @@ function Services() {
     queryKey: companyKeys.servicePage(page),
     queryFn: ({ signal }) =>
       getCompanyServices(page, signal).catch((error: unknown) => {
-        if (!hasStatus(error, 403)) throw error
+        if (signal.aborted || !hasStatus(error, 403)) throw error
         removeCompanyData(queryClient)
         return null
       }),
@@ -414,8 +427,12 @@ function Services() {
     setDialog({ service })
   }
 
-  // null is the answer to a 403, also when a later refresh fails.
-  if (data === null) return <ForbiddenPage />
+  // A 403 must also discard the old edit target if the same user later regains access.
+  if (data === null) {
+    if (dialog) setDialog(null)
+    if (notice) setNotice('')
+    return <ForbiddenPage />
+  }
   // An edited or outdated link can point past the last page.
   if (hasStatus(error, 404) && page > 1) return <Navigate to="." replace />
 
@@ -478,7 +495,7 @@ function Services() {
       )}
       {data && data.count > 0 && (
         <>
-          <Box aria-busy={query.isPlaceholderData}>
+          <Box aria-busy={query.isPlaceholderData} inert={query.isPlaceholderData}>
             <ServiceList services={data.results} onEdit={open} />
           </Box>
           <Pagination
