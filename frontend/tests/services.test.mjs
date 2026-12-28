@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, setup } from './vesselBrowser.mjs'
+import { button, setup, vessel } from './vesselBrowser.mjs'
 
 const path = '/tvrtka/usluge'
 const api = '/api/company/services/'
@@ -366,6 +366,74 @@ test('a denied save hides the price list even if the refresh fails', async (t) =
   assert.equal(await page.getByRole('dialog').count(), 0)
   assert.equal(await page.getByText('Završno čišćenje').count(), 0)
 })
+
+for (const refresh of ['failed', 'pending']) {
+  test(`a late service 403 hides the open fleet after Back with a ${refresh} refresh`, async (t) => {
+    const fleetApi = '/api/company/vessels/'
+    const boat = { ...vessel(1), is_active: true }
+    const patch = Promise.withResolvers()
+    const stale = Promise.withResolvers()
+    let returned = false
+    let denied = false
+    const page = await setup(t, {
+      ...role('VLASNIK'),
+      [api]: (send) => send(list([cleaning])),
+      [`${api}1/`]: async (send) => {
+        await patch.promise
+        denied = true
+        return send({ detail: 'Nemate pristup.', code: 'permission_denied', errors: null }, 403)
+      },
+      [fleetApi]: async (send) => {
+        if (denied) return send({}, 400)
+        if (returned) {
+          if (refresh === 'failed') return send({}, 400)
+          await stale.promise
+        }
+        return send(list([boat]))
+      },
+    })
+    await page.goto('/tvrtka/flota')
+    await row(page, boat.name).waitFor()
+    await page.getByRole('link', { name: 'Dodatne usluge' }).click()
+    await button(page, 'Izmijeni uslugu Završno čišćenje').click()
+    await field(page, 'price').fill('90')
+    const started = page.waitForRequest((request) => request.method() === 'PATCH')
+    await save(page).click()
+    await started
+    returned = true
+    const refreshRequest = page.waitForRequest('**' + fleetApi)
+    await page.goBack()
+    const request = await refreshRequest
+    await row(page, boat.name).waitFor()
+    if (refresh === 'failed') {
+      await page.getByText(/Flotu nije moguće osvježiti/).waitFor()
+    } else {
+      await button(page, 'Deaktiviraj').click()
+      await page.getByRole('dialog').waitFor()
+    }
+
+    const recheck = page.waitForResponse('**' + fleetApi)
+    patch.resolve()
+    await recheck
+    if (refresh === 'pending') {
+      stale.resolve()
+      assert.equal(await request.response(), null)
+    }
+    await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByText(boat.name).count(), 0)
+    assert.equal(await page.getByText('150,00 €').count(), 0)
+    assert.equal(await page.getByRole('link', { name: 'Izmijeni' }).count(), 0)
+    assert.equal(await button(page, 'Deaktiviraj').count(), 0)
+
+    // Only a new, successful GET may restore the fleet.
+    denied = false
+    returned = false
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await row(page, boat.name).waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+  })
+}
 
 for (const status of [200, 403]) {
   test(`a late PATCH ${status} leaves the next owner's list and draft intact`, async (t) => {
