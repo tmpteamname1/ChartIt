@@ -1,7 +1,518 @@
-import { UnavailablePage } from '../../components/UnavailablePage'
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  EmptyState,
+  Group,
+  Modal,
+  NativeSelect,
+  Pagination,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useFocusReturn } from '@mantine/hooks'
+import { IconCircleCheck, IconCircleMinus, IconPlus, IconSparkles } from '@tabler/icons-react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { Navigate, useSearchParams } from 'react-router'
+import { PAGE_SIZE } from '../../api/catalog'
+import { ApiError } from '../../api/client'
+import {
+  companyKeys,
+  createService,
+  getCompanyServices,
+  removeCompanyData,
+  updateService,
+  type CompanyService,
+  type ServiceInput,
+} from '../../api/company'
+import { reservationKeys } from '../../api/reservations'
+import { useAuth } from '../../auth/AuthContext'
+import { LoadError } from '../../components/LoadError'
+import PageLoader, { PausedLoad } from '../../components/PageLoader'
+import { formatPrice } from '../../utils/format'
+import ForbiddenPage from '../errors/ForbiddenPage'
+import styles from './ServicesPage.module.css'
 
+type FieldErrors = Partial<Record<keyof ServiceInput, string>>
+
+const PRICE_ERROR = 'Unesite cijenu od 0 do 99.999.999,99 € s najviše dvije decimale.'
+
+function pageFromSearch(searchParams: URLSearchParams): number {
+  const page = Number(searchParams.get('page') ?? 1)
+  return Number.isSafeInteger(page) && page > 0 ? page : 1
+}
+
+function hasStatus(error: unknown, status: number) {
+  return error instanceof ApiError && error.status === status
+}
+
+// Accepts a Croatian decimal comma. The amount stays text all the way to the API.
+function readPrice(value: string): string | null {
+  const [, whole, fraction = ''] = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(value) ?? []
+  if (whole === undefined) return null
+  const digits = whole.replace(/^0+(?=\d)/, '')
+  return digits.length > 8 ? null : `${digits}.${fraction.padEnd(2, '0')}`
+}
+
+function readForm(form: HTMLFormElement) {
+  const data = new FormData(form)
+  const read = (field: keyof ServiceInput) => String(data.get(field) ?? '').trim()
+  const errors: FieldErrors = {}
+  const price = readPrice(read('price'))
+
+  if (!read('name')) errors.name = 'Ovo je polje obvezno.'
+  if (!read('price')) errors.price = 'Ovo je polje obvezno.'
+  else if (price === null) errors.price = PRICE_ERROR
+
+  const values = {
+    name: read('name'),
+    price: price ?? '',
+    description: read('description'),
+    is_active: read('is_active') === 'true',
+  } satisfies ServiceInput
+  return { values, errors }
+}
+
+// PATCH sends only the changed fields, so it cannot undo someone else's edit of the others.
+function changedFields(values: Required<ServiceInput>, service: CompanyService) {
+  return Object.fromEntries(
+    Object.entries(values).filter(
+      ([field, value]) => service[field as keyof ServiceInput] !== value,
+    ),
+  ) as Partial<ServiceInput>
+}
+
+// The server could have saved the service before the response was lost.
+function isUncertainOutcome(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500
+}
+
+function serverErrors(error: Error): { fields: FieldErrors; message: string } {
+  if (isUncertainOutcome(error)) {
+    return {
+      fields: {},
+      message:
+        'Ne možemo potvrditi je li usluga spremljena. Unos je sačuvan. Prije ponovnog slanja zatvorite dijalog i provjerite popis.',
+    }
+  }
+  if (hasStatus(error, 404)) return { fields: {}, message: 'Ova usluga više nije dostupna.' }
+  if (!hasStatus(error, 400)) {
+    return { fields: {}, message: 'Uslugu nije moguće spremiti. Pokušajte ponovno.' }
+  }
+
+  const fields: FieldErrors = {}
+  const general: string[] = []
+  for (const [field, messages] of Object.entries((error as ApiError).errors ?? {})) {
+    if (['name', 'price', 'description', 'is_active'].includes(field)) {
+      fields[field as keyof ServiceInput] = messages.join(' ')
+    } else {
+      general.push(...messages)
+    }
+  }
+  if (general.length === 0 && Object.keys(fields).length === 0) {
+    general.push('Provjerite unesene podatke.')
+  }
+  return { fields, message: general.join(' ') }
+}
+
+function ServiceStatus({ active }: { active: boolean }) {
+  const Icon = active ? IconCircleCheck : IconCircleMinus
+  return (
+    <Badge
+      variant="light"
+      color={active ? 'green' : 'gray'}
+      className={active ? styles.active : styles.inactive}
+      leftSection={<Icon size={15} aria-hidden />}
+      size="lg"
+      tt="none"
+      miw="max-content"
+    >
+      {active ? 'Aktivna' : 'Neaktivna'}
+    </Badge>
+  )
+}
+
+function ServiceDialog({
+  service,
+  onClose,
+  onSaved,
+}: {
+  // Without a service the dialog adds a new one.
+  service?: CompanyService
+  onClose: () => void
+  onSaved: (message: string) => void
+}) {
+  const client = useQueryClient()
+  const formRef = useRef<HTMLFormElement>(null)
+  const alertRef = useRef<HTMLDivElement>(null)
+  // State updates only on the next render, so a fast second submit needs a synchronous guard.
+  const sending = useRef(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [formError, setFormError] = useState('')
+
+  const save = useMutation({
+    mutationFn: (values: Required<ServiceInput>) =>
+      service ? updateService(service.id, changedFields(values, service)) : createService(values),
+    // Never queue or repeat a write when the connection drops.
+    networkMode: 'always',
+    retry: false,
+    onSuccess: (saved) => {
+      onSaved(
+        service
+          ? `Promjene usluge „${saved.name}” su spremljene.`
+          : `Usluga „${saved.name}” je dodana.`,
+      )
+    },
+    onError: (error) => {
+      if (hasStatus(error, 403)) {
+        // Hide the price list at once. Only a successful refresh can bring it back.
+        client.setQueriesData({ queryKey: companyKeys.services(), type: 'active' }, () => null)
+        removeCompanyData(client)
+        onClose()
+        return
+      }
+      const { fields, message } = serverErrors(error)
+      setFieldErrors(fields)
+      setFormError(message)
+    },
+    onSettled: (_, error) => {
+      sending.current = false
+      if (error instanceof ApiError && error.status < 500 && ![403, 404].includes(error.status))
+        return
+      void client.invalidateQueries({ queryKey: companyKeys.services() })
+      // Public vessel services and quotes use the same price list.
+      void client.invalidateQueries({ queryKey: reservationKeys.all })
+    },
+  })
+  const busy = save.isPending
+
+  useEffect(() => {
+    if (busy) return
+    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    if (invalid) invalid.focus()
+    else if (formError) alertRef.current?.focus()
+  }, [fieldErrors, formError, busy])
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (sending.current) return
+    const { values, errors } = readForm(event.currentTarget)
+    setFieldErrors(errors)
+    setFormError('')
+    if (Object.keys(errors).length > 0) return
+    if (service && Object.keys(changedFields(values, service)).length === 0) return onClose()
+    if (!navigator.onLine) {
+      setFormError('Nema internetske veze. Zahtjev nije poslan, a unos je sačuvan.')
+      return
+    }
+    sending.current = true
+    save.mutate(values)
+  }
+
+  return (
+    <Modal
+      opened
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+      size="lg"
+      title={service ? 'Izmijeni uslugu' : 'Dodaj uslugu'}
+      classNames={{ title: styles.dialogTitle }}
+      closeButtonProps={{ 'aria-label': 'Zatvori dijalog', disabled: busy, miw: 44, mih: 44 }}
+      returnFocus={false}
+    >
+      <form ref={formRef} className={styles.form} onSubmit={submit} noValidate>
+        <Stack>
+          <Text size="sm">
+            Usluga vrijedi za sva plovila vaše tvrtke. Nova cijena vrijedi samo za nove zahtjeve.
+          </Text>
+          {formError && (
+            <Alert ref={alertRef} tabIndex={-1} color="red" role="alert">
+              {formError}
+            </Alert>
+          )}
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <TextInput
+              name="name"
+              label="Naziv"
+              required
+              maxLength={255}
+              defaultValue={service?.name}
+              error={fieldErrors.name}
+              disabled={busy}
+              data-autofocus
+            />
+            <TextInput
+              name="price"
+              label="Cijena po najmu (€)"
+              required
+              inputMode="decimal"
+              placeholder="npr. 85,00"
+              defaultValue={service?.price.replace('.', ',')}
+              error={fieldErrors.price}
+              disabled={busy}
+            />
+            <Textarea
+              name="description"
+              label="Opis"
+              rows={3}
+              defaultValue={service?.description}
+              error={fieldErrors.description}
+              disabled={busy}
+            />
+            <NativeSelect
+              name="is_active"
+              label="Status"
+              defaultValue={String(service?.is_active ?? true)}
+              data={[
+                { value: 'true', label: 'Aktivna' },
+                { value: 'false', label: 'Neaktivna' },
+              ]}
+              error={fieldErrors.is_active}
+              disabled={busy}
+            />
+          </SimpleGrid>
+          <Group justify="flex-end">
+            <Button type="button" variant="default" disabled={busy} onClick={onClose}>
+              Odustani
+            </Button>
+            <Button type="submit" loading={busy}>
+              Spremi uslugu
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+function EditButton({ service, onEdit }: { service: CompanyService; onEdit: () => void }) {
+  return (
+    <Button
+      variant="light"
+      size="sm"
+      aria-label={`Izmijeni uslugu ${service.name}`}
+      onClick={onEdit}
+    >
+      Izmijeni
+    </Button>
+  )
+}
+
+function ServiceList({
+  services,
+  onEdit,
+}: {
+  services: CompanyService[]
+  onEdit: (service: CompanyService) => void
+}) {
+  return (
+    <>
+      <Card visibleFrom="md" p={0}>
+        <Table tabularNums aria-label="Dodatne usluge">
+          <Table.Thead bg="blue.0">
+            <Table.Tr>
+              <Table.Th>Usluga</Table.Th>
+              <Table.Th>Opis</Table.Th>
+              <Table.Th ta="right">Cijena / najam</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th>Radnja</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {services.map((service) => (
+              <Table.Tr key={service.id}>
+                <Table.Td miw="8rem" fw={600} className={styles.wrap}>
+                  {service.name}
+                </Table.Td>
+                <Table.Td miw="8rem" className={styles.wrap}>
+                  {service.description || '–'}
+                </Table.Td>
+                <Table.Td ta="right" style={{ whiteSpace: 'nowrap' }}>
+                  {formatPrice(service.price)}
+                </Table.Td>
+                <Table.Td>
+                  <ServiceStatus active={service.is_active} />
+                </Table.Td>
+                <Table.Td>
+                  <EditButton service={service} onEdit={() => onEdit(service)} />
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Card>
+      <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
+        {services.map((service) => (
+          <Card key={service.id} component="article" aria-label={service.name}>
+            <Stack gap="xs" h="100%">
+              <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
+                <Text fw={600} className={styles.wrap}>
+                  {service.name}
+                </Text>
+                <ServiceStatus active={service.is_active} />
+              </Group>
+              {service.description && (
+                <Text size="sm" c="dimmed" className={styles.wrap}>
+                  {service.description}
+                </Text>
+              )}
+              <Group justify="space-between" gap="xs" mt="auto">
+                <div>
+                  <Text size="xs" c="dimmed">
+                    Cijena / najam
+                  </Text>
+                  <Text fw={600}>{formatPrice(service.price)}</Text>
+                </div>
+                <EditButton service={service} onEdit={() => onEdit(service)} />
+              </Group>
+            </Stack>
+          </Card>
+        ))}
+      </SimpleGrid>
+    </>
+  )
+}
+
+function Services() {
+  const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const page = pageFromSearch(searchParams)
+  const [dialog, setDialog] = useState<{ service?: CompanyService } | null>(null)
+  const [notice, setNotice] = useState('')
+  const noticeRef = useRef<HTMLDivElement>(null)
+  const query = useQuery({
+    queryKey: companyKeys.servicePage(page),
+    queryFn: ({ signal }) =>
+      getCompanyServices(page, signal).catch((error: unknown) => {
+        if (!hasStatus(error, 403)) throw error
+        removeCompanyData(queryClient)
+        return null
+      }),
+    placeholderData: keepPreviousData,
+    // A 4xx answer, such as a page past the end, would not change on retry.
+    retry: (count, error) => count < 3 && !(error instanceof ApiError && error.status < 500),
+  })
+  const { data, error } = query
+
+  // After a save the confirmation takes focus; after a cancel the button that opened the dialog.
+  useFocusReturn({ opened: dialog !== null, shouldReturnFocus: !notice })
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus()
+  }, [notice])
+
+  function open(service?: CompanyService) {
+    setNotice('')
+    setDialog({ service })
+  }
+
+  // null is the answer to a 403, also when a later refresh fails.
+  if (data === null) return <ForbiddenPage />
+  // An edited or outdated link can point past the last page.
+  if (hasStatus(error, 404) && page > 1) return <Navigate to="." replace />
+
+  const addButton = (
+    <Button leftSection={<IconPlus size={18} aria-hidden />} onClick={() => open()}>
+      Dodaj uslugu
+    </Button>
+  )
+
+  return (
+    <Stack>
+      <Group justify="space-between" align="flex-end" gap="xs">
+        <div>
+          <Title order={1}>Dodatne usluge</Title>
+          <Text>Katalog vrijedi za sva plovila vaše tvrtke.</Text>
+        </div>
+        {data && data.count > 0 && addButton}
+      </Group>
+
+      {notice && (
+        <Alert
+          ref={noticeRef}
+          tabIndex={-1}
+          color="green"
+          role="status"
+          className={styles.wrap}
+          withCloseButton
+          closeButtonLabel="Zatvori potvrdu"
+          onClose={() => setNotice('')}
+        >
+          {notice}
+        </Alert>
+      )}
+
+      {query.isPaused && <PausedLoad previousResults={data !== undefined} />}
+      {query.isPending && !query.isPaused && <PageLoader />}
+      {error && (
+        <LoadError
+          message={
+            data
+              ? 'Usluge nije moguće osvježiti. Prikazani su posljednji učitani podaci.'
+              : 'Usluge nije moguće učitati.'
+          }
+          retry={() => void query.refetch()}
+          pending={query.isFetching}
+        />
+      )}
+      {query.isPlaceholderData && !query.isPaused && (
+        <Text role="status">Učitavanje stranice…</Text>
+      )}
+
+      {data?.count === 0 && (
+        <EmptyState
+          icon={<IconSparkles aria-hidden />}
+          title="Još nemate dodatnih usluga"
+          description="Dodajte prvu uslugu koju korisnici mogu odabrati uz najam."
+        >
+          {addButton}
+        </EmptyState>
+      )}
+      {data && data.count > 0 && (
+        <>
+          <Box aria-busy={query.isPlaceholderData}>
+            <ServiceList services={data.results} onEdit={open} />
+          </Box>
+          <Pagination
+            role="navigation"
+            aria-label="Stranice usluga"
+            total={Math.ceil(data.count / PAGE_SIZE)}
+            value={page}
+            hideWithOnePage
+            onChange={(next) => {
+              setSearchParams(next === 1 ? {} : { page: String(next) })
+              window.scrollTo({ top: 0 })
+            }}
+          />
+        </>
+      )}
+
+      {dialog && (
+        <ServiceDialog
+          service={dialog.service}
+          onClose={() => setDialog(null)}
+          onSaved={(message) => {
+            setDialog(null)
+            setNotice(message)
+          }}
+        />
+      )}
+    </Stack>
+  )
+}
+
+// A login from another tab must not leave the previous user's dialog or message on the screen.
 function ServicesPage() {
-  return <UnavailablePage title="Dodatne usluge" back="requests" />
+  const { user } = useAuth()
+  return <Services key={user?.id} />
 }
 
 export default ServicesPage
