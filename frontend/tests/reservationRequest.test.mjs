@@ -292,7 +292,7 @@ test('incomplete and unavailable periods cannot send, stale quotes cannot unlock
   await cleaning(p).uncheck()
   slow.resolve()
   await total(p, '300,00')
-  assert.deepEqual(calls, ['', '', '1', ''])
+  assert.deepEqual(calls, [null, null, '1', null])
 })
 
 test('period conflict refreshes the calendar and preserves services and passengers', async (t) => {

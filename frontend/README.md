@@ -60,12 +60,13 @@ Sva četiri dijela koriste `AppLayout`: javni i korisnički dio imaju samo zagla
 
 Svi pozivi idu kroz `src/api/client.ts`. Zahtjevi koji mijenjaju podatke (`POST`, `PUT`, `PATCH`, `DELETE`) moraju slati zaglavlje `X-CSRFToken` s vrijednošću kolačića `csrftoken`, inače ih poslužitelj odbija s 403. Detalji su u [poglavlju 4.9, Prijava sesijom i CSRF zaštita](../docs/4-Arhitektura-i-oblikovanje.md#prijava-sesijom-i-csrf-zaštita).
 
-### Demo rezervacije (#163)
+### Rezervacije (#170)
 
-- `src/api/reservations.ts` koristi podatke o tvrtkama, plovilima i lukama iz javnog kataloga. Za početne rezervacije pokrenite `seed_catalog`. Demo tvrtke prepoznaju se po kontaktnoj adresi, a plovila po nazivu unutar tvrtke. Iznosi i identifikatori usluga dio su demo podataka do uvođenja API-ja za usluge (#156).
-- Za odabir plovila u filtru i obrascu nove rezervacije koristite `getCompanyReservationVessels`. Djelatnici i vlasnici u demo panelu koriste Adria Charter, a `test-vlasnik-2` koristi Kvarner Sails za provjeru izolacije. Opcije plovila, popis i spremanje rezervacija koriste isti opseg.
-- Pretraga korisnika po e-pošti prepoznaje demo račune i korisnike čiju je prijavu mock provjerio tijekom rada u istoj kartici. Primjeri su `ana@example.com` za aktivnog korisnika, `neaktivan@example.com` za neaktivan račun i `test-djelatnik@example.com` za drugu ulogu.
-- Prvi zahtjev za Bonacu s iznosom iz ponude simulira promjenu cijene. Novi iznos vrijedi pri ponovnom slanju istog zahtjeva. Ponude za druge zahtjeve koriste cijenu iz kataloga.
+Modul [reservations.ts](src/api/reservations.ts) dohvaća termine, usluge i cijene s poslužitelja. Zahtjevi i rezervacije spremaju se u bazu. Ako se cijena promijeni između pregleda i slanja zahtjeva, korisnik mora potvrditi novi iznos.
+
+Za lokalnu provjeru pokrenite `seed_catalog` i `seed_test_users`. Te naredbe stvaraju zasebne tvrtke. U Django administraciji dodijelite testnog djelatnika tvrtki koja ima aktivno plovilo ili dodajte plovilo njegovoj tvrtki. Zatim kao korisnik pošaljite zahtjev za to plovilo i kao djelatnik otvorite **Zahtjevi**.
+
+U panelu tvrtke `getCompanyReservationVessels` vraća aktivna plovila prijavljene tvrtke poredana po nazivu i identifikatoru. Pri unosu rezervacije za korisnika upišite točnu adresu e-pošte postojećeg korisničkog računa.
 
 ## Privremena prijava
 
