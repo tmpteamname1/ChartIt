@@ -114,7 +114,9 @@ class CompanyReservationApiTests(TestCase):
         inactive.save(update_fields=['is_active'])
         for user in (self.employee, self.owner):
             self.client.force_login(user)
-            response = self.client.get(VESSELS, {'company': self.other_company.pk, 'page_size': 1})
+            response = self.client.get(
+                VESSELS, {'company': self.other_company.pk, 'page_size': 1, 'ordering': '-name'}
+            )
             self.assertEqual(response.status_code, 200)
             rows = response.json()
             self.assertEqual([row['id'] for row in rows], [self.vessel.pk, self.second_vessel.pk])

@@ -206,9 +206,19 @@ class ReservationQuoteView(APIView):
         return Response(ReservationQuoteSerializer(quote).data)
 
 
-@extend_schema_view(list=extend_schema(summary='Aktivna plovila tvrtke za odabir pri rezervaciji'))
+@extend_schema_view(
+    get=extend_schema(
+        summary='Aktivna plovila tvrtke za odabir pri rezervaciji',
+        responses={
+            200: ReservationVesselOptionSerializer(many=True),
+            401: OpenApiResponse(description='Potrebna je prijava.'),
+            403: OpenApiResponse(description='Samo djelatnik ili vlasnik aktivne tvrtke.'),
+        },
+    )
+)
 class ReservationVesselListView(CompanyScopedMixin, ListAPIView):
     permission_classes = [IsCompanyEmployee]
+    filter_backends = []
     serializer_class = ReservationVesselOptionSerializer
     pagination_class = None
     queryset = (
