@@ -910,6 +910,11 @@ test('the final rejection label and keyboard focus fit at 320px with double text
   await page.goto('/tvrtka/zahtjevi')
   await page.getByRole('article').waitFor()
   await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  // Reproduce wider system fonts even on platforms where the heading just fits.
+  const heading = page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' })
+  await heading.evaluate((el) => (el.style.letterSpacing = '0.12em'))
+  assert.ok(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await heading.evaluate((el) => el.style.removeProperty('letter-spacing'))
   await page.getByRole('button', { name: 'Pregled' }).press('Enter')
   await page.getByRole('button', { name: 'Odbij', exact: true }).press('Enter')
   await page.getByLabel('Razlog odbijanja').fill('Popravak')

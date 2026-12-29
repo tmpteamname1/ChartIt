@@ -532,7 +532,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
   return (
     <Stack gap="lg" ref={layoutRef}>
       <Stack gap="xs">
-        <Title order={1}>Zahtjevi za rezervaciju</Title>
+        <Title order={1} style={WRAP_ANYWHERE}>
+          Zahtjevi za rezervaciju
+        </Title>
         {count > 0 && (
           <Text c="dimmed" size="sm">
             Zahtjevi na čekanju ({count}) poredani su od najranijeg termina.
