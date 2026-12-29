@@ -769,7 +769,21 @@ function HomePage() {
               data-pointer-selection={pointerSelection || undefined}
               onClickCapture={(event) => setPointerSelection(event.detail > 0)}
               onFocusCapture={() => setPointerSelection(false)}
-              onKeyDownCapture={() => setPointerSelection(false)}
+              onKeyDownCapture={(event) => {
+                setPointerSelection(false)
+                // Escape may arrive before the calendar's focus trap has moved off its trigger.
+                const trigger = event.target
+                if (
+                  event.key === 'Escape' &&
+                  trigger instanceof HTMLButtonElement &&
+                  trigger.matches('[data-dates-input][aria-expanded="true"]')
+                ) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  trigger.click()
+                  trigger.focus()
+                }
+              }}
             >
               <Stack gap="sm">
                 <Grid rowGap={{ base: 'md', sm: 'sm' }}>

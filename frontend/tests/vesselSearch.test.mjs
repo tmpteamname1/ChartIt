@@ -1218,6 +1218,14 @@ test('PR 4: Escape inside mobile filter date picker closes only the calendar (#0
   await p.goto('/')
   await button(p, 'Filtri').click()
   const dialog = p.getByRole('dialog', { name: 'Filtri' })
+  for (const field of [start(p), end(p)]) {
+    await field.press('Enter')
+    await p.locator('[data-dates-dropdown]').waitFor()
+    // Reproduce Escape delivered to the expanded button before focus enters the popover.
+    await field.dispatchEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await p.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
+    assert.ok(await dialog.isVisible())
+  }
   await start(p).click()
   await p.getByRole('dialog', { name: 'Termin od', exact: true }).waitFor()
   await p.keyboard.press('Escape')
