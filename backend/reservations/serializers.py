@@ -208,9 +208,14 @@ class PersonNameSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class CompanyBookedPortSerializer(BookedPortSerializer):
+    current_name = serializers.CharField(source='pickup_port.name')
+
+
 class CompanyReservationSerializer(ReservationSerializer):
     """Rezervacija u panelu tvrtke: isti oblik kao #157 plus korisnik i tko je obradio."""
 
+    pickup_port = CompanyBookedPortSerializer(source='*', read_only=True)
     customer = CustomerLookupSerializer(read_only=True)
     processed_by = PersonNameSerializer(read_only=True, allow_null=True)
 

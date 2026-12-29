@@ -363,12 +363,24 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                   Plovilo i termin
                 </Title>
                 <Text fw={600}>{reservation.vessel.name}</Text>
+                {reservation.vessel.current_name &&
+                  reservation.vessel.current_name !== reservation.vessel.name && (
+                    <Text size="sm" c="dimmed">
+                      Današnji naziv plovila: {reservation.vessel.current_name}
+                    </Text>
+                  )}
                 <Text>
                   <Text component="span" c="dimmed">
                     Luka polaska:{' '}
                   </Text>
                   {reservation.pickup_port.name}
                 </Text>
+                {reservation.pickup_port.current_name &&
+                  reservation.pickup_port.current_name !== reservation.pickup_port.name && (
+                    <Text size="sm" c="dimmed">
+                      Današnji naziv luke: {reservation.pickup_port.current_name}
+                    </Text>
+                  )}
                 <Text>
                   <Text component="span" c="dimmed">
                     Datum preuzimanja:{' '}

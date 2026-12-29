@@ -68,6 +68,7 @@ export interface MyReservation extends BusyPeriod {
 type PersonName = Pick<CustomerLookup, 'first_name' | 'last_name'>
 
 export interface CompanyReservation extends MyReservation {
+  pickup_port: NamedRef & { current_name?: string }
   customer: CustomerLookup
   processed_by: PersonName | null
 }

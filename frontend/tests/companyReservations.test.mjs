@@ -498,6 +498,33 @@ test('new reservation requires a registered customer, an available quote and pre
   })
 })
 
+test('a customer validation error preserves the original port in the manual offer review', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  await page.route('**/api/company/reservation-vessels/', (route) =>
+    route.fulfill({ json: [{ ...vessel, home_port: { id: 99, name: 'Pula' } }] }),
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  const difference = dialog.getByText(/Split.*Pula/)
+  await difference.waitFor()
+  await page.route('**/api/company/reservations/', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({
+          status: 400,
+          json: {
+            code: 'invalid',
+            detail: 'Provjerite unos.',
+            errors: { customer_email: ['Ponovno provjerite adresu.'] },
+          },
+        })
+      : route.fallback(),
+  )
+  await dialog.getByRole('button', { name: 'Potvrdi ponudu i spremi' }).click()
+  await dialog.getByText('Ponovno provjerite adresu.').waitFor()
+  await difference.waitFor()
+})
+
 test('a reassigned email requires a new lookup before manual booking', async (t) => {
   const { page } = await setup(t)
   await page.goto('/tvrtka/rezervacije')

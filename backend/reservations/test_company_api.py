@@ -599,6 +599,32 @@ class CompanyReservationApiTests(TestCase):
         )
         self.assertEqual(self.ids(self.client.get(BASE, {'search': '9' * 40})), [])
 
+    def test_search_trims_input_and_matches_only_displayed_emails(self):
+        self.client.force_login(self.employee)
+        named = self.reserve(self.vessel, 4)
+        unnamed = self.reserve(self.vessel, 10, customer=self.other_customer)
+        self.reserve(self.other_vessel, 10, customer=self.other_customer)
+        for value, expected in [
+            (f'  #{named.pk}  ', [named.pk]),
+            ('  iva  ', [named.pk]),
+            ('   ', [named.pk, unnamed.pk]),
+            (self.other_customer.email, [unnamed.pk]),
+            (self.customer.email, []),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(self.ids(self.client.get(BASE, {'search': value})), expected)
+
+    def test_staff_can_match_renamed_vessel_and_port_to_schedule(self):
+        booking = self.reserve(self.vessel, 5, status=Status.CONFIRMED)
+        Vessel.objects.filter(pk=self.vessel.pk).update(name='Maestral')
+        Port.objects.filter(pk=self.port.pk).update(name='Nova luka')
+        self.client.force_login(self.employee)
+        data = self.client.get(f'{BASE}{booking.pk}/').json()
+        self.assertEqual(data['vessel']['name'], 'Burin')
+        self.assertEqual(data['vessel']['current_name'], 'Maestral')
+        self.assertEqual(data['pickup_port']['name'], 'Split')
+        self.assertEqual(data['pickup_port']['current_name'], 'Nova luka')
+
     def test_withdrawn_request_conflict_reports_the_actual_state(self):
         reservation = self.reserve(self.vessel, 7)
         self.client.force_login(self.customer)

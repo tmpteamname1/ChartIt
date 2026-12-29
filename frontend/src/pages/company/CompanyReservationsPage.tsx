@@ -930,7 +930,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         >
           <Group align="end" gap="xs">
             <TextInput
-              label="Broj rezervacije ili ime korisnika"
+              label="Broj rezervacije, ime ili prikazana e-pošta korisnika"
               style={{ flex: '1 1 16rem' }}
               value={searchText}
               onChange={(event) => setSearchText(event.currentTarget.value)}
@@ -1372,11 +1372,14 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 <LoadError retry={quoteQuery.refetch} pending={quoteQuery.isFetching} />
               )}
             {listRecovery}
-            {create.isError && !periodConflict && !changed && createError?.status !== 400 && (
-              <Alert color="red" role="alert">
-                {reservationActionError(create.error, 'save')}
-              </Alert>
-            )}
+            {create.isError &&
+              !periodConflict &&
+              !offerConflict(createError) &&
+              createError?.status !== 400 && (
+                <Alert color="red" role="alert">
+                  {reservationActionError(create.error, 'save')}
+                </Alert>
+              )}
             {(otherCreateErrors || (createError?.status === 400 && !hasCreateFieldError)) && (
               <Alert color="red" role="alert">
                 {otherCreateErrors ||
@@ -1389,7 +1392,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             {changed && offer && (
               <OfferReview
                 current={offer}
-                previous={create.variables?.expected_offer ?? baseline ?? offer}
+                previous={
+                  (offerConflict(createError) ? create.variables?.expected_offer : undefined) ??
+                  baseline ??
+                  offer
+                }
                 focusOnMount={offerConflict(createError)}
               />
             )}

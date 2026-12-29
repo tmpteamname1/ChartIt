@@ -108,7 +108,7 @@ def build_reservation(
     reservation = Reservation(
         customer=customer,
         vessel=vessel,
-        pickup_port_id=vessel.home_port_id,  # always the vessel's home port
+        pickup_port=vessel.home_port,  # always the vessel's home port
         start_date=period.start_date,
         end_date=period.end_date,
         number_of_people=number_of_people,

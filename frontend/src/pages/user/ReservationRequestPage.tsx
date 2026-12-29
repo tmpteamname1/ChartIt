@@ -164,7 +164,7 @@ function useSubmitReservation(id: number, draftKey: string) {
       invalidateBooking(client, id)
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.code === 'account_changed') {
+      if (error instanceof ApiError && (error.status === 403 || error.code === 'account_changed')) {
         void client.invalidateQueries({ queryKey: authKeys.me() })
       } else if (isUnknownOutcome(error)) {
         // The server may have saved the request before the response was lost.
@@ -554,7 +554,7 @@ function ReservationForm({
                     aria-invalid={!!peopleError}
                     onChange={(event) => {
                       // Passenger count does not affect the quote or the pending price confirmation.
-                      if (!overlap && !changed) resetSubmissionError()
+                      if (!overlap && !offerConflict(error)) resetSubmissionError()
                       setPeople(event.currentTarget.value)
                     }}
                   />
@@ -653,7 +653,7 @@ function ReservationForm({
               ) : (
                 submit.isError &&
                 !overlap &&
-                !changed &&
+                !offerConflict(error) &&
                 error?.status !== 400 && (
                   <Alert color="red" role="alert" tabIndex={-1} data-feedback>
                     {error?.message || 'Slanje nije uspjelo.'}
@@ -727,7 +727,11 @@ function ReservationForm({
                       total &&
                       !submit.isPending && (
                         <OfferReview
-                          previous={submit.variables?.expected_offer ?? baseline ?? offer}
+                          previous={
+                            (offerConflict(error) ? submit.variables?.expected_offer : undefined) ??
+                            baseline ??
+                            offer
+                          }
                           focusOnMount={offerConflict(error)}
                           current={offer}
                         />

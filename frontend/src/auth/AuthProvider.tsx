@@ -31,7 +31,7 @@ function resetSession(queryClient: QueryClient) {
 async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
   const user = await getCurrentUser(signal)
   const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
-  if (previous && previous.id !== user?.id) {
+  if (previous && (previous.id !== user?.id || previous.role !== user?.role)) {
     clearRequestDrafts()
     void queryClient.resetQueries(userData)
   }

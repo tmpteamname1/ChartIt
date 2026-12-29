@@ -828,6 +828,81 @@ for (const change of ['port', 'service', 'description', 'price', 'same total']) 
   })
 }
 
+for (const mode of ['changed', 'legacy']) {
+  test('passenger correction retains offer review after validation: ' + mode, async (t) => {
+    const posts = []
+    const p = await customer(t, {
+      '/api/vessels/5/': (send) => send({ ...vessel(5), home_port: { id: 99, name: 'Pula' } }),
+      [post]: (send, _, route) => {
+        posts.push(route.request().postDataJSON())
+        if (posts.length === 1)
+          return send(
+            {
+              code: 'invalid',
+              detail: 'Provjerite unos.',
+              errors: { number_of_people: ['Smanjite broj putnika.'] },
+            },
+            400,
+          )
+        return send({ ...saved, pickup_port: { id: 99, name: 'Pula' }, number_of_people: 2 }, 201)
+      },
+    })
+    await restore(p, draft, mode === 'changed' ? expected_offer : null)
+    const review = p.getByText(
+      mode === 'changed' ? /Split.*Pula/ : /Prethodnu ponudu nije moguće usporediti/,
+    )
+    await review.waitFor()
+    await people(p).fill('4')
+    await button(p, /Potvrdi ponudu/).click()
+    const error = p.getByText('Smanjite broj putnika.')
+    await error.waitFor()
+    await review.waitFor()
+    await people(p).fill('2')
+    await error.waitFor({ state: 'hidden' })
+    await review.waitFor()
+    await people(p).press('Enter')
+    assert.equal(posts.length, 1)
+    await button(p, /Potvrdi ponudu/).click()
+    await p.getByRole('link', { name: 'Otvori zahtjev #92' }).waitFor()
+    assert.deepEqual(
+      posts.map((body) => body.number_of_people),
+      [4, 2],
+    )
+  })
+}
+
+test('403 after a switch to an employee rechecks the session and clears the customer draft', async (t) => {
+  let switched = false
+  let posts = 0
+  const p = await customer(t, {
+    '/api/auth/me/': (send) =>
+      send({
+        id: switched ? 973 : 862,
+        first_name: 'Eva',
+        last_name: 'Test',
+        email: 'eva@example.com',
+        role: switched ? 'DJELATNIK' : 'KORISNIK',
+      }),
+    [post]: (send) => {
+      posts++
+      switched = true
+      return send({ code: 'permission_denied', detail: 'Nemate ovlasti.' }, 403)
+    },
+  })
+  await restore(p)
+  await people(p).fill('3')
+  await action(p).click()
+  await p.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
+  assert.equal(await people(p).count(), 0)
+  assert.equal(
+    await p.evaluate(() =>
+      Object.keys(sessionStorage).some((k) => k.startsWith('chartit:request:862:')),
+    ),
+    false,
+  )
+  assert.equal(posts, 1)
+})
+
 test('legacy login draft without offer requires a review even after reload', async (t) => {
   const posts = []
   const p = await customer(t, {
