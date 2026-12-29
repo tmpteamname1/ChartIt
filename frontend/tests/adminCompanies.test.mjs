@@ -41,14 +41,30 @@ function list(results, count = results.length) {
   return { count, next: null, previous: null, results }
 }
 
+function companySummary({ future_confirmed_count: _ignored, owner, ...rest }) {
+  return {
+    ...rest,
+    owner: owner
+      ? {
+          id: owner.id,
+          first_name: owner.first_name,
+          last_name: owner.last_name,
+          email: owner.email,
+        }
+      : null,
+  }
+}
+
 test('Company list supports pagination, search by name and OIB, status filter, URL sync and empty filter recovery', async (t) => {
-  const companies = Array.from({ length: 24 }, (_, i) => ({
-    ...savedCompany,
-    id: i + 1,
-    name: ['Adria Charter d.o.o.', 'Kvarner Sails d.o.o.'][i] ?? 'Tvrtka ' + i,
-    oib: oibWithCheckDigit(String(1000000001 + i)),
-    is_active: i < 21,
-  }))
+  const companies = Array.from({ length: 24 }, (_, i) =>
+    companySummary({
+      ...savedCompany,
+      id: i + 1,
+      name: ['Adria Charter d.o.o.', 'Kvarner Sails d.o.o.'][i] ?? 'Tvrtka ' + i,
+      oib: oibWithCheckDigit(String(1000000001 + i)),
+      is_active: i < 21,
+    }),
+  )
   const page = await openPage(t, {
     '/api/platform/companies/': (send, params) => {
       const search = params.get('search') ?? ''
@@ -143,6 +159,14 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
     },
     { ...user, id: 3, email: 'nika.lovric@example.com', first_name: 'Nika', last_name: 'Lovrić' },
     { ...user, id: 4, email: 'matej.grgic@example.com', first_name: 'Matej', last_name: 'Grgić' },
+    { ...user, id: 5, email: 'neaktivni.korisnik@example.com', is_active: false },
+    {
+      ...user,
+      id: 6,
+      email: 'aktivni.korisnik@example.com',
+      first_name: 'Ivan',
+      last_name: 'Ivić',
+    },
   ]
   let company
   const page = await openPage(t, {
@@ -159,7 +183,7 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
         )
       }
       company = { ...savedCompany, ...data }
-      return send(company, 201)
+      return send(companySummary(company), 201)
     },
     '/api/platform/companies/8/': (send, _, route) => {
       if (route.request().method() === 'PATCH') {
@@ -169,13 +193,38 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
       }
       return send(company)
     },
-    '/api/platform/users/': (send, params) =>
-      send(list(candidates.filter((candidate) => candidate.email === params.get('search')))),
+    '/api/platform/users/': (send, params) => {
+      const search = (params.get('search') ?? '').toLowerCase()
+      const active = params.get('is_active')
+      return send(
+        list(
+          candidates.filter(
+            (candidate) =>
+              (active === null || String(candidate.is_active) === active) &&
+              candidate.email.toLowerCase().includes(search),
+          ),
+        ),
+      )
+    },
     '/api/platform/companies/8/owner/': (send, _, route) => {
       const { email, replace } = route.request().postDataJSON()
       assert.equal(replace, company.owner !== null)
+      if (email === 'aktivni.korisnik@example.com') {
+        return send(
+          {
+            code: 'invalid',
+            detail: 'Uneseni podaci nisu ispravni.',
+            errors: {
+              email: [
+                'Korisnik ima aktivne rezervacije ili zahtjeve na čekanju i ne može postati vlasnik.',
+              ],
+            },
+          },
+          400,
+        )
+      }
       company = { ...company, owner: candidates.find((candidate) => candidate.email === email) }
-      return send(company)
+      return send(companySummary(company))
     },
   })
   await page.goto('/administracija/tvrtke/nova')
@@ -263,6 +312,25 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
   await dialog.waitFor({ state: 'hidden' })
   await page.getByRole('status').filter({ hasText: 'Vlasnik tvrtke je promijenjen.' }).waitFor()
   await page.getByText('Matej Grgić', { exact: true }).waitFor()
+
+  // Server-side 400 from POST /owner/ during replacement closes modal, clears candidate and focuses email.
+  await page.getByRole('button', { name: 'Promijeni vlasnika' }).click()
+  const replaceEmail = page.getByLabel('E-pošta korisnika')
+  await replaceEmail.fill('aktivni.korisnik@example.com')
+  await page.getByRole('button', { name: 'Traži' }).click()
+  await page.getByText('Ivan Ivić').waitFor()
+  await page.getByRole('button', { name: 'Promijeni vlasnika' }).click()
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'Promijeni vlasnika' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page
+    .getByText(
+      'Korisnik ima aktivne rezervacije ili zahtjeve na čekanju i ne može postati vlasnik.',
+    )
+    .waitFor()
+  await replaceEmail.and(page.locator(':focus')).waitFor()
+  assert.equal(await page.getByText('Ivan Ivić').count(), 0)
+  await page.getByText('Matej Grgić', { exact: true }).waitFor()
 })
 
 test('Company deactivation D-02 shows future confirmed count, focuses Odustani and activates without confirmation', async (t) => {
@@ -276,11 +344,11 @@ test('Company deactivation D-02 shows future confirmed count, focuses Odustani a
     '/api/platform/companies/1/': (send) => send(company),
     '/api/platform/companies/1/deactivate/': (send) => {
       company.is_active = false
-      return send({ ...company, rejected_requests_count: 3 })
+      return send({ ...companySummary(company), rejected_requests_count: 3 })
     },
     '/api/platform/companies/1/activate/': (send) => {
       company.is_active = true
-      return send(company)
+      return send(companySummary(company))
     },
   })
   await page.goto('/administracija/tvrtke/1')
@@ -331,7 +399,7 @@ test('Responsive layout fits long company names from 320 px to 1280 px without h
   }
   const page = await openPage(t, {
     '/api/platform/companies/': (send) =>
-      send({ count: 1, next: null, previous: null, results: [company] }),
+      send({ count: 1, next: null, previous: null, results: [companySummary(company)] }),
     '/api/platform/companies/1/': (send) => send(company),
   })
 
@@ -358,7 +426,7 @@ test('Responsive layout fits long company names from 320 px to 1280 px without h
 
 test('Company creation announces success once, even after reloading the edit page', async (t) => {
   const page = await openPage(t, {
-    '/api/platform/companies/': (send) => send(savedCompany, 201),
+    '/api/platform/companies/': (send) => send(companySummary(savedCompany), 201),
     '/api/platform/companies/8/': (send) => send(savedCompany),
   })
   await page.goto('/administracija/tvrtke/nova')
@@ -431,7 +499,7 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
       await pendingList.promise
       return failList
         ? send({ detail: 'Greška', code: 'error', errors: null }, 400)
-        : send({ count: 1, next: null, previous: null, results: [sample] })
+        : send({ count: 1, next: null, previous: null, results: [companySummary(sample)] })
     },
     '/api/platform/companies/7/': (send, _, route) => {
       if (route.request().method() === 'PATCH') {
@@ -462,15 +530,14 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
       const body = route.request().postDataJSON()
       replacePayloads.push(body)
       if (!body.replace) {
-        return send(
-          { detail: 'Tvrtka već ima aktivnog vlasnika.', code: 'owner_exists', errors: null },
-          409,
-        )
+        return send({ detail: 'Tvrtka već ima vlasnika.', code: 'owner_exists', errors: null }, 409)
       }
-      return send({
-        ...sample,
-        owner: { id: 50, first_name: 'Nika', last_name: 'Lovrić', email: 'nika@example.com' },
-      })
+      return send(
+        companySummary({
+          ...sample,
+          owner: { id: 50, first_name: 'Nika', last_name: 'Lovrić', email: 'nika@example.com' },
+        }),
+      )
     },
   })
 

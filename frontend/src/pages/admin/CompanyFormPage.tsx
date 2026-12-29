@@ -235,6 +235,8 @@ function OwnerSection({
           setReplaceReturnFocus(false)
           setReplaceModalOpen(false)
         }
+        setPendingReplaceEmail(null)
+        setCandidate(null)
         setSearchOpen(true)
         focusEmailError(message)
         return

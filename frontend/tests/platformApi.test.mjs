@@ -305,3 +305,39 @@ test('owner lookup ignores empty input, partial matches and inactive users, and 
     name: 'AbortError',
   })
 })
+
+test('owner lookup follows pagination until it finds an exact case-insensitive active match', async (t) => {
+  const match = {
+    id: 42,
+    first_name: 'Ana',
+    last_name: 'Anić',
+    email: 'Ana@example.com',
+    role: 'KORISNIK',
+    company: null,
+    is_active: true,
+  }
+  const calls = stubBrowser(t, (url) => {
+    if (url.includes('page=2')) {
+      return jsonResponse({ count: 3, next: null, previous: 'page=1', results: [match] })
+    }
+    return jsonResponse({
+      count: 3,
+      next: '/api/platform/users/?page=2',
+      previous: null,
+      results: [
+        { ...match, id: 40, email: 'ivana@example.com' },
+        { ...match, id: 41, email: 'ana@example.com', is_active: false },
+      ],
+    })
+  })
+
+  const found = await api.findOwnerCandidate(' ANA@example.com ')
+  assert.deepEqual(found, match)
+  assert.deepEqual(
+    calls.map((call) => call.url),
+    [
+      '/api/platform/users/?search=ana%40example.com&is_active=true&page_size=100',
+      '/api/platform/users/?search=ana%40example.com&is_active=true&page=2&page_size=100',
+    ],
+  )
+})
