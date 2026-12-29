@@ -385,11 +385,13 @@ test('URL filters, mobile cards and allowed cancellation work together', async (
   assert.equal(new URL(page.url()).searchParams.get('status'), 'CONFIRMED')
   assert.equal(new URL(page.url()).searchParams.has('page'), false)
 
-  await page.getByRole('button', { name: 'Odaberi', exact: true }).click()
-  await page.getByText('Odabrano #241').waitFor()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju', exact: true }).click()
+  await page.getByRole('button', { name: 'Otkaži rezervaciju #241' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByText('Termin će se osloboditi. Korisnik će primiti obavijest.').waitFor()
+  await dialog
+    .getByText(
+      'Termin će se osloboditi. Nakon odluke sustav će pokušati poslati obavijest e-poštom.',
+    )
+    .waitFor()
   await page.waitForFunction(() => document.activeElement.textContent === 'Zadrži rezervaciju')
   await dialog.getByLabel('Razlog otkazivanja').fill('Dvostruka rezervacija')
   await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
@@ -478,6 +480,15 @@ test('new reservation requires a registered customer, an available quote and pre
     .getByText(/Rezervacija #300 je spremljena/)
     .waitFor()
   assert.deepEqual(app.createdPayload, {
+    expected_total: '635.00',
+    expected_offer: {
+      vessel_name: vessel.name,
+      pickup_port: 1,
+      port_name: 'Split',
+      daily_price: '150.00',
+      services: [service],
+    },
+    expected_customer_id: customer.id,
     customer_email: 'ana@example.com',
     vessel: 5,
     number_of_people: 3,
@@ -485,6 +496,54 @@ test('new reservation requires a registered customer, an available quote and pre
     end_date: '2027-06-16',
     services: [8],
   })
+})
+
+test('a reassigned email requires a new lookup before manual booking', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const save = dialog.getByRole('button', { name: 'Spremi rezervaciju' })
+  const ids = []
+  await page.route('**/api/company/reservations/', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    ids.push(route.request().postDataJSON().expected_customer_id)
+    return route.fulfill({
+      status: 400,
+      json: {
+        code: 'invalid',
+        detail: 'Provjerite unos.',
+        errors: {
+          customer_email: ['Podaci korisnika su se promijenili. Ponovno provjerite adresu.'],
+        },
+      },
+    })
+  })
+  await save.click()
+  await dialog.getByText(/Podaci korisnika su se promijenili/).waitFor()
+  assert.equal(await dialog.getByText(/Odabrani korisnik/).count(), 0)
+  assert(await save.isDisabled())
+  await page.route('**/api/company/customers/lookup/**', (route) =>
+    route.fulfill({ json: { ...customer, id: 937, first_name: 'Iva' } }),
+  )
+  await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
+  await dialog.getByText('Odabrani korisnik: Iva Kovač').waitFor()
+  await save.click()
+  await dialog.getByText(/Podaci korisnika su se promijenili/).waitFor()
+  assert.deepEqual(ids, [customer.id, 937])
+})
+
+test('a refreshed confirmation closes the pending request cancellation dialog', async (t) => {
+  const booking = reservation(241, 'REQUESTED', true)
+  const { page } = await setup(t, { bookings: [booking] })
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await page.getByRole('dialog').getByLabel('Razlog otkazivanja').fill('Odustajanje')
+  booking.status = 'CONFIRMED'
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText(/Status rezervacije se promijenio/).waitFor()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  assert.equal(await page.getByRole('dialog').getByLabel('Razlog otkazivanja').inputValue(), '')
 })
 
 test('cancelling the last result on a later page returns to a valid page', async (t) => {
@@ -499,12 +558,13 @@ test('cancelling the last result on a later page returns to a valid page', async
   const row = page.getByRole('row', { name: /#242/ })
   await row.waitFor()
 
-  await row.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const dialog = page.getByRole('dialog')
+  const cancelling = page.waitForRequest('**/api/company/reservations/242/cancel/')
   await dialog.getByLabel('Razlog otkazivanja').fill('Termin nije dostupan')
   await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
 
+  assert.equal((await cancelling).postDataJSON().expected_status, 'REQUESTED')
   await page
     .getByRole('status')
     .getByText(/Rezervacija #242 je otkazana/)
@@ -520,23 +580,16 @@ test('a reservation that cannot be cancelled has no cancellation action', async 
   await page.goto('/tvrtka/rezervacije')
   const row = page.getByRole('row', { name: /#243/ })
   await row.waitFor()
-  await row.getByRole('checkbox').check()
-  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
-  await page.getByText('Otkazivanje nije dostupno.').waitFor()
+  assert.equal(await row.getByRole('button').count(), 0)
+  await row.getByRole('link', { name: /Otvori/ }).waitFor()
 })
 
-test('selection explains why a completed rental cannot be cancelled on mobile', async (t) => {
-  const { page } = await setup(t, {
-    width: 320,
-    bookings: [{ ...reservation(241, 'COMPLETED', false), picked_up_at: '2027-06-10T09:00:00Z' }],
-  })
+test('a completed rental has only the details link on mobile', async (t) => {
+  const { page } = await setup(t, { width: 320, bookings: [reservation(241, 'COMPLETED', false)] })
   await page.goto('/tvrtka/rezervacije')
-  await page.getByRole('button', { name: 'Odaberi', exact: true }).click()
-  const reason = page.getByText('Najam je završen i više se ne može otkazati.')
-  await reason.waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
-  await page.getByRole('button', { name: 'Odabrano', exact: true }).click()
-  await reason.waitFor({ state: 'hidden' })
+  const card = page.getByRole('article')
+  await card.getByRole('link', { name: /Otvori/ }).waitFor()
+  assert.equal(await card.getByRole('button').count(), 0)
 })
 
 test('switching company accounts clears the add-reservation customer and company data', async (t) => {
@@ -573,8 +626,7 @@ test('a cancel conflict refreshes can_cancel, keeps its message, and does not ca
   await page.goto('/tvrtka/rezervacije')
   const firstRow = page.getByRole('row', { name: /#241/ })
   await firstRow.waitFor()
-  await firstRow.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await firstRow.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Razlog otkazivanja').fill('Djelatnik je već evidentirao preuzimanje')
   await dialog.getByRole('button', { name: 'Da, otkaži' }).click()
@@ -586,12 +638,10 @@ test('a cancel conflict refreshes can_cancel, keeps its message, and does not ca
   await conflictMessage.waitFor()
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(app.cancellationReason, 'Djelatnik je već evidentirao preuzimanje')
-  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
-  await page.getByText('Otkazivanje nije dostupno nakon preuzimanja.').waitFor()
+  assert.equal(await firstRow.getByRole('button', { name: 'Otkaži rezervaciju' }).count(), 0)
 
   const secondRow = page.getByRole('row', { name: /#242/ })
-  await secondRow.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await secondRow.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const nextDialog = page.getByRole('dialog')
   assert.equal(await nextDialog.getByLabel('Razlog otkazivanja').inputValue(), '')
   assert.equal(await conflictMessage.count(), 1)
@@ -626,7 +676,7 @@ test('the add-reservation dialog can be cancelled during an offline customer loo
   await page.context().setOffline(true)
   await dialog.getByRole('button', { name: 'Pronađi korisnika' }).click()
   await dialog.getByRole('alert').getByText('Mrežna veza je prekinuta.').waitFor()
-  await dialog.getByRole('button', { name: 'Odustani' }).click()
+  await dialog.getByRole('button', { name: 'Odbaci unos' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
   await page.context().setOffline(false)
@@ -653,7 +703,7 @@ test('creating a reservation offline fails immediately and does not send after r
     .waitFor()
   assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), 'ana@example.com')
   assert.equal(await dialog.getByLabel('Broj putnika').inputValue(), '3')
-  assert.equal(await dialog.getByRole('button', { name: 'Odustani' }).isDisabled(), false)
+  assert.equal(await dialog.getByRole('button', { name: 'Odbaci unos' }).isDisabled(), false)
 
   await page.context().setOffline(false)
   await page.waitForTimeout(150)
@@ -672,8 +722,7 @@ test('cancelling offline fails immediately, preserves the reason and does not se
   await page.goto('/tvrtka/rezervacije')
   const row = page.getByRole('row', { name: /#241/ })
   await row.waitFor()
-  await row.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const dialog = page.getByRole('dialog')
   const reason = dialog.getByLabel('Razlog otkazivanja')
   await reason.fill('Promjena plana')
@@ -733,8 +782,7 @@ test('a lost cancel response refreshes reservation status and does not resend th
   await page.goto('/tvrtka/rezervacije')
   const row = page.getByRole('row', { name: /#241/ })
   await row.waitFor()
-  await row.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Razlog otkazivanja').fill('Promjena plana')
   app.loseNextCancelResponse()
@@ -801,8 +849,7 @@ test('create and cancel invalidate the reservation list when their page unmounts
   await page.getByRole('row', { name: /#300/ }).waitFor()
 
   const createdRow = page.getByRole('row', { name: /#300/ })
-  await createdRow.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await createdRow.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const cancelDialog = page.getByRole('dialog')
   await cancelDialog.getByLabel('Razlog otkazivanja').fill('Test invalidacije')
   app.pauseNextPost()
@@ -812,8 +859,10 @@ test('create and cancel invalidate the reservation list when their page unmounts
   await page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
   await page.goForward()
   await page.getByRole('row', { name: /#300/ }).waitFor()
-  await createdRow.getByRole('checkbox').check()
-  assert.equal(await page.getByRole('button', { name: 'Otkaži rezervaciju' }).isDisabled(), true)
+  assert.equal(
+    await createdRow.getByRole('button', { name: 'Otkaži rezervaciju' }).isDisabled(),
+    true,
+  )
   app.releasePost()
   await page.getByRole('row', { name: /#300/ }).getByText('Otkazana').waitFor()
 })
@@ -822,7 +871,6 @@ test('a failed refresh after a cancellation conflict can be retried inside the d
   const app = await setup(t, { cancelTransitionConflict: true })
   const { page } = app
   await page.goto('/tvrtka/rezervacije')
-  await page.getByRole('checkbox', { name: /#241/ }).check()
   await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const dialog = page.getByRole('dialog')
   const confirm = dialog.getByRole('button', { name: 'Da, otkaži' })
@@ -891,7 +939,6 @@ test('a failed vessel lookup can be retried without losing the customer in the d
 test('losing company access hides cached reservations and closes an open dialog', async (t) => {
   const { page } = await setup(t)
   await page.goto('/tvrtka/rezervacije')
-  await page.getByRole('checkbox', { name: /#241/ }).check()
   await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   await page.getByRole('dialog').waitFor()
   await page.route('**/api/company/reservations/**', (route) => route.fulfill({ status: 403 }))
@@ -907,7 +954,6 @@ test('the mobile cancellation controls remain readable with long names and keybo
   item.customer.last_name = 'DugačkoPrezime'.repeat(4)
   const { page } = await setup(t, { width: 320, bookings: [item] })
   await page.goto('/tvrtka/rezervacije')
-  await page.getByRole('button', { name: 'Odaberi', exact: true }).press('Enter')
   const cancel = page.getByRole('button', { name: 'Otkaži rezervaciju' })
   await cancel.waitFor()
   const checkButton = async (button) => {
@@ -930,7 +976,7 @@ test('the mobile cancellation controls remain readable with long names and keybo
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  await page.waitForFunction(() => document.activeElement.textContent === 'Otkaži rezervaciju')
+  await page.waitForFunction(() => document.activeElement.textContent === 'Otkaži')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
 })
 
@@ -1056,8 +1102,7 @@ test('403 from create re-checks access and clears feedback after access is resto
   await page.goto('/tvrtka/rezervacije')
   const row = page.getByRole('row', { name: /#241/ })
   await row.waitFor()
-  await row.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Da, otkaži' }).click()
   await page
     .getByRole('status')
@@ -1089,8 +1134,7 @@ test('400 validation errors focus the invalid field in cancel and create dialogs
     (call) => call.method === 'GET' && call.path === '/api/company/reservations/',
   ).length
 
-  await row.getByRole('checkbox').check()
-  await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+  await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
   const cancelDialog = page.getByRole('dialog')
   const cancelRoute = '**/api/company/reservations/241/cancel/'
   await page.route(cancelRoute, (route) =>
@@ -1179,8 +1223,7 @@ for (const action of ['create', 'lookup', 'cancel']) {
     await row.waitFor()
     const dialog = page.getByRole('dialog')
     if (action === 'cancel') {
-      await row.getByRole('checkbox').check()
-      await page.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
+      await row.getByRole('button', { name: 'Otkaži rezervaciju' }).click()
       await dialog.getByLabel('Razlog otkazivanja').fill('Promjena plana')
     } else {
       await fillValidAddReservation(page)
@@ -1227,7 +1270,7 @@ for (const action of ['create', 'lookup', 'cancel']) {
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
     await row.waitFor()
     assert.equal(await dialog.count(), 0)
-    assert.equal(await row.getByRole('checkbox').isChecked(), false)
+    assert.equal(await row.getByRole('checkbox').count(), 0)
     await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
     assert.equal(await dialog.getByLabel('Adresa e-pošte korisnika').inputValue(), '')
     assert.equal(await dialog.getByText(/Odabrani korisnik/).count(), 0)
@@ -1275,11 +1318,10 @@ test('on a narrow screen cancellation follows the selected card and the date pic
   const { page } = await setup(t, { width: 320, bookings: [reservation(241), reservation(242)] })
   await page.goto('/tvrtka/rezervacije')
   const first = page.getByRole('group', { name: 'Rezervacija #241' })
-  await first.getByRole('button', { name: 'Odaberi' }).click()
+  await first.getByRole('link').focus()
   await page.keyboard.press('Tab')
-  await page.keyboard.press('Tab')
-  await page
-    .getByRole('button', { name: 'Otkaži rezervaciju' })
+  await first
+    .getByRole('button', { name: 'Otkaži rezervaciju #241' })
     .and(page.locator(':focus'))
     .waitFor()
   await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
@@ -1303,14 +1345,8 @@ test('desktop cancellation follows the selected row and returns to visible feedb
   const { page } = await setup(t, { bookings: [reservation(241), reservation(242)] })
   await page.goto('/tvrtka/rezervacije')
   const row = page.getByRole('row', { name: /#241/ })
-  await row.getByRole('checkbox').check()
-  const cancel = page.getByRole('button', { name: 'Otkaži rezervaciju' })
-  assert.equal(
-    await cancel.evaluate(
-      (el) => el.closest('tr').previousElementSibling.querySelector('input').checked,
-    ),
-    true,
-  )
+  const cancel = row.getByRole('button', { name: 'Otkaži rezervaciju #241' })
+  assert.equal(await row.getByRole('checkbox').count(), 0)
   await cancel.click()
   await page.getByLabel('Razlog otkazivanja').fill('Promjena plana')
   await page.getByRole('button', { name: 'Da, otkaži' }).click()
@@ -1357,4 +1393,145 @@ test('switching reservation pages offline shows only the paused notice', async (
   await last.waitFor()
   assert.equal(await page.getByRole('row', { name: /#300/ }).count(), 0)
   assert.equal(new URL(page.url()).searchParams.get('page'), '2')
+})
+
+test('Enter looks up once and dismissing the modal keeps the draft until discarded', async (t) => {
+  const { page, calls } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  const add = page.getByRole('button', { name: 'Dodaj rezervaciju' })
+  await add.click()
+  const email = dialog.getByLabel('Adresa e-pošte korisnika')
+  await email.fill('ana@example.com')
+  await email.press('Enter')
+  const boat = dialog.getByRole('combobox', { name: 'Plovilo' })
+  await boat.and(page.locator(':focus')).waitFor()
+  assert.equal(calls.filter((c) => c.path.endsWith('/lookup/')).length, 1)
+  await boat.click()
+  await page.getByRole('option', { name: /Adria 38/ }).click()
+  for (const close of [
+    () => page.keyboard.press('Escape'),
+    () => dialog.getByRole('button', { name: 'Zatvori' }).click(),
+    () => page.mouse.click(10, 10),
+  ]) {
+    await close()
+    await dialog.waitFor({ state: 'hidden' })
+    await add.click()
+    await dialog.getByText(/Odabrani korisnik: Ana/).waitFor()
+    assert.match(await boat.inputValue(), /Adria 38/)
+  }
+  await dialog.getByRole('button', { name: 'Odbaci unos' }).click()
+  await add.click()
+  assert.equal(await email.inputValue(), '')
+})
+
+test('stale staff quote is itemized again and no second POST occurs before review', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/rezervacije')
+  const dialog = await fillValidAddReservation(page)
+  const posts = []
+  await page.route('**/api/company/reservations/', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posts.push(route.request().postDataJSON())
+    if (posts.length === 1)
+      return route.fulfill({
+        status: 409,
+        json: { code: 'price_changed', detail: 'Nova cijena', new_total: '800.00' },
+      })
+    return route.fulfill({ status: 201, json: { ...reservation(945), total_price: '800.00' } })
+  })
+  await page.route('**/api/reservation-quotes/**', (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        days: 4,
+        daily_price: '200.00',
+        total: '800.00',
+        services_total: '0.00',
+      },
+    }),
+  )
+  await dialog.getByRole('button', { name: 'Spremi rezervaciju' }).click()
+  await dialog.getByText(/150,00.*200,00/).waitFor()
+  await dialog.getByText(/800,00/).waitFor()
+  assert.equal(posts.length, 1)
+  await dialog.getByRole('button', { name: 'Potvrdi ponudu i spremi' }).click()
+  await page.getByRole('link', { name: 'Otvori spremljenu rezervaciju #945' }).waitFor()
+  assert.deepEqual(
+    posts.map((x) => x.expected_total),
+    ['600.00', '800.00'],
+  )
+})
+
+test('invalid filters are removed and last page is reachable from a narrow list', async (t) => {
+  const { page } = await setup(t, {
+    width: 320,
+    bookings: Array.from({ length: 141 }, (_, i) => reservation(300 + i)),
+  })
+  await page.goto(
+    '/tvrtka/rezervacije?status=KRIVO&vessel=123456&start_date_from=2027-02-31&page=-2',
+  )
+  await page.waitForURL('/tvrtka/rezervacije')
+  await page.getByRole('button', { name: 'Zadnja stranica' }).click()
+  await page.getByText('Rezervacija #440').waitFor()
+  assert.equal(new URL(page.url()).search, '?page=8')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
+test('staff actions fit a card when the text size doubles on a wide screen', async (t) => {
+  const { page } = await setup(t, { width: 1440 })
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByRole('row', { name: /#241/ }).waitFor()
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
+  const card = page.getByRole('article')
+  await card.getByRole('button', { name: 'Otkaži rezervaciju #241' }).waitFor()
+  for (const action of ['Otvori', 'Otkaži']) {
+    assert.ok(
+      await card
+        .getByText(action, { exact: true })
+        .evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth),
+    )
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
+test('one-sided date filters show which boundary is applied', async (t) => {
+  const { page } = await setup(t)
+  for (const [field, word] of [
+    ['from', 'Od'],
+    ['to', 'Do'],
+  ]) {
+    await page.goto('/tvrtka/rezervacije?start_date_' + field + '=2027-06-10')
+    await page.getByText(word + ' 10. lip 2027.', { exact: true }).waitFor()
+    await page.getByRole('row', { name: /#241/ }).waitFor()
+  }
+})
+
+test('manual booking buttons fit a 320px screen with double text size', async (t) => {
+  const { page } = await setup(t, { width: 320 })
+  await page.goto('/tvrtka/rezervacije')
+  const add = page.getByRole('button', { name: 'Dodaj rezervaciju' })
+  await add.waitFor()
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  async function check(button) {
+    const label = button.locator('.mantine-Button-label')
+    await label.waitFor()
+    assert.ok(
+      await label.evaluate(
+        (el) =>
+          el.clientWidth > 0 &&
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+    )
+  }
+  await check(add)
+  await add.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Dodaj rezervaciju' })
+  for (const name of ['Pronađi korisnika', 'Spremi rezervaciju', 'Odbaci unos']) {
+    await check(dialog.getByRole('button', { name }))
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })

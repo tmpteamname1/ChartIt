@@ -1,0 +1,11 @@
+.actions :global(.mantine-Button-root) {
+  max-width: 100%;
+  height: auto;
+  padding-block: 0.375rem;
+}
+.actions :global(.mantine-Button-label) {
+  height: auto;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

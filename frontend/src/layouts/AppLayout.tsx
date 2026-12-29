@@ -2,6 +2,7 @@ import {
   Alert,
   Anchor,
   AppShell,
+  Badge,
   Burger,
   Button,
   Container,
@@ -15,6 +16,8 @@ import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { IconSailboat } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
+import { getPendingRequestCount, reservationKeys } from '../api/reservations'
 import { useAuth } from '../auth/AuthContext'
 import styles from './AppLayout.module.css'
 import AccountMenu from './AccountMenu'
@@ -38,6 +41,15 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
     (location.state as { logoutFailed?: boolean } | null)?.logoutFailed
   const headerLinks = visibleFor(HEADER_LINKS, user?.role)
   const sideLinks = visibleFor(sidebar, user?.role)
+  const pending = useQuery({
+    queryKey: reservationKeys.pendingCount(user?.id),
+    queryFn: ({ signal }) => getPendingRequestCount(signal),
+    enabled:
+      sideLinks.some((item) => item.to === '/tvrtka/zahtjevi') &&
+      !currentLink(location.pathname, '/tvrtka/zahtjevi'),
+    retry: false,
+    refetchInterval: 60000,
+  })
   const mobileOpen = !desktop && opened
 
   // Signing out from the catalogue can leave the viewport far below the warning.
@@ -66,12 +78,27 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
   const renderNavLinks = (items: NavItem[]) =>
     items.map((item) => {
       const current = currentLink(location.pathname, item.to)
+      const pendingCount =
+        item.to === '/tvrtka/zahtjevi' && pending.isSuccess ? pending.data?.count : undefined
       return (
         <NavLink
           key={item.to}
           component={Link}
           to={item.to}
           label={item.label}
+          rightSection={
+            pendingCount != null ? (
+              <Badge
+                color={current ? 'white' : 'blue.7'}
+                c={current ? 'blue.9' : 'white'}
+                aria-label={`Na čekanju: ${pendingCount}`}
+              >
+                {pendingCount}
+              </Badge>
+            ) : undefined
+          }
+          aria-label={pendingCount != null ? item.label : undefined}
+          aria-description={pendingCount != null ? `Na čekanju: ${pendingCount}` : undefined}
           leftSection={item.icon && <item.icon size={18} stroke={1.5} aria-hidden />}
           active={!!current}
           aria-current={current}

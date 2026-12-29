@@ -37,6 +37,7 @@ import { formatCapacity, formatPrice } from '../../utils/format'
 import { searchFilters } from '../../utils/vesselSearch'
 import { LoadError } from '../../components/LoadError'
 import { VesselGallery } from './VesselGallery'
+import { useAuth } from '../../auth/AuthContext'
 import { VesselRental } from './VesselRental'
 import styles from './VesselDetailsPage.module.css'
 
@@ -175,6 +176,7 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
 }
 
 function VesselDetailsPage() {
+  const { user } = useAuth()
   const { id } = useParams()
   const { key: locationKey, search, state } = useLocation()
   const navigationType = useNavigationType()
@@ -200,7 +202,7 @@ function VesselDetailsPage() {
   const page = Number(params.get('page'))
   const companyPage = Number.isSafeInteger(page) && page > 1 ? `?page=${page}` : ''
   // Two visits to the same URL can have different saved selections.
-  const rentalKey = `rental-${vesselId}-${locationKey}`
+  const rentalKey = `rental-${vesselId}-${locationKey}-${user?.id}`
 
   return (
     <Container className={styles.page} size="lg" px={0}>
@@ -288,13 +290,7 @@ function VesselDetailsPage() {
             </Group>
             <div className={styles.columns}>
               <VesselInformation key={`information-${vessel.id}`} vessel={vessel} />
-              <VesselRental
-                headingRef={rentalHeading}
-                key={rentalKey}
-                vesselId={vessel.id}
-                portName={vessel.home_port.name}
-                dailyPrice={vessel.daily_price}
-              />
+              <VesselRental headingRef={rentalHeading} key={rentalKey} vessel={vessel} />
             </div>
           </>
         )}

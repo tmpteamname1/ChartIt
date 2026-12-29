@@ -1,5 +1,6 @@
-from django.db.models import Prefetch
+from django.db.models import Case, Prefetch, When
 from django.http import HttpResponse
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
@@ -13,10 +14,11 @@ from rest_framework.views import APIView
 
 from accounts.permissions import HasActiveCompany, IsCompanyEmployee, IsCompanyOwner, IsCustomer
 from companies.mixins import CompanyScopedMixin
+from config.api import DomainError
 from fleet.filters import StableOrderingFilter
 from fleet.models import Vessel
 
-from .domain import RentalPeriod
+from .domain import ACTIVE_STATUSES, RentalPeriod
 from .filters import CompanyReservationFilter
 from .models import Reservation, SelectedService
 from .schedule import schedule_events
@@ -27,6 +29,7 @@ from .serializers import (
     CompanyStatisticsSerializer,
     CustomerLookupQuerySerializer,
     CustomerLookupSerializer,
+    PendingRequestCountSerializer,
     RejectReservationSerializer,
     ReservationQuoteQuerySerializer,
     ReservationQuoteSerializer,
@@ -105,7 +108,7 @@ def reservations_with_details():
     return Reservation.objects.select_related('vessel__company', 'pickup_port').prefetch_related(
         Prefetch(
             'selected_services',
-            queryset=SelectedService.objects.select_related('service').order_by('id'),
+            queryset=SelectedService.objects.order_by('id'),
         )
     )
 
@@ -122,7 +125,7 @@ class ReservationRequestView(APIView):
             201: ReservationSerializer,
             400: OpenApiResponse(description='Neispravni podaci (greške po poljima).'),
             409: OpenApiResponse(
-                description='period_unavailable ili price_changed (uz polje new_total).'
+                description='period_unavailable, account_changed, offer_changed ili price_changed (uz new_total).'
             ),
         },
     )
@@ -130,6 +133,12 @@ class ReservationRequestView(APIView):
         body = ReservationRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
+        # A login in another tab can change the session after the form was opened.
+        if data['expected_customer_id'] != request.user.pk:
+            raise DomainError(
+                'Prijavljeni račun se promijenio. Zahtjev nije poslan. Provjerite račun.',
+                'account_changed',
+            )
         reservation = default_service().create_request(
             customer=request.user,
             vessel_id=data['vessel'],
@@ -137,9 +146,28 @@ class ReservationRequestView(APIView):
             number_of_people=data['number_of_people'],
             service_ids=data['services'],
             expected_total=data['expected_total'],
+            expected_offer=data['expected_offer'],
         )
         reservation = reservations_with_details().get(pk=reservation.pk)
         return Response(ReservationSerializer(reservation).data, status=status.HTTP_201_CREATED)
+
+
+def prioritize_rentals(queryset):
+    today = timezone.localdate()
+    return queryset.alias(
+        rental_priority=Case(
+            When(
+                status=Reservation.Status.CONFIRMED,
+                picked_up_at__isnull=False,
+                returned_at__isnull=True,
+                then=0,
+            ),
+            When(status__in=ACTIVE_STATUSES, start_date__lte=today, end_date__gte=today, then=0),
+            When(status__in=ACTIVE_STATUSES, start_date__gt=today, then=1),
+            default=2,
+        ),
+        upcoming_start=Case(When(rental_priority__lt=2, then='start_date')),
+    )
 
 
 class MyReservationViewSet(
@@ -154,11 +182,9 @@ class MyReservationViewSet(
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):  # generiranje sheme, bez korisnika
             return Reservation.objects.none()
-        return (
-            reservations_with_details()
-            .filter(customer=self.request.user)
-            .order_by('-created_at', '-id')
-        )
+        return prioritize_rentals(
+            reservations_with_details().filter(customer=self.request.user)
+        ).order_by('rental_priority', 'upcoming_start', '-created_at', '-id')
 
     @extend_schema(
         summary='Otkaži vlastitu rezervaciju',
@@ -176,7 +202,12 @@ class MyReservationViewSet(
         reservation = self.get_object()  # samo vlastite rezervacije, inače 404
         body = CancelReservationSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        default_service().cancel(request.user, reservation.pk, body.validated_data['reason'])
+        default_service().cancel(
+            request.user,
+            reservation.pk,
+            body.validated_data['reason'],
+            expected_status=body.validated_data['expected_status'],
+        )
         return Response(ReservationSerializer(self.get_object()).data)
 
 
@@ -255,8 +286,8 @@ class CustomerLookupView(APIView):
         summary='Popis rezervacija tvrtke',
         description=(
             'Rezervacije plovila tvrtke prijavljenog vlasnika ili djelatnika. Filtri: '
-            '`status`, `vessel`, `start_date_from`, `start_date_to`. Sortiranje: '
-            '`ordering` po `start_date` ili `created_at` (zadano `start_date`).'
+            '`status`, `search`, `vessel`, `start_date_from`, `start_date_to`. Sortiranje: '
+            '`ordering` po `start_date` ili `created_at`. Zadano prvo aktualni i idući najmovi.'
         ),
     ),
     retrieve=extend_schema(
@@ -275,7 +306,9 @@ class CustomerLookupView(APIView):
         responses={
             201: CompanyReservationSerializer,
             400: OpenApiResponse(description='Neispravni podaci (greške po poljima).'),
-            409: OpenApiResponse(description='period_unavailable: termin je zauzet.'),
+            409: OpenApiResponse(
+                description='period_unavailable, offer_changed ili price_changed (uz new_total).'
+            ),
         },
     ),
 )
@@ -295,13 +328,26 @@ class CompanyReservationViewSet(
     filter_backends = [DjangoFilterBackend, StableOrderingFilter]
     filterset_class = CompanyReservationFilter
     ordering_fields = ['start_date', 'created_at']
-    ordering = ['start_date']
+    ordering = ['rental_priority', 'upcoming_start', '-start_date']
+
+    def get_queryset(self):
+        return prioritize_rentals(super().get_queryset())
 
     def filter_queryset(self, queryset):
         # Filteri i sortiranje vrijede samo za popis, ne za detalje i akcije.
         if self.action != 'list':
             return queryset
         return super().filter_queryset(queryset)
+
+    @extend_schema(
+        summary='Broj zahtjeva na čekanju',
+        responses={200: PendingRequestCountSerializer},
+        filters=False,
+    )
+    @action(detail=False, methods=['get'], url_path='pending-count', pagination_class=None)
+    def pending_count(self, request):
+        count = self.get_queryset().filter(status=Reservation.Status.REQUESTED).count()
+        return Response({'count': count})
 
     def _data(self, reservation):
         """Ponovno učitana rezervacija (sa svim vezama) nakon promjene."""
@@ -314,10 +360,13 @@ class CompanyReservationViewSet(
         reservation = default_service().create_for_customer(
             employee=request.user,
             customer_email=data['customer_email'],
+            expected_customer_id=data['expected_customer_id'],
             vessel_id=data['vessel'],
             period=RentalPeriod(data['start_date'], data['end_date']),
             number_of_people=data['number_of_people'],
             service_ids=data['services'],
+            expected_total=data['expected_total'],
+            expected_offer=data['expected_offer'],
         )
         return Response(self._data(reservation), status=status.HTTP_201_CREATED)
 
@@ -368,7 +417,12 @@ class CompanyReservationViewSet(
         reservation = self.get_object()
         body = CancelReservationSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        default_service().cancel(request.user, reservation.pk, body.validated_data['reason'])
+        default_service().cancel(
+            request.user,
+            reservation.pk,
+            body.validated_data['reason'],
+            expected_status=body.validated_data['expected_status'],
+        )
         return Response(self._data(reservation))
 
     @extend_schema(

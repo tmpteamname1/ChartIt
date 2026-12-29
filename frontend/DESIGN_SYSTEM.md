@@ -42,7 +42,7 @@ U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vid
 <TextInput name="name" label="Naziv" required error={fieldErrors.name} />
 ```
 
-Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
+Opišite kako ispraviti unos. Zadržite valjana polja i spriječite ponovljeno slanje dok zahtjev traje. Gumbi u obrascima i dijalozima te datumi trebaju imati barem 44 × 44 px. Dugim nazivima radnji dopustite prijelom u više redaka i prilagodite visinu gumba tekstu. Gumbu s ikonom dajte hrvatski `aria-label`. U potvrdi postavite početni fokus na odustajanje i nakon zatvaranja vratite ga na pokretač.
 
 Za datume pretrage i rezervacija tvrtke koristite [calendarProps](src/components/calendarProps.tsx). Prvi argument, primjerice „Termin od”, služi kao oznaka polja i naziv otvorenog kalendara. U mobilnim filtrima kalendar ostaje unutar dijaloga. Za odabir prema zauzetosti koristite [RentalPeriodPicker](src/components/RentalPeriodPicker.tsx). Ispod 308 px širine sadržaja prikazuje datume i statuse u popisu.
 
@@ -50,7 +50,7 @@ Za brisanje odabira koristite [useClearableField](src/components/useClearableFie
 
 Za učitavanje cijele stranice koristite [PageLoader](src/components/PageLoader.tsx). Ako je dohvat podataka pauziran zbog prekida veze (`isPaused`), prikažite `PausedLoad` iz istog modula. Ako se nakon promjene stranice ili filtra još vide prethodni rezultati, dodajte `previousResults={query.isPlaceholderData}` i onemogućite radnje koje ovise o svježim podacima. Ako obrazac već objašnjava prekid veze, poruku prikažite samo jednom.
 
-Za dodatne usluge na detaljima i u oba obrasca koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga, odabrane identifikatore i funkciju za promjenu odabira. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose. Dok spremanje traje, onemogućite izmjene preko `disabled` ili zajedničkog `fieldset` elementa.
+Za dodatne usluge na detaljima i u oba obrasca koristite [ServiceChoices](src/components/ServiceChoices.tsx). Proslijedite popis usluga s opisima, odabrane identifikatore i funkciju za promjenu odabira. U obrascima rezervacije [OfferReview](src/components/OfferReview.tsx) prikazuje promjene ponude prije ponovne potvrde, čak i kad ukupan iznos ostane isti. S detalja plovila prenesite prikazanu ponudu i kroz prijavu. Ako nema dovoljno podataka za usporedbu, zatražite izričitu potvrdu aktualnih uvjeta. U oba obrasca zapamtite prikazanu luku i odabrane usluge čim ih korisnik vidi, čak i ako izračun ne uspije. Prije slanja usporedite te podatke s novom ponudom i zatražite potvrdu svake promjene. Kad se cijene razlikuju od procjene, postavite `hideSelectedPrices` kako bi korisnik vidio samo važeće iznose. Na mobitelu prikažite procjenu iznad pomičnog popisa usluga i ukupan iznos na početku obračuna ispod popisa. Tako iznos ostaje blizu odabira i kad se gornja procjena pomakne iza zaglavlja. Dok spremanje traje, onemogućite izmjene preko `disabled` ili zajedničkog `fieldset` elementa.
 
 ### Detalji i oporavak
 

@@ -187,7 +187,7 @@ test('details show stored reservation data and pickup then return update from th
   await page.goto(detailPath)
 
   await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
-  await page.getByText('Iznos je spremljen pri podnošenju zahtjeva.').waitFor()
+  await page.getByText('Cijena pri rezerviranju').waitFor()
   for (const value of [
     'Adria 38',
     'Trogir',

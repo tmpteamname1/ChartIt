@@ -423,7 +423,7 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
           <Card withBorder>
             <Stack gap="sm">
               <Title order={2} size="h3">
-                Pohranjeni iznos
+                Iznos rezervacije
               </Title>
               <Group justify="space-between" gap="sm" wrap="wrap">
                 <Text>Dnevna cijena</Text>
@@ -436,7 +436,7 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                 </Text>
               </Group>
               <Text size="sm" c="dimmed">
-                Iznos je spremljen pri podnošenju zahtjeva.
+                Cijena pri rezerviranju
               </Text>
             </Stack>
           </Card>
@@ -511,6 +511,7 @@ export default function CompanyReservationDetailsPage() {
       <Button
         component={Link}
         to={backTo}
+        state={fromSchedule ? undefined : { focusReservation: reservationId }}
         variant="subtle"
         mih={44}
         mb="sm"

@@ -4,12 +4,10 @@ import {
   Card,
   Divider,
   EmptyState,
-  Flex,
   Group,
   Loader,
   Modal,
   Pagination,
-  Paper,
   SimpleGrid,
   Stack,
   Table,
@@ -18,13 +16,7 @@ import {
   Title,
 } from '@mantine/core'
 import { useFocusReturn } from '@mantine/hooks'
-import {
-  IconAlertTriangle,
-  IconCalendarEvent,
-  IconCheck,
-  IconEye,
-  IconX,
-} from '@tabler/icons-react'
+import { IconAlertTriangle, IconCalendarEvent, IconCheck, IconEye } from '@tabler/icons-react'
 import {
   keepPreviousData,
   useIsMutating,
@@ -39,6 +31,7 @@ import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
   confirmReservation,
+  getCompanyReservation,
   getCompanyReservations,
   invalidateBooking,
   rejectReservation,
@@ -50,10 +43,21 @@ import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays } from '../../utils/quote'
+import { useReservationLayout } from './useReservationLayout'
+import { DecisionSummary } from './DecisionSummary'
 import styles from './RequestsPage.module.css'
 
 const REQUEST_FILTERS = { status: 'REQUESTED', ordering: 'start_date' } as const
-const CONFLICT_MESSAGE = 'Zahtjev više nije dostupan. Drugi djelatnik već ga je obradio.'
+function conflictMessage(status: unknown, withdrawn: unknown) {
+  if (status === 'CANCELLED' && withdrawn === true)
+    return 'Zahtjev je povučen. Termin je oslobođen.'
+  if (status === 'CANCELLED') return 'Zahtjev je otkazan. Termin je oslobođen.'
+  if (status === 'CONFIRMED') return 'Zahtjev je već potvrđen.'
+  if (status === 'REJECTED') return 'Zahtjev je već odbijen.'
+  if (status === 'COMPLETED') return 'Najam je već završen.'
+  return 'Zahtjev više nije dostupan. Provjerite status u rezervacijama.'
+}
+
 const WRAP_ANYWHERE = { overflowWrap: 'anywhere' } as const
 const PRICE_STYLE = {
   whiteSpace: 'nowrap',
@@ -77,35 +81,16 @@ function isOfflineError(error: unknown) {
   return error instanceof TypeError || (typeof navigator !== 'undefined' && !navigator.onLine)
 }
 
-function CustomerText({ reservation }: { reservation: CompanyReservation }) {
-  const name = customerName(reservation)
-  return (
-    <>
-      <Text style={WRAP_ANYWHERE}>{name}</Text>
-      {name !== reservation.customer.email && (
-        <Text size="sm" c="dimmed" style={WRAP_ANYWHERE}>
-          {reservation.customer.email}
-        </Text>
-      )}
-    </>
-  )
-}
-
 function ReservationDetails({ reservation }: { reservation: CompanyReservation }) {
   // Both boundaries are ISO dates. The return day is not charged.
   const days = (Date.parse(reservation.end_date) - Date.parse(reservation.start_date)) / 86_400_000
   return (
     <Stack gap="sm" style={WRAP_ANYWHERE}>
-      <Paper bg="blue.0" p="sm">
-        <Text fw={700} size="lg">
-          {reservation.vessel.name}
-        </Text>
-        <Text size="sm">{formatDateRange(reservation.start_date, reservation.end_date)}</Text>
-      </Paper>
+      <DecisionSummary reservation={reservation} />
       <SimpleGrid cols={2} spacing="sm">
         <div>
           <Text size="sm" c="dimmed">
-            Luka polaska
+            Luka preuzimanja
           </Text>
           <Text>{reservation.pickup_port.name}</Text>
         </div>
@@ -116,12 +101,6 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
           <Text>{reservation.number_of_people}</Text>
         </div>
       </SimpleGrid>
-      <div>
-        <Text size="sm" c="dimmed">
-          Korisnik
-        </Text>
-        <CustomerText reservation={reservation} />
-      </div>
       <Divider />
       <Group justify="space-between" gap="xs">
         <Text fw={600}>Najam</Text>
@@ -156,75 +135,23 @@ function ReservationDetails({ reservation }: { reservation: CompanyReservation }
   )
 }
 
-function RequestActions({
-  busy,
-  pending,
-  onView,
-  onConfirm,
-  onReject,
-}: {
-  busy: boolean
-  pending: boolean
-  onView: () => void
-  onConfirm: () => void
-  onReject: () => void
-}) {
-  return (
-    <div className={styles.actions}>
-      <Button
-        variant="default"
-        leftSection={<IconEye size={16} aria-hidden />}
-        onClick={onView}
-        disabled={busy}
-      >
-        Pregled
-      </Button>
-      <Button
-        color="red.9"
-        variant="outline"
-        leftSection={<IconX size={16} aria-hidden />}
-        onClick={onReject}
-        disabled={busy}
-      >
-        Odbij
-      </Button>
-      <Button
-        leftSection={<IconCheck size={16} aria-hidden />}
-        onClick={onConfirm}
-        loading={pending}
-        disabled={busy}
-      >
-        Potvrdi
-      </Button>
-    </div>
-  )
-}
-
 type RequestListProps = {
   requests: CompanyReservation[]
-  pendingId: number | undefined
   busy: boolean
   onView: (request: CompanyReservation) => void
-  onConfirm: (request: CompanyReservation) => void
-  onReject: (request: CompanyReservation) => void
 }
 
-function RequestsTable({
-  requests,
-  pendingId,
-  busy,
-  onView,
-  onConfirm,
-  onReject,
-}: RequestListProps) {
+function RequestsTable({ requests, busy, onView }: RequestListProps) {
   return (
-    <Card p={0} visibleFrom="md">
+    <Card p={0}>
       <Table layout="fixed" tabularNums aria-label="Zahtjevi za rezervaciju">
         <Table.Thead bg="blue.0">
           <Table.Tr>
             <Table.Th>Plovilo i zahtjev</Table.Th>
             <Table.Th>Korisnik</Table.Th>
-            <Table.Th w="12.5rem">Termin i ukupna cijena</Table.Th>
+            <Table.Th ta="right" w="14rem">
+              Termin i ukupna cijena
+            </Table.Th>
             <Table.Th className={styles.actionCell} ta="center">
               Radnje
             </Table.Th>
@@ -240,9 +167,9 @@ function RequestsTable({
                 </Text>
               </Table.Th>
               <Table.Td>
-                <CustomerText reservation={request} />
+                <Text style={WRAP_ANYWHERE}>{customerName(request)}</Text>
               </Table.Td>
-              <Table.Td>
+              <Table.Td ta="right">
                 <Text size="sm" style={{ textWrap: 'balance' }}>
                   {formatDateRange(request.start_date, request.end_date)}
                 </Text>
@@ -250,14 +177,15 @@ function RequestsTable({
                   {formatPrice(request.total_price)}
                 </Text>
               </Table.Td>
-              <Table.Td className={styles.actionCell}>
-                <RequestActions
-                  busy={busy}
-                  pending={pendingId === request.id}
-                  onView={() => onView(request)}
-                  onConfirm={() => onConfirm(request)}
-                  onReject={() => onReject(request)}
-                />
+              <Table.Td ta="center" className={styles.actionCell}>
+                <Button
+                  className={styles.review}
+                  leftSection={<IconEye size={16} aria-hidden />}
+                  onClick={() => onView(request)}
+                  disabled={busy}
+                >
+                  Pregled
+                </Button>
               </Table.Td>
             </Table.Tr>
           ))}
@@ -267,16 +195,9 @@ function RequestsTable({
   )
 }
 
-function RequestCards({
-  requests,
-  pendingId,
-  busy,
-  onView,
-  onConfirm,
-  onReject,
-}: RequestListProps) {
+function RequestCards({ requests, busy, onView, columns }: RequestListProps & { columns: number }) {
   return (
-    <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
+    <SimpleGrid cols={columns}>
       {requests.map((request) => (
         <Card
           key={request.id}
@@ -298,7 +219,7 @@ function RequestCards({
               <Text size="sm">{formatDateRange(request.start_date, request.end_date)}</Text>
             </Group>
             <div>
-              <CustomerText reservation={request} />
+              <Text style={WRAP_ANYWHERE}>{customerName(request)}</Text>
             </div>
             <Divider mt="auto" />
             <Group justify="space-between" gap="xs">
@@ -309,13 +230,14 @@ function RequestCards({
                 {formatPrice(request.total_price)}
               </Text>
             </Group>
-            <RequestActions
-              busy={busy}
-              pending={pendingId === request.id}
-              onView={() => onView(request)}
-              onConfirm={() => onConfirm(request)}
-              onReject={() => onReject(request)}
-            />
+            <Button
+              className={styles.review}
+              leftSection={<IconEye size={16} aria-hidden />}
+              onClick={() => onView(request)}
+              disabled={busy}
+            >
+              Pregled
+            </Button>
           </Stack>
         </Card>
       ))}
@@ -329,15 +251,25 @@ export default function RequestsPage() {
 }
 
 function RequestsPageContent({ userId }: { userId: number }) {
+  const { ref: layoutRef, table, columns } = useReservationLayout(44)
   const [searchParams, setSearchParams] = useSearchParams()
   const [dialog, setDialog] = useState<{ kind: 'view' | 'reject'; id: number } | null>(null)
-  const [reason, setReason] = useState('')
+  const [reasons, setReasons] = useState<Record<number, string>>({})
+  const reason = dialog ? (reasons[dialog.id] ?? '') : ''
+  function clearReason(id: number) {
+    setReasons((current) => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }
   const [reasonError, setReasonError] = useState<string | null>(null)
   const [success, setSuccess] = useState<{
     kind: 'confirmed' | 'rejected'
     reservation: CompanyReservation
   } | null>(null)
-  const [conflict, setConflict] = useState(false)
+  const [decisionConflict, setConflict] = useState('')
+  const [missingId, setMissingId] = useState<number | null>(null)
   const [actionError, setActionError] = useState(false)
   const feedbackRef = useRef<HTMLDivElement>(null)
   const reasonRef = useRef<HTMLTextAreaElement>(null)
@@ -354,8 +286,20 @@ function RequestsPageContent({ userId }: { userId: number }) {
         return null
       }),
     placeholderData: keepPreviousData,
+    refetchInterval: dialog ? false : 60000,
     retry: false,
   })
+
+  // The list also changes immediately after a decision. Its cached count is
+  // still the count on screen if the subsequent background refresh fails.
+  const listCount = requestsQuery.data?.count
+  const hasList = requestsQuery.data !== undefined && !requestsQuery.isPlaceholderData
+  useEffect(() => {
+    if (!hasList) return
+    const queryKey = reservationKeys.pendingCount(userId)
+    void queryClient.cancelQueries({ queryKey })
+    queryClient.setQueryData(queryKey, listCount === undefined ? null : { count: listCount })
+  }, [queryClient, userId, listCount, hasList])
 
   useEffect(() => {
     window.scrollTo({ top: 0 })
@@ -368,15 +312,43 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const viewing = dialog?.kind === 'view' ? selected : null
   const rejecting = dialog?.kind === 'reject' ? selected : null
 
+  // A refresh can move the row to another page or remove it after a decision.
+  // Read its status before telling the employee what happened.
+  const missing = useQuery({
+    queryKey: [...reservationKeys.company(), 'missing-request', userId, missingId],
+    queryFn: ({ signal }) => getCompanyReservation(missingId!, signal),
+    enabled: missingId !== null && !isForbidden,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  })
+  const conflict =
+    decisionConflict ||
+    (missingId !== null && !isForbidden
+      ? missing.isSuccess
+        ? missing.data.status === 'REQUESTED'
+          ? 'Zahtjev je još na čekanju. Provjerite njegov položaj na popisu.'
+          : conflictMessage(missing.data.status, missing.data.withdrawn)
+        : missing.isError || missing.isPaused
+          ? 'Status zahtjeva nije moguće provjeriti. Provjerite popis rezervacija.'
+          : 'Provjeravamo status zahtjeva…'
+      : '')
+
   // The preview and rejection form share the same trigger on the list.
   useFocusReturn({ opened: !!dialog })
 
   // The request may disappear while the dialog is open, including after a lost POST response.
   if (dialog && !selected) {
+    if (requestsQuery.isSuccess && !isForbidden && !actionError) {
+      setMissingId(dialog.id)
+      setConflict('')
+      setSuccess(null)
+    }
     setDialog(null)
-    setReason('')
+    clearReason(dialog.id)
     setReasonError(null)
   }
+  if (isForbidden && missingId !== null) setMissingId(null)
   if (requestsQuery.data === null && success) setSuccess(null)
 
   const feedbackKey = conflict
@@ -446,9 +418,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
     onError: (error, variables) => {
       if (error instanceof ApiError && error.code === 'invalid_status_transition') {
         removeProcessedRequest(variables.id)
-        setConflict(true)
+        setConflict(conflictMessage(error.data.current_status, error.data.withdrawn))
         setDialog(null)
-        setReason('')
+        clearReason(variables.id)
         setReasonError(null)
         invalidateBooking(queryClient, variables.vesselId)
         return
@@ -469,11 +441,16 @@ function RequestsPageContent({ userId }: { userId: number }) {
     },
   })
 
+  function openPreview(request: CompanyReservation) {
+    setMissingId(null)
+    setConflict('')
+    setDialog({ kind: 'view', id: request.id })
+  }
+
   function startReject(request: CompanyReservation) {
     action.reset()
-    setReason('')
     setReasonError(null)
-    setConflict(false)
+    setConflict('')
     setActionError(false)
     setSuccess(null)
     setDialog({ kind: 'reject', id: request.id })
@@ -482,7 +459,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
   function startConfirm(request: CompanyReservation) {
     if (action.isPending || queryClient.isMutating({ mutationKey }) > 0) return
     action.reset()
-    setConflict(false)
+    setConflict('')
     setActionError(false)
     setSuccess(null)
     action.mutate(
@@ -490,10 +467,10 @@ function RequestsPageContent({ userId }: { userId: number }) {
       {
         onSuccess: (reservation, variables) => {
           setSuccess({ kind: variables.kind, reservation })
-          setConflict(false)
+          setConflict('')
           setActionError(false)
           setDialog(null)
-          setReason('')
+          clearReason(variables.id)
           setReasonError(null)
         },
       },
@@ -510,10 +487,10 @@ function RequestsPageContent({ userId }: { userId: number }) {
       {
         onSuccess: (reservation, variables) => {
           setSuccess({ kind: variables.kind, reservation })
-          setConflict(false)
+          setConflict('')
           setActionError(false)
           setDialog(null)
-          setReason('')
+          clearReason(variables.id)
           setReasonError(null)
         },
       },
@@ -541,7 +518,6 @@ function RequestsPageContent({ userId }: { userId: number }) {
     requestsQuery.isPaused ||
     requestsQuery.isPlaceholderData ||
     requestsQuery.isError
-  const pendingId = action.isPending ? action.variables?.id : undefined
 
   const pagination = !isForbidden && pageCount > 1 && (
     <Pagination
@@ -554,19 +530,21 @@ function RequestsPageContent({ userId }: { userId: number }) {
   )
 
   return (
-    <Stack gap="lg">
+    <Stack gap="lg" ref={layoutRef}>
       <Stack gap="xs">
         <Title order={1}>Zahtjevi za rezervaciju</Title>
-        <Text c="dimmed" size="sm">
-          Zahtjevi na čekanju poredani su od najranijeg termina.
-        </Text>
+        {count > 0 && (
+          <Text c="dimmed" size="sm">
+            Zahtjevi na čekanju ({count}) poredani su od najranijeg termina.
+          </Text>
+        )}
       </Stack>
 
       {feedbackKey && !isForbidden && (
         <div ref={feedbackRef} tabIndex={-1} style={{ scrollMarginTop: 76 }}>
           {conflict && (
             <Alert color="orange" icon={<IconAlertTriangle aria-hidden />} role="alert">
-              {CONFLICT_MESSAGE}
+              {conflict}
             </Alert>
           )}
           {actionError && !rejecting && (
@@ -589,10 +567,10 @@ function RequestsPageContent({ userId }: { userId: number }) {
                   #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
                   {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
                 </Text>
-                <Text>Korisnik će dobiti obavijest e-poštom.</Text>
+                <Text>Sustav će pokušati poslati obavijest e-poštom.</Text>
                 <Button
                   component={Link}
-                  to="/tvrtka/raspored"
+                  to={`/tvrtka/raspored?from=${success.reservation.start_date}`}
                   variant="default"
                   style={{ alignSelf: 'flex-start' }}
                 >
@@ -614,7 +592,9 @@ function RequestsPageContent({ userId }: { userId: number }) {
                   #{success.reservation.id} · {success.reservation.vessel.name} ·{' '}
                   {formatDateRange(success.reservation.start_date, success.reservation.end_date)}
                 </Text>
-                <Text>Termin je ponovno slobodan, a korisnik će dobiti obavijest e-poštom.</Text>
+                <Text>
+                  Termin je ponovno slobodan. Sustav će pokušati poslati obavijest e-poštom.
+                </Text>
               </Stack>
             </Alert>
           )}
@@ -647,11 +627,12 @@ function RequestsPageContent({ userId }: { userId: number }) {
             />
           )}
           {count === 0 && !requestsQuery.isPaused && !requestsQuery.isPlaceholderData && (
-            <EmptyState
-              icon={<IconCalendarEvent />}
-              title="Nema novih zahtjeva za rezervaciju"
-              description="Novi zahtjevi vaših korisnika pojavit će se ovdje."
-            />
+            <EmptyState icon={<IconCalendarEvent />}>
+              <EmptyState.Title>Nema zahtjeva na čekanju.</EmptyState.Title>
+              <Button component={Link} to="/tvrtka/rezervacije" variant="light">
+                Pregledaj rezervacije
+              </Button>
+            </EmptyState>
           )}
           {requests.length > 0 && (
             <>
@@ -664,31 +645,20 @@ function RequestsPageContent({ userId }: { userId: number }) {
                   </Group>
                 )}
               <div aria-busy={requestsQuery.isPlaceholderData}>
-                <RequestsTable
-                  requests={requests}
-                  pendingId={pendingId}
-                  busy={busy}
-                  onView={(request) => setDialog({ kind: 'view', id: request.id })}
-                  onConfirm={startConfirm}
-                  onReject={startReject}
-                />
-                <RequestCards
-                  requests={requests}
-                  pendingId={pendingId}
-                  busy={busy}
-                  onView={(request) => setDialog({ kind: 'view', id: request.id })}
-                  onConfirm={startConfirm}
-                  onReject={startReject}
-                />
+                {table ? (
+                  <RequestsTable requests={requests} busy={busy} onView={openPreview} />
+                ) : (
+                  <RequestCards
+                    columns={columns}
+                    requests={requests}
+                    busy={busy}
+                    onView={openPreview}
+                  />
+                )}
               </div>
             </>
           )}
           {pagination}
-          {requests.length > 0 && (
-            <Text size="sm" c="dimmed">
-              Nakon potvrde ili odbijanja korisnik prima obavijest e-poštom.
-            </Text>
-          )}
         </Stack>
       )}
 
@@ -696,6 +666,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
         opened={!!viewing}
         onClose={() => setDialog(null)}
         title={viewing ? `Pregled zahtjeva #${viewing.id}` : 'Pregled zahtjeva'}
+        transitionProps={{ duration: 0 }}
         returnFocus={false}
         closeButtonProps={{ 'aria-label': 'Povratak na popis', size: 44 }}
         classNames={{ title: styles.dialogTitle }}
@@ -704,8 +675,15 @@ function RequestsPageContent({ userId }: { userId: number }) {
         {viewing && (
           <Stack gap="md">
             <ReservationDetails reservation={viewing} />
+            <Text size="sm">
+              Potvrdom prihvaćate najam po prikazanim uvjetima. Odbijanjem uz obrazloženje oslobađa
+              se termin.
+            </Text>
+            <Text size="sm" c="dimmed">
+              Nakon odluke sustav će pokušati poslati obavijest e-poštom.
+            </Text>
             <div className={styles.previewActions}>
-              <Button variant="default" onClick={() => setDialog(null)}>
+              <Button data-autofocus variant="default" onClick={() => setDialog(null)}>
                 Zatvori
               </Button>
               <Button
@@ -733,11 +711,8 @@ function RequestsPageContent({ userId }: { userId: number }) {
       <Modal
         opened={!!rejecting}
         onClose={closeReject}
-        title={
-          rejecting
-            ? `Odbiti zahtjev korisnika ${customerName(rejecting)}?`
-            : 'Odbiti zahtjev za rezervaciju?'
-        }
+        title="Odbiti zahtjev za rezervaciju?"
+        size="lg"
         returnFocus={false}
         closeButtonProps={{ 'aria-label': 'Povratak na popis', size: 44 }}
         classNames={{ title: styles.dialogTitle, body: styles.rejectBody }}
@@ -747,20 +722,17 @@ function RequestsPageContent({ userId }: { userId: number }) {
       >
         {rejecting && (
           <Stack gap="md" style={WRAP_ANYWHERE}>
-            <Paper bg="blue.0" p="sm">
-              <Text fw={600}>
-                #{rejecting.id} · {rejecting.vessel.name}
-              </Text>
-              <Text size="sm">{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
-            </Paper>
+            <DecisionSummary reservation={rejecting} />
+            <Text size="sm">Nakon odluke sustav će pokušati poslati obavijest e-poštom.</Text>
             <Textarea
               ref={reasonRef}
               label="Razlog odbijanja"
-              description="Termin će se osloboditi. Korisnik će primiti obavijest."
+              description="Termin će se osloboditi. Razlog će biti vidljiv korisniku."
               placeholder="Upišite razlog"
               value={reason}
               onChange={(event) => {
-                setReason(event.currentTarget.value)
+                const value = event.currentTarget.value
+                setReasons((current) => ({ ...current, [rejecting.id]: value }))
                 setReasonError(null)
               }}
               error={reasonError}
@@ -787,7 +759,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
                 )}
               </div>
             )}
-            <Flex gap="sm" direction={{ base: 'column', sm: 'row' }} justify="end">
+            <div className={styles.previewActions}>
               <Button
                 data-autofocus
                 variant="default"
@@ -804,7 +776,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               >
                 Odbij zahtjev
               </Button>
-            </Flex>
+            </div>
           </Stack>
         )}
       </Modal>

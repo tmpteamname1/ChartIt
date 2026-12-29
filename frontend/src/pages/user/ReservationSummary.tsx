@@ -1,11 +1,10 @@
 import { Button, Card, Divider, Group, Stack, Text, ThemeIcon, Title } from '@mantine/core'
-import { IconCalendarEvent, IconCheck, IconSailboat } from '@tabler/icons-react'
+import { IconCalendarEvent, IconClock, IconSailboat } from '@tabler/icons-react'
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import { type MyReservation, type Quote, type VesselService } from '../../api/reservations'
 import { formatDateRange, formatPrice } from '../../utils/format'
 import { rentalAmount, rentalDays } from '../../utils/quote'
-import { ReservationBadge } from '../../components/ReservationBadge'
 import styles from './ReservationRequestPage.module.css'
 
 export function PriceBreakdown({
@@ -59,18 +58,14 @@ export function Confirmation({ reservation }: { reservation: MyReservation }) {
   }, [])
   return (
     <Stack maw={520} mx="auto" py="xl" gap="lg" align="center">
-      <ThemeIcon size={64} radius="50%" variant="light" color="teal">
-        <IconCheck size={36} stroke={2.25} aria-hidden />
+      <ThemeIcon size={64} radius="50%" variant="light" color="blue">
+        <IconClock size={36} stroke={2.25} aria-hidden />
       </ThemeIcon>
       <Stack gap="xs" align="center" ta="center">
         <Title ref={title} tabIndex={-1}>
-          Zahtjev poslan
+          Čeka odluku tvrtke
         </Title>
-        <ReservationBadge status={reservation.status} showLabel />
-        <Text style={{ textWrap: 'balance' }}>
-          Zahtjev čeka odluku tvrtke. Rezervacija vrijedi tek nakon potvrde. Odluku ćete primiti
-          e-poštom.
-        </Text>
+        <Text>Zahtjev je poslan. Čeka se odgovor tvrtke.</Text>
       </Stack>
       <Card w="100%">
         <Stack gap="sm">
@@ -85,13 +80,28 @@ export function Confirmation({ reservation }: { reservation: MyReservation }) {
             <IconCalendarEvent className={styles.icon} aria-hidden />
             {formatDateRange(reservation.start_date, reservation.end_date)}
           </Group>
+          <Text>Luka preuzimanja: {reservation.pickup_port.name}</Text>
+          <Text>Broj putnika: {reservation.number_of_people}</Text>
+          <Text>
+            Usluge:{' '}
+            {reservation.services.map((service) => service.name).join(', ') ||
+              'Bez dodatnih usluga'}
+          </Text>
           <Divider />
           <Text className={styles.total} size="xl" fw={700} c="blue.9">
             Ukupno <span>{formatPrice(reservation.total_price)}</span>
           </Text>
         </Stack>
       </Card>
-      <Button component={Link} to="/moje-rezervacije" size="md" mih={44} className={styles.submit}>
+      <Button
+        component={Link}
+        to={`/moje-rezervacije/${reservation.id}`}
+        size="md"
+        className={styles.submit}
+      >
+        Otvori zahtjev #{reservation.id}
+      </Button>
+      <Button component={Link} to="/moje-rezervacije" variant="subtle">
         Moje rezervacije
       </Button>
     </Stack>

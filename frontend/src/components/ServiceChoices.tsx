@@ -39,7 +39,14 @@ export function ServiceChoices({
           aria-describedby={errorId}
           label={
             <>
-              <span>{service.name}</span>
+              <span>
+                {service.name}
+                {service.description && (
+                  <Text component="span" display="block" mt={4} size="xs" c="dimmed">
+                    {service.description}
+                  </Text>
+                )}
+              </span>
               {!(hideSelectedPrices && ids.includes(service.id)) && (
                 <span className={styles.price}>{formatPrice(service.price)}</span>
               )}

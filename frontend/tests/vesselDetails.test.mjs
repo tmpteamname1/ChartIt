@@ -14,6 +14,14 @@ import {
   day,
 } from './vesselBrowser.mjs'
 
+const handedOffOffer = {
+  vessel_name: vessel(5).name,
+  pickup_port: 1,
+  port_name: 'Split',
+  daily_price: '150.00',
+  services: [{ ...service, description: '' }],
+}
+
 const searchDetail = detail + '?from=search'
 const portTile = 'https://tile.openstreetmap.org/13/4470/2994.png'
 const mapStyles = /\/(?:PortMapView|leaflet)-[^/]+\.css$/
@@ -750,6 +758,7 @@ test('booking handoff saves and restores draft on back, and navigates when stora
     start_date: '2027-06-12',
     end_date: '2027-06-13',
     services: [1],
+    offer: handedOffOffer,
   })
   await p.goBack()
   await p.waitForURL(origin + detail)
@@ -763,6 +772,7 @@ test('booking handoff saves and restores draft on back, and navigates when stora
       start_date: '2027-06-12',
       end_date: '2027-06-13',
       services: [1],
+      offer: handedOffOffer,
     },
   )
   await p.goForward()
@@ -773,6 +783,7 @@ test('booking handoff saves and restores draft on back, and navigates when stora
       start_date: '2027-06-12',
       end_date: '2027-06-13',
       services: [1],
+      offer: handedOffOffer,
     },
   )
 
@@ -916,6 +927,7 @@ test('failed service lookup protects saved services on Back until retried or cle
       start_date: '2027-06-12',
       end_date: '2027-06-13',
       services: [1],
+      offer: handedOffOffer,
     },
   )
 
@@ -932,6 +944,7 @@ test('failed service lookup protects saved services on Back until retried or cle
       start_date: '2027-06-12',
       end_date: '2027-06-13',
       services: [1],
+      offer: handedOffOffer,
     },
   )
 

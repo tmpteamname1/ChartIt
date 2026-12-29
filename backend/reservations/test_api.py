@@ -71,6 +71,16 @@ class CustomerApiTests(TestCase):
             'end_date': (start + timedelta(days=7)).isoformat(),
             'number_of_people': 4,
             'services': [self.service.id],
+            'expected_customer_id': self.customer.pk,
+            'expected_offer': {
+                'vessel_name': 'Burin',
+                'pickup_port': self.vessel.home_port_id,
+                'port_name': 'Split',
+                'daily_price': '100.00',
+                'services': [
+                    {'id': self.service.id, 'name': 'Skiper', 'description': '', 'price': '50.00'}
+                ],
+            },
             'expected_total': '750.00',  # 7 x 100 + 50
         }
         data.update(overrides)
@@ -97,6 +107,24 @@ class CustomerApiTests(TestCase):
         self.assertEqual(body['services'][0]['price_at_booking'], '50.00')
         self.assertEqual(Reservation.objects.get(pk=body['id']).customer, self.customer)
 
+    def test_request_requires_the_account_that_reviewed_it(self):
+        self.client.force_login(self.other_customer)
+        data = self.payload()
+        del data['expected_customer_id']
+        missing = self.client.post(
+            '/api/reservation-requests/', data, content_type='application/json'
+        )
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn('expected_customer_id', missing.json()['errors'])
+        stale = self.post_request()
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()['code'], 'account_changed')
+        self.assertFalse(Reservation.objects.exists())
+        self.assertFalse(SelectedService.objects.exists())
+        fresh = self.post_request(expected_customer_id=self.other_customer.pk)
+        self.assertEqual(fresh.status_code, 201)
+        self.assertEqual(Reservation.objects.get().customer, self.other_customer)
+
     def test_changed_total_returns_price_changed_and_saves_nothing(self):
         self.client.force_login(self.customer)
         response = self.post_request(expected_total='700.00')
@@ -105,11 +133,53 @@ class CustomerApiTests(TestCase):
         self.assertEqual(response.json()['new_total'], '750.00')
         self.assertEqual(Reservation.objects.count(), 0)
 
+    def test_changed_offer_is_rejected_even_at_same_total(self):
+        self.client.force_login(self.customer)
+        other = Port.objects.create(name='Pula', latitude='44.86', longitude='13.84')
+        for change in [{'home_port': other}, {'name': 'Maestral'}, {'daily_price': '101.00'}]:
+            with self.subTest(change=change):
+                Vessel.objects.filter(pk=self.vessel.pk).update(**change)
+                if 'daily_price' in change:
+                    Service.objects.filter(pk=self.service.pk).update(price='43.00')
+                response = self.post_request()
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json()['code'], 'offer_changed')
+                self.vessel.save()
+                self.service.save()
+        for change in [{'name': 'Ručnici'}, {'description': 'Druga usluga'}]:
+            Service.objects.filter(pk=self.service.pk).update(**change)
+            self.assertEqual(self.post_request().json()['code'], 'offer_changed')
+            self.service.save()
+        self.assertFalse(Reservation.objects.exists())
+        self.assertFalse(SelectedService.objects.exists())
+        self.assertEqual(self.post_request(expected_offer=None).status_code, 400)
+
+    def test_renamed_catalogue_does_not_change_history(self):
+        self.client.force_login(self.customer)
+        booking = self.post_request().json()
+        Vessel.objects.filter(pk=self.vessel.pk).update(name='Novo ime')
+        Port.objects.filter(pk=self.vessel.home_port_id).update(name='Druga luka')
+        Service.objects.filter(pk=self.service.pk).update(name='Novo', price='99.00')
+        saved = self.client.get(f'/api/my-reservations/{booking["id"]}/').json()
+        self.assertEqual(saved['vessel']['name'], 'Burin')
+        self.assertEqual(saved['vessel']['current_name'], 'Novo ime')
+        self.assertEqual(saved['pickup_port'], booking['pickup_port'])
+        self.assertEqual(saved['services'], booking['services'])
+        self.assertEqual(saved['total_price'], booking['total_price'])
+
+    def test_today_precedes_next_and_past(self):
+        past = self.reserve(self.customer, -8, status=Status.COMPLETED)
+        future = self.reserve(self.customer, 8)
+        now = self.reserve(self.customer, -1, status=Status.CONFIRMED)
+        self.client.force_login(self.customer)
+        data = self.client.get('/api/my-reservations/').json()
+        self.assertEqual([r['id'] for r in data['results']], [now.pk, future.pk, past.pk])
+
     def test_taken_period_returns_period_unavailable(self):
         self.client.force_login(self.customer)
         self.assertEqual(self.post_request().status_code, 201)
         self.client.force_login(self.other_customer)
-        response = self.post_request()
+        response = self.post_request(expected_customer_id=self.other_customer.pk)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'period_unavailable')
 
@@ -141,14 +211,14 @@ class CustomerApiTests(TestCase):
 
     # --- GET /api/my-reservations/ ---
 
-    def test_list_shows_only_own_reservations_newest_first(self):
+    def test_list_shows_only_own_reservations_next_first(self):
         first = self.reserve(self.customer, 10)
         second = self.reserve(self.customer, 20)
         self.reserve(self.other_customer, 40)
         self.client.force_login(self.customer)
         body = self.client.get('/api/my-reservations/').json()
         self.assertEqual(body['count'], 2)
-        self.assertEqual([r['id'] for r in body['results']], [second.id, first.id])
+        self.assertEqual([r['id'] for r in body['results']], [first.id, second.id])
 
     def test_status_filter(self):
         self.reserve(self.customer, 10)
@@ -223,7 +293,7 @@ class CustomerApiTests(TestCase):
         self.client.force_login(self.customer)
         response = self.client.post(
             f'/api/my-reservations/{reservation.id}/cancel/',
-            {'reason': 'Promjena plana'},
+            {'reason': 'Promjena plana', 'expected_status': 'REQUESTED'},
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 200)
@@ -232,15 +302,42 @@ class CustomerApiTests(TestCase):
         self.assertEqual(body['status_note'], 'Promjena plana')
         self.assertFalse(body['can_cancel'])
 
+    def test_withdrawal_cannot_cancel_a_confirmed_reservation(self):
+        reservation = self.reserve(self.customer, 10, status=Status.CONFIRMED)
+        self.client.force_login(self.customer)
+        url = f'/api/my-reservations/{reservation.id}/cancel/'
+        for payload in [{}, {'expected_status': 'CANCELLED'}]:
+            self.assertEqual(
+                self.client.post(url, payload, content_type='application/json').status_code, 400
+            )
+        response = self.client.post(
+            url, {'expected_status': 'REQUESTED'}, content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['current_status'], 'CONFIRMED')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.CONFIRMED)
+        self.assertFalse(reservation.withdrawn)
+        response = self.client.post(
+            url, {'expected_status': 'CONFIRMED'}, content_type='application/json'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'CANCELLED')
+        self.assertFalse(response.json()['withdrawn'])
+
     def test_cancel_on_start_day_is_rejected_with_message(self):
         reservation = self.reserve(self.customer, 0, nights=1)
         self.client.force_login(self.customer)
-        response = self.client.post(f'/api/my-reservations/{reservation.id}/cancel/')
+        response = self.client.post(
+            f'/api/my-reservations/{reservation.id}/cancel/',
+            {'expected_status': 'REQUESTED'},
+            content_type='application/json',
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'invalid_status_transition')
         self.assertEqual(
             response.json()['detail'],
-            'Najam je već počeo. Za otkazivanje se obratite tvrtki.',
+            'Počelo je ugovoreno razdoblje. Za otkaz se obratite tvrtki.',
         )
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.REQUESTED)

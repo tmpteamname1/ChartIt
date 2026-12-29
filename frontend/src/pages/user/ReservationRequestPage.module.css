@@ -5,7 +5,9 @@
   min-width: 0;
   --mantine-color-error: var(--mantine-color-red-9);
 }
+.layout,
 .columns {
+  align-items: start;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--mantine-spacing-md);
@@ -96,4 +98,57 @@
 .remove span {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.mobileTotal {
+  text-align: center;
+  font-weight: 700;
+  padding: var(--mantine-spacing-sm);
+  background: var(--mantine-color-blue-0);
+  color: var(--mantine-color-blue-9);
+  border: 1px solid var(--mantine-color-blue-3);
+  border-radius: var(--mantine-radius-sm);
+}
+@media (width < 48em) {
+  /* Keep the total next to the choices even when the upper estimate scrolls
+     behind the header. Long itemized lists follow the total on phones. */
+  .summary :global(.mantine-Divider-root) {
+    order: 1;
+  }
+  .summary .breakdown {
+    order: 2;
+  }
+  .serviceList {
+    max-height: max(10rem, 50svh);
+    overflow-y: auto;
+    padding: 4px;
+    margin: -4px;
+  }
+}
+.extras input {
+  scroll-margin-block: 9rem;
+}
+
+@media (min-width: 75em) {
+  .layout {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  }
+  .columns {
+    display: contents;
+  }
+  .review {
+    position: sticky;
+    top: 76px;
+  }
+  .summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mantine-spacing-md);
+  }
+}
+.submit {
+  height: auto;
+  padding-block: var(--mantine-spacing-xs);
+}
+.submit span {
+  white-space: normal;
 }

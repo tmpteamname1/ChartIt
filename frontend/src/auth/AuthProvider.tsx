@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
+import { clearRequestDrafts } from '../utils/reservationDraft'
 import { setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
 
@@ -17,6 +18,7 @@ const userData = { predicate: (query: Query) => query.queryKey[0] !== ME_KEY[0] 
 
 // Data of the previous user must not stay in the cache for the next one.
 function resetSession(queryClient: QueryClient) {
+  clearRequestDrafts()
   queryClient.removeQueries(userData)
   queryClient.setQueryData(ME_KEY, null)
 }
@@ -29,7 +31,10 @@ function resetSession(queryClient: QueryClient) {
 async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
   const user = await getCurrentUser(signal)
   const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
-  if (previous && previous.id !== user?.id) void queryClient.resetQueries(userData)
+  if (previous && previous.id !== user?.id) {
+    clearRequestDrafts()
+    void queryClient.resetQueries(userData)
+  }
   return user
 }
 

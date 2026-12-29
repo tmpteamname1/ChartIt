@@ -57,11 +57,12 @@ export interface MyReservation extends BusyPeriod {
   created_at: string
   picked_up_at: string | null
   returned_at: string | null
-  vessel: NamedRef
+  vessel: NamedRef & { current_name?: string }
   pickup_port: NamedRef
   company: Pick<Company, 'id' | 'name' | 'email' | 'phone'>
   services: BookedService[]
   can_cancel: boolean
+  withdrawn: boolean
 }
 
 type PersonName = Pick<CustomerLookup, 'first_name' | 'last_name'>
@@ -89,17 +90,28 @@ export interface ScheduleEvent {
   }
 }
 
+export interface ExpectedOffer {
+  vessel_name: string
+  pickup_port: number
+  port_name: string
+  daily_price: string
+  services: VesselService[]
+}
+
 interface ReservationCreate extends BusyPeriod {
+  expected_offer: ExpectedOffer
+  expected_total: string
   vessel: number
   number_of_people: number
   services: number[]
 }
 
 export interface ReservationRequestCreate extends ReservationCreate {
-  expected_total: string
+  expected_customer_id: number
 }
 
 export interface CompanyReservationCreate extends ReservationCreate {
+  expected_customer_id: number
   customer_email: string
 }
 
@@ -108,6 +120,7 @@ export interface MyReservationFilters {
 }
 
 export interface CompanyReservationFilters extends MyReservationFilters {
+  search?: string
   vessel?: number
   start_date_from?: string
   start_date_to?: string
@@ -135,6 +148,8 @@ export const reservationKeys = {
   myDetail: (id: number) => [...reservationKeys.my(), 'detail', id] as const,
   myCancel: (id: number) => [...reservationKeys.my(), 'cancel', id] as const,
   company: () => [...reservationKeys.all, 'company'] as const,
+  pendingCount: (userId: number | undefined) =>
+    [...reservationKeys.company(), 'pending-count', userId] as const,
   companyLists: (filters: CompanyReservationFilters = {}) =>
     [...reservationKeys.company(), 'list', filters] as const,
   companyList: (filters: CompanyReservationFilters = {}, page = 1) =>
@@ -203,11 +218,15 @@ export function getMyReservation(id: number, signal?: AbortSignal) {
   return apiGet<MyReservation>(`/api/my-reservations/${id}/`, signal)
 }
 
-export function cancelMyReservation(id: number, reason = '') {
-  return apiPost<MyReservation>(`/api/my-reservations/${id}/cancel/`, { reason })
+export function cancelMyReservation(id: number, expected_status: ReservationStatus, reason = '') {
+  return apiPost<MyReservation>(`/api/my-reservations/${id}/cancel/`, { reason, expected_status })
 }
 
 const companyReservations = '/api/company/reservations/'
+
+export function getPendingRequestCount(signal?: AbortSignal) {
+  return apiGet<{ count: number }>(companyReservations + 'pending-count/', signal)
+}
 
 export function getCompanyReservations(
   filters: CompanyReservationFilters = {},
@@ -236,8 +255,15 @@ export function rejectReservation(id: number, reason: string) {
   return apiPost<CompanyReservation>(`${companyReservations}${id}/reject/`, { reason })
 }
 
-export function cancelCompanyReservation(id: number, reason = '') {
-  return apiPost<CompanyReservation>(`${companyReservations}${id}/cancel/`, { reason })
+export function cancelCompanyReservation(
+  id: number,
+  expected_status: ReservationStatus,
+  reason = '',
+) {
+  return apiPost<CompanyReservation>(`${companyReservations}${id}/cancel/`, {
+    reason,
+    expected_status,
+  })
 }
 
 export function createCompanyReservation(data: CompanyReservationCreate) {

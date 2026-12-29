@@ -238,7 +238,7 @@ class TransitionTests(SimpleTestCase):
         self.assertEqual(reservation.status, Status.CANCELLED)
 
         on_start_day = make_reservation(Status.CONFIRMED)
-        with self.assertRaisesMessage(InvalidStatusTransition, 'Najam je već počeo'):
+        with self.assertRaisesMessage(InvalidStatusTransition, 'Počelo je ugovoreno razdoblje'):
             domain.cancel_by_customer(on_start_day, date(2027, 7, 10))
         self.assertEqual(on_start_day.status, Status.CONFIRMED)
 

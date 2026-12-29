@@ -15,8 +15,13 @@ class PeriodUnavailable(DomainError):
 class InvalidStatusTransition(DomainError):
     """The action is not allowed in the reservation's current state; nothing is changed."""
 
-    def __init__(self, detail):
-        super().__init__(detail, 'invalid_status_transition')
+    def __init__(self, detail, **extra):
+        super().__init__(detail, 'invalid_status_transition', **extra)
+
+
+class OfferChanged(DomainError):
+    def __init__(self):
+        super().__init__('Ponuda se promijenila. Provjerite nove uvjete.', 'offer_changed')
 
 
 class PriceChanged(DomainError):
