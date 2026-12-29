@@ -4,6 +4,8 @@ from rest_framework import exceptions
 from accounts.models import User
 from config.api import DomainError
 from fleet.models import Vessel
+from reservations.domain import ACTIVE_STATUSES
+from reservations.models import Reservation
 from reservations.services import default_service
 
 from .models import Company
@@ -12,11 +14,15 @@ DEACTIVATION_REASON = 'Tvrtka više ne prima rezervacije.'
 UNKNOWN_EMAIL_ERROR = 'Nema korisnika s tom adresom e-pošte.'
 OTHER_COMPANY_ERROR = 'Korisnik već pripada drugoj tvrtki.'
 ADMIN_OWNER_ERROR = 'Administrator ne može biti vlasnik tvrtke.'
+ACTIVE_RESERVATIONS_ERROR = (
+    'Korisnik ima aktivne rezervacije ili zahtjeve na čekanju i ne može postati vlasnik.'
+)
 
 
 def _locked_company(company_id):
-    # Serializes owner changes, activation and deactivation of one company.
-    return Company.objects.select_for_update(no_key=True).get(pk=company_id)
+    # Serializes owner changes, activation and deactivation of one company. A full FOR UPDATE
+    # also holds back new rows that point to the company, such as a vessel added meanwhile.
+    return Company.objects.select_for_update().get(pk=company_id)
 
 
 @transaction.atomic
@@ -30,19 +36,23 @@ def assign_owner(company_id, email, replace):
     if user.company_id not in (None, company.pk):
         raise exceptions.ValidationError({'email': [OTHER_COMPANY_ERROR]})
 
-    previous = list(
-        User.objects.select_for_update()
-        .filter(company=company, role=User.Role.VLASNIK)
-        .exclude(pk=user.pk)
-    )
-    if not replace and any(owner.is_active for owner in previous):
+    # An owner can't see or cancel their own reservations (only KORISNIK can).
+    if (
+        user.role != User.Role.VLASNIK
+        and Reservation.objects.filter(customer=user, status__in=ACTIVE_STATUSES).exists()
+    ):
+        raise exceptions.ValidationError({'email': [ACTIVE_RESERVATIONS_ERROR]})
+
+    owners = list(User.objects.select_for_update().filter(company=company, role=User.Role.VLASNIK))
+    if not replace and any(owner.is_active for owner in owners):
         raise DomainError('Tvrtka već ima vlasnika.', 'owner_exists', status_code=409)
 
     # The old owner first: the database allows only one active owner at any moment.
-    for owner in previous:
+    for owner in (owner for owner in owners if owner.pk != user.pk):
         owner.role = User.Role.KORISNIK
         owner.company = None
         owner.save(update_fields=['role', 'company'])
+
     user.role = User.Role.VLASNIK
     user.company = company
     user.save(update_fields=['role', 'company'])

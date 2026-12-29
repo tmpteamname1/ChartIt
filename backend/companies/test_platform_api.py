@@ -1,15 +1,21 @@
 from datetime import timedelta
+from threading import Event, Thread
+from unittest.mock import patch
 
 from django.core import mail
-from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.db import IntegrityError, connection, transaction
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
+from rest_framework import exceptions
 
 from accounts.models import User
 from fleet.models import Category, Port, Vessel
+from reservations.domain import RentalPeriod
 from reservations.models import Reservation
+from reservations.services import ReservationService, default_service
 
 from .models import Company
+from .services import deactivate_company
 
 URL = '/api/platform/companies/'
 JSON = 'application/json'
@@ -195,3 +201,103 @@ class PlatformCompanyApiTests(TestCase):
         response = self.post(f'{self.detail}activate/')
         self.assertTrue(response.json()['is_active'])
         self.assertEqual(self.client.get('/api/vessels/').json()['count'], 1)
+
+    def test_assigning_current_owner_again_needs_replace(self):
+        response = self.assign(self.owner.email)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'owner_exists')
+
+        self.assertEqual(self.assign(self.owner.email, replace=True).status_code, 200)
+        self.owner.refresh_from_db()
+        self.assertEqual((self.owner.role, self.owner.company), (User.Role.VLASNIK, self.company))
+
+    def test_customer_with_active_reservations_cannot_become_owner(self):
+        requested, confirmed = self.make_reservations()
+        for active in (requested, confirmed):
+            with self.subTest(status=active.status):
+                Reservation.objects.update(status='CANCELLED')
+                Reservation.objects.filter(pk=active.pk).update(status=active.status)
+
+                response = self.assign(self.customer.email, replace=True)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('email', response.json()['errors'])
+                self.customer.refresh_from_db()
+                self.owner.refresh_from_db()
+                self.assertEqual(self.customer.role, User.Role.KORISNIK)
+                self.assertEqual(self.owner.role, User.Role.VLASNIK)
+
+
+class DeactivationConcurrencyTests(TransactionTestCase):
+    """Two database connections: a vessel added and booked while the company is deactivated."""
+
+    def test_no_request_stays_pending(self):
+        company = Company.objects.create(
+            name='Adria',
+            oib='69435151530',
+            address='Riva 1',
+            email='t@example.com',
+            phone='021123456',
+        )
+        admin = make_user('admin', User.Role.ADMINISTRATOR)
+        customer = make_user('ana')
+        category = Category.objects.create(name='Jedrilica')
+        port = Port.objects.create(name='Split', latitude='43.5', longitude='16.4')
+        start = timezone.localdate() + timedelta(days=10)
+        paused, resume = Event(), Event()
+        errors = []
+        reject = ReservationService.reject_pending_for_company
+
+        def reject_then_wait(*args):
+            count = reject(*args)
+            paused.set()  # requests are rejected, the deactivation is not committed yet
+            resume.wait(10)
+            return count
+
+        def run(work):
+            try:
+                work()
+            except Exception as exc:  # noqa: BLE001 - reported by the main thread
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        def add_and_book():
+            vessel = Vessel.objects.create(
+                company=company,
+                category=category,
+                home_port=port,
+                name='Novo',
+                length_m='12.00',
+                max_people=6,
+                cabins=3,
+                year_built=2015,
+                daily_price='100.00',
+            )
+            try:
+                default_service().create_request(
+                    customer=customer,
+                    vessel_id=vessel.pk,
+                    period=RentalPeriod(start, start + timedelta(days=2)),
+                    number_of_people=2,
+                    service_ids=[],
+                    expected_total='200.00',
+                )
+            except exceptions.ValidationError:
+                pass  # refused because the company is already inactive
+
+        with patch.object(ReservationService, 'reject_pending_for_company', reject_then_wait):
+            deactivation = Thread(target=run, args=(lambda: deactivate_company(admin, company.pk),))
+            booking = Thread(target=run, args=(add_and_book,))
+            deactivation.start()
+            self.assertTrue(paused.wait(10))
+            booking.start()
+            booking.join(2)  # with the fix it is still waiting for the company row
+            resume.set()
+            deactivation.join(10)
+            booking.join(10)
+
+        self.assertEqual(errors, [])
+        company.refresh_from_db()
+        self.assertFalse(company.is_active)
+        self.assertFalse(Reservation.objects.filter(status='REQUESTED').exists())
