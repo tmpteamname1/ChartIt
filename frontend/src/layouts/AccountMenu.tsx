@@ -38,7 +38,11 @@ function AccountMenu({ onOpen }: { onOpen?: () => void }) {
   if (!user) {
     // Do not show an active link to the login page while already on it (#165).
     if (onLoginPage) return null
-    const from = location.pathname !== '/' ? `${location.pathname}${location.search}` : undefined
+    // Keep search dates for the results link but resume the edited selection after OAuth.
+    const params = new URLSearchParams(location.search)
+    if (/^\/plovila\/\d+\/?$/.test(location.pathname)) params.set('resume', '1')
+    const from =
+      location.pathname !== '/' ? location.pathname + (params.size ? '?' + params : '') : undefined
     return (
       <Button
         component={Link}
@@ -98,7 +102,7 @@ function AccountMenu({ onOpen }: { onOpen?: () => void }) {
           disabled={pending}
           aria-busy={pending}
           aria-expanded={opened}
-          aria-haspopup="true"
+          aria-haspopup="dialog"
           onClick={() => {
             const next = !opened
             setOpened(next)

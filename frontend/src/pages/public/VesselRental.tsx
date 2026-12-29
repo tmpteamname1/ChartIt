@@ -137,10 +137,10 @@ export function VesselRental({
       }
     }
     const urlPeriod = searchPeriod(params, today)
-    if (urlPeriod.start_date) {
-      return { period: urlPeriod, services: [] as number[] }
-    }
-    const saved = readPublicSelection(vesselId, today)
+    const saved =
+      params.get('resume') === '1' || (!params.has('from') && !urlPeriod.start_date)
+        ? readPublicSelection(vesselId, today)
+        : null
     if (saved) {
       return {
         period: { start_date: saved.start_date, end_date: saved.end_date },
@@ -163,7 +163,8 @@ export function VesselRental({
     onServicesChange?.(ids)
   }, [onServicesChange, ids])
 
-  const busyUntil = extendedLimit(today, period)
+  // Keep the incoming date range editable even while replacing the pickup date.
+  const busyUntil = extendedLimit(today, initialDraft.period)
   const untilParam = busyUntil > lastReturn(today) ? busyUntil : undefined
 
   const busy = useQuery({
@@ -212,14 +213,8 @@ export function VesselRental({
     stalePrices || (available && cents(dailyPrice) !== cents(quote.data.daily_price)),
     initialDraft.snapshot,
   )
-  // Save even an unedited period from search once its first price is displayed.
+  // The header login can be used before the first quote arrives.
   useEffect(() => {
-    if (
-      snapshot === initialDraft.snapshot &&
-      period === initialDraft.period &&
-      ids === initialDraft.services
-    )
-      return
     if ((window.history.state?.key ?? 'default') !== key) return
     saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids }, snapshot)
     savePublicSelection({
@@ -229,7 +224,7 @@ export function VesselRental({
       end_date: period.end_date,
       services: ids,
     })
-  }, [period, ids, initialDraft, vesselId, vesselName, key, snapshot])
+  }, [period, ids, vesselId, vesselName, key, snapshot])
 
   const refreshServices = services.refetch
 

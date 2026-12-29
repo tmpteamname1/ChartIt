@@ -2,8 +2,8 @@ from functools import lru_cache
 
 from django import forms
 from django.db import connection
-from django.db.models import Exists, F, Func, OuterRef, Q, Value
-from django.db.models.functions import Collate, Lower
+from django.db.models import Exists, Func, OuterRef, Value
+from django.db.models.functions import Collate, Lower, Replace
 from django_filters import rest_framework as filters
 from rest_framework import filters as drf_filters
 
@@ -14,6 +14,9 @@ from .models import Unavailability, Vessel
 
 _DIACRITIC_FROM = 'čćđšžàáâãäåèéêëìíîïòóôõöùúûüý'
 _DIACRITIC_TO = 'ccdszaaaaaaeeeeiiiiooooouuuuy'
+# In a database with LC_CTYPE=C, lower() only handles ASCII.
+_DIACRITIC_FROM += _DIACRITIC_FROM.upper()
+_DIACRITIC_TO *= 2
 _DIACRITIC_TRANS = str.maketrans(_DIACRITIC_FROM, _DIACRITIC_TO)
 _CROATIAN_COLLATIONS = ('hr-HR-x-icu', 'hr-x-icu', 'hr_HR.utf8')
 
@@ -35,7 +38,7 @@ def _croatian_collation():
 
 
 def _normalize_search_text(value: str) -> str:
-    return value.casefold().translate(_DIACRITIC_TRANS)
+    return value.lower().translate(_DIACRITIC_TRANS)
 
 
 def _fold_expression(field_name: str):
@@ -119,44 +122,17 @@ class DiacriticInsensitiveSearchFilter(drf_filters.SearchFilter):
     """SearchFilter that matches Croatian diacritics with plain ASCII letters."""
 
     def filter_queryset(self, request, queryset, view):
-        search_fields = self.get_search_fields(view, request)
-        search_terms = self.get_search_terms(request)
-        if not search_fields or not search_terms:
+        terms = self.get_search_terms(request)
+        if not terms:
             return queryset
 
-        if connection.vendor != 'postgresql':
-            return super().filter_queryset(request, queryset, view)
-
-        annotations = {}
-        folded_fields = []
-        compact_fields = []
-        for index, field_name in enumerate(search_fields):
-            # Support only plain fields for diacritic folding; fall back otherwise.
-            if field_name[:1] in ('^', '=', '@', '$'):
-                return super().filter_queryset(request, queryset, view)
-            alias = f'_search_fold_{index}'
-            folded = _fold_expression(field_name)
-            annotations[alias] = folded
-            folded_fields.append(alias)
-            compact_alias = f'_search_compact_{index}'
-            annotations[compact_alias] = Func(folded, Value(' '), Value(''), function='replace')
-            compact_fields.append(compact_alias)
-
-        queryset = queryset.annotate(**annotations)
-        raw_query = request.query_params.get(self.search_param, '')
-        compact_term = _normalize_search_text(raw_query).replace(' ', '')
-        if len(search_terms) > 1 and all(len(t) == 1 for t in search_terms) and compact_term:
-            compact_query = Q()
-            for alias in compact_fields:
-                compact_query |= Q(**{f'{alias}__contains': compact_term})
-            return queryset.filter(compact_query)
-
-        for term in search_terms:
-            normalized = _normalize_search_text(term)
-            term_query = Q()
-            for alias in folded_fields:
-                term_query |= Q(**{f'{alias}__contains': normalized})
-            queryset = queryset.filter(term_query)
+        name = _fold_expression('name')
+        if len(terms) > 1 and all(len(term) == 1 for term in terms):
+            name = Replace(name, Value(' '), Value(''))
+            terms = [''.join(terms)]
+        queryset = queryset.alias(folded_name=name)
+        for term in terms:
+            queryset = queryset.filter(folded_name__contains=_normalize_search_text(term))
         return queryset
 
 
@@ -174,20 +150,11 @@ class StableOrderingFilter(drf_filters.OrderingFilter):
         if not ordering:
             return queryset
 
-        if any(field in ('name', '-name') for field in ordering):
+        if 'name' in ordering or '-name' in ordering:
             collation = _croatian_collation()
-            expressions = []
-            for field in ordering:
-                if field == 'name':
-                    expr = Collate('name', collation) if collation else Lower('name')
-                    expressions.append(expr.asc())
-                elif field == '-name':
-                    expr = Collate('name', collation) if collation else Lower('name')
-                    expressions.append(expr.desc())
-                elif field.startswith('-'):
-                    expressions.append(F(field[1:]).desc())
-                else:
-                    expressions.append(F(field).asc())
-            return queryset.order_by(*expressions)
-
+            name = Collate('name', collation) if collation else Lower('name')
+            ordering = [
+                name.asc() if field == 'name' else name.desc() if field == '-name' else field
+                for field in ordering
+            ]
         return queryset.order_by(*ordering)

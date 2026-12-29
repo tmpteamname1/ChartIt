@@ -1421,3 +1421,21 @@ test('PR 4: fully booked month offers first free pickup jump (#145)', async (t) 
     () => document.querySelector('select[aria-label="Odaberi mjesec"]')?.value === '2027-07',
   )
 })
+
+test('the same vessel via the fleet retains edits and two back links lead to the original search', async (t) => {
+  const p = await setup(t)
+  const search = dates + '&people=2'
+  await p.goto(detail + search + '&from=search')
+  await day(p, 14).click()
+  await day(p, 15).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await p.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await p.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  assert.ok(await p.getByRole('checkbox').isChecked())
+  assert.ok((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-14')))
+  await p.getByRole('link', { name: 'Natrag na tvrtku' }).click()
+  await p.getByRole('link', { name: 'Natrag na rezultate' }).click()
+  await p.waitForURL(origin + '/' + search)
+})

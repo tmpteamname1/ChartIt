@@ -946,6 +946,9 @@ class VesselListApiTests(VesselApiTestCase):
 
         self.assertEqual(self.names(search='zupa'), ['Župa'])
         self.assertEqual(self.names(search='ciovo'), ['Čiovo'])
+        self.assertEqual(self.names(search='ČIOVO'), ['Čiovo'])
+        self.assertEqual(self.names(search='c i o v o'), ['Čiovo'])
+        self.assertEqual(self.names(search='žup'), ['Župa'])
 
     def test_ordering_by_name_uses_croatian_collation(self):
         for name in ('Zaton', 'Čiovo', 'Dobra', 'Crikvenica', 'Šibenka', 'Split', 'Trogir'):
@@ -2304,8 +2307,22 @@ class PublicBusyPeriodsApiTests(VesselApiTestCase):
         self.assertEqual(response.json(), [self.period(0, 2), self.period(450, 455)])
 
     def test_invalid_until_param_returns_400(self):
-        response = self.client.get(self.url, {'until': 'not-a-date'})
-        self.assertEqual(response.status_code, 400)
+        for invalid in ('not-a-date', '20300101', '2030-W01-1', ''):
+            with self.subTest(until=invalid):
+                response = self.client.get(self.url, {'until': invalid})
+                self.assertEqual(response.status_code, 400)
+
+    def test_until_cannot_shorten_or_exceed_the_supported_window(self):
+        self.block(364, 365)
+        self.block(1824, 1825)
+        self.block(1826, 1827)
+        for days, expected in (
+            (10, [self.period(364, 365)]),
+            (1900, [self.period(364, 365), self.period(1824, 1825)]),
+        ):
+            with self.subTest(days=days):
+                response = self.client.get(self.url, {'until': self.day(days).isoformat()})
+                self.assertEqual(response.json(), expected)
 
     def test_running_period_keeps_its_start(self):
         self.reserve(-3, 4)

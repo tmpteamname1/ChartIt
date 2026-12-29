@@ -196,7 +196,8 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
     clearReservationDraft(id)
   }, [id])
 
-  const busyUntil = extendedLimit(today, period)
+  // Keep the incoming date range editable even while replacing the pickup date.
+  const busyUntil = extendedLimit(today, draft ?? { start_date: '', end_date: '' })
   const untilParam = busyUntil > lastReturn(today) ? busyUntil : undefined
 
   const busy = useQuery({

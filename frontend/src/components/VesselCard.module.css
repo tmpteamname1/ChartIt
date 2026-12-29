@@ -85,13 +85,30 @@
   flex-shrink: 0;
 }
 
-.priceBlock {
-  margin-top: auto;
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: start;
+  gap: var(--mantine-spacing-sm);
 }
 
-.price {
-  border-top: 1px solid var(--mantine-color-default-border);
-  padding-top: var(--mantine-spacing-xs);
+.priceBlock {
+  max-width: 10rem;
+  text-align: right;
+}
+
+@media (max-width: 30em) {
+  .summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .priceBlock {
+    max-width: none;
+    text-align: left;
+  }
+}
+
+.arrow {
+  vertical-align: middle;
   color: var(--mantine-color-blue-7);
 }
 

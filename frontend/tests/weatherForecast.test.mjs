@@ -31,6 +31,7 @@ test('seven days by default, then selected dates including return and missing da
   await page.waitForFunction(
     () => document.querySelector('ul[aria-label="Prognoza po danima"]').scrollLeft > 50,
   )
+  await block.getByText(/^2(?:–\d+)? od 7 dana$/).waitFor()
   assert(await button(block, 'Prethodni dan').isEnabled())
 
   await day(page, 12).click()

@@ -4,7 +4,12 @@ from django.db import transaction
 from django.db.models import Count, Max, ProtectedError
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser
@@ -205,10 +210,13 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
                 name='until',
                 type=str,
                 required=False,
-                description='Opcionalna gornja granica zauzetih razdoblja (GGGG-MM-DD).',
+                description='Produljuje zadani raspon od 365 dana do najviše 1825 dana (GGGG-MM-DD).',
             )
         ],
-        responses={200: BusyPeriodSerializer(many=True)},
+        responses={
+            200: BusyPeriodSerializer(many=True),
+            400: OpenApiResponse(description='Neispravan datum.'),
+        },
     )
     @action(
         detail=True,
@@ -221,9 +229,11 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         vessel = self.get_object()
         until = None
         raw_until = request.query_params.get('until')
-        if raw_until:
+        if raw_until is not None:
             try:
                 until = date.fromisoformat(raw_until)
+                if until.isoformat() != raw_until:
+                    raise ValueError
             except ValueError as exc:
                 raise exceptions.ValidationError(
                     {'until': ['Neispravan format datuma. Očekuje se GGGG-MM-DD.']}

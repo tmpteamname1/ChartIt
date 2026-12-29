@@ -1176,7 +1176,10 @@ test('PR 4: paginated companies load all pages and unavailable company shows ale
 test('PR 4: card shows whole-stay estimate when dates are active (#036)', async (t) => {
   const p = await setup(t)
   await p.goto('/?start_date=2027-06-12&end_date=2027-06-15')
+  await p.setViewportSize({ width: 1366, height: 850 })
   await card(p, 5).waitFor()
+  const price = await p.getByText('/ dan', { exact: true }).first().boundingBox()
+  assert.ok(price.y + price.height <= 850)
   await p
     .getByText(/3 dana bez dodataka: 450,00/)
     .first()
@@ -1220,4 +1223,17 @@ test('PR 4: Escape inside mobile filter date picker closes only the calendar (#0
   await p.keyboard.press('Escape')
   await p.getByRole('dialog', { name: 'Termin od', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await dialog.isVisible(), true)
+})
+
+test('desktop has one reset action for an empty search and can collapse active secondary filters', async (t) => {
+  const p = await setup(t, { [api]: (send) => send(list()) })
+  await p.goto('/?search=Jugo')
+  await p.getByText('Promijenite datume ili uklonite neki filtar.').waitFor()
+  assert.equal(await button(p, 'Ukloni filtre').count(), 1)
+  await button(p, 'Manje filtara').click()
+  await button(p, 'Više filtara').click()
+  await button(p, 'Ukloni filtre').click()
+  await p.waitForURL(origin + '/')
+  await p.getByRole('heading', { name: 'Trenutačno nema plovila' }).waitFor()
+  assert.equal(await button(p, 'Ukloni filtre').count(), 0)
 })

@@ -1,3 +1,4 @@
+import { phoneHref } from '../../utils/phone'
 import {
   Anchor,
   Button,
@@ -20,8 +21,7 @@ import {
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Link, Navigate, useLocation, useSearchParams } from 'react-router'
-import { useParams } from 'react-router'
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
@@ -157,19 +157,27 @@ function CompanyPage() {
     return <Navigate to={{ search: next.toString() }} replace state={state} />
   }
 
-  if (companyQuery.isPending) return <PageLoader />
+  if (companyQuery.isPending) return companyQuery.isPaused ? <PausedLoad /> : <PageLoader />
   if (!companyQuery.data)
     return (
       <Container {...profileLayout}>
         <Stack>
           <Title order={1}>Profil tvrtke</Title>
-          <LoadError retry={companyQuery.refetch} pending={companyQuery.isFetching} />
+          <LoadError
+            message="Profil tvrtke se nije učitao."
+            retry={companyQuery.refetch}
+            pending={companyQuery.isFetching}
+          />
         </Stack>
       </Container>
     )
 
   const company = companyQuery.data
-  const vesselsData = vesselsQuery.data
+  const checkingDates = Boolean(activePeriod.start_date && vesselsQuery.fetchStatus !== 'idle')
+  const vesselsData =
+    checkingDates || (activePeriod.start_date && vesselsQuery.isError)
+      ? undefined
+      : vesselsQuery.data
   const totalPages = vesselsData ? Math.ceil(vesselsData.count / PAGE_SIZE) : 0
   const isLongName = company.name.length > 80
 
@@ -180,9 +188,7 @@ function CompanyPage() {
     compareParams.set('start_date', activePeriod.start_date)
     compareParams.set('end_date', activePeriod.end_date)
   }
-  const hasTravelCriteria = Boolean(
-    originSearch || (activePeriod.start_date && activePeriod.end_date),
-  )
+  const hasTravelCriteria = Boolean(activePeriod.start_date && activePeriod.end_date)
 
   return (
     <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
@@ -269,7 +275,7 @@ function CompanyPage() {
                 Telefon
               </dt>
               <dd>
-                <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
+                <Anchor href={phoneHref(company.phone)}>{company.phone}</Anchor>
               </dd>
             </div>
           </Paper>
@@ -279,7 +285,11 @@ function CompanyPage() {
         </Stack>
 
         {companyQuery.error && (
-          <LoadError retry={companyQuery.refetch} pending={companyQuery.isFetching} />
+          <LoadError
+            message="Profil tvrtke se nije učitao."
+            retry={companyQuery.refetch}
+            pending={companyQuery.isFetching}
+          />
         )}
 
         <Stack component="section" aria-labelledby="company-vessels">
@@ -315,20 +325,37 @@ function CompanyPage() {
             </Anchor>
           )}
 
-          {vesselsQuery.isPending && vesselsQuery.fetchStatus === 'paused' ? (
+          {(vesselsQuery.isPending || checkingDates) && vesselsQuery.isPaused ? (
             <PausedLoad />
-          ) : vesselsQuery.isPending ? (
+          ) : vesselsQuery.isPending || checkingDates ? (
             <VesselListSkeleton count={3} />
           ) : !vesselsData ? (
-            <LoadError retry={vesselsQuery.refetch} pending={vesselsQuery.isFetching} />
+            <LoadError
+              message="Popis plovila se nije učitao."
+              retry={vesselsQuery.refetch}
+              pending={vesselsQuery.isFetching}
+            />
           ) : (
             <>
               {vesselsQuery.error && (
-                <LoadError retry={vesselsQuery.refetch} pending={vesselsQuery.isFetching} />
+                <LoadError
+                  message="Popis plovila se nije učitao."
+                  retry={vesselsQuery.refetch}
+                  pending={vesselsQuery.isFetching}
+                />
               )}
               {vesselsData.count === 0 ? (
                 <Stack gap="sm" align="start">
-                  <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
+                  <Text c="dimmed">
+                    {hasTravelCriteria
+                      ? 'Za odabrani termin nema dostupnih plovila.'
+                      : 'Tvrtka trenutačno nema plovila u ponudi.'}
+                  </Text>
+                  {hasTravelCriteria && (
+                    <Anchor component={Link} to={`/tvrtke/${company.id}`} state={state}>
+                      Prikaži sva plovila tvrtke
+                    </Anchor>
+                  )}
                   <Button component={Link} to="/" variant="light" mih={44}>
                     Pretraži sva plovila
                   </Button>

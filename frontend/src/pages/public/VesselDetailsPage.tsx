@@ -1,3 +1,4 @@
+import { phoneHref } from '../../utils/phone'
 import {
   Anchor,
   Button,
@@ -197,7 +198,7 @@ function VesselInformation({
                 <IconMail size={19} aria-hidden />
                 <span>{company.email}</span>
               </Anchor>
-              <Anchor className={styles.contact} href={`tel:${company.phone}`}>
+              <Anchor className={styles.contact} href={phoneHref(company.phone)}>
                 <IconPhone size={19} aria-hidden />
                 <span>{company.phone}</span>
               </Anchor>
@@ -372,7 +373,7 @@ function VesselDetailsPage() {
                 </Title>
                 <Text c="dimmed">
                   <IconMapPin size={16} aria-hidden style={{ verticalAlign: 'middle' }} />{' '}
-                  {vessel.home_port.name} · {vessel.category.name} · {vessel.company.name}
+                  {vessel.home_port.name} · {vessel.category.name}
                 </Text>
               </div>
               <Group justify="space-between" gap="xs" wrap="wrap" className={styles.rate}>

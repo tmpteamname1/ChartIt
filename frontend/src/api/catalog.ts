@@ -126,34 +126,21 @@ export async function getPorts(signal?: AbortSignal): Promise<Port[]> {
   return apiGet<Port[]>('/api/ports/', signal)
 }
 
-const MAX_COMPANY_PAGES = 50
-
-function sameOriginPath(url: string): string {
-  if (/^https?:\/\//i.test(url)) {
-    const parsed = new URL(url)
-    return `${parsed.pathname}${parsed.search}`
-  }
-  return url
-}
-
-// GET /api/companies/ — follows pagination so filter selects contain every active company (#256).
+// Follow page numbers on the catalogue endpoint only. A partial list must not be presented as complete.
 export async function getCompanies(signal?: AbortSignal): Promise<Paginated<Company>> {
-  const seen = new Set<number>()
-  const results: Company[] = []
-  let nextPath: string | null = '/api/companies/?page_size=100'
-  let totalCount = 0
-  for (let page = 0; page < MAX_COMPANY_PAGES && nextPath; page++) {
-    const data: Paginated<Company> = await apiGet<Paginated<Company>>(nextPath, signal)
-    totalCount = data.count
-    for (const company of data.results) {
-      if (!seen.has(company.id)) {
-        seen.add(company.id)
-        results.push(company)
-      }
+  const companies = new Map<number, Company>()
+  let path = '/api/companies/?page_size=100'
+  for (let page = 1; ; page++) {
+    const data = await apiGet<Paginated<Company>>(path, signal)
+    for (const company of data.results) companies.set(company.id, company)
+    if (!data.next)
+      return { count: data.count, next: null, previous: null, results: [...companies.values()] }
+    const next = new URL(data.next, window.location.origin)
+    if (Number(next.searchParams.get('page')) !== page + 1 || page >= data.count) {
+      throw new Error('Popis tvrtki nije učitan u cijelosti.')
     }
-    nextPath = data.next ? sameOriginPath(data.next) : null
+    path = '/api/companies/' + next.search
   }
-  return { count: totalCount || results.length, next: null, previous: null, results }
 }
 
 // GET /api/vessels/<id>/ (#76). Inactive or missing vessel returns 404.

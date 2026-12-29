@@ -19,6 +19,13 @@ export function lastReturn(today: string) {
   return date.toISOString().slice(0, 10)
 }
 
+// The busy-periods endpoint covers at most 5 × 365 days, including leap days.
+export function latestReturn(today: string) {
+  const date = new Date(today)
+  date.setUTCDate(date.getUTCDate() + 1825)
+  return date.toISOString().slice(0, 10)
+}
+
 export function searchPeriod(params: URLSearchParams, today: string): BusyPeriod {
   const start_date = params.get('start_date') ?? ''
   const end_date = params.get('end_date') ?? ''
@@ -26,7 +33,8 @@ export function searchPeriod(params: URLSearchParams, today: string): BusyPeriod
     formatDate(start_date) &&
     formatDate(end_date) &&
     start_date >= today &&
-    start_date < end_date
+    start_date < end_date &&
+    end_date <= latestReturn(today)
   ) {
     return { start_date, end_date }
   }
@@ -75,7 +83,10 @@ export function extendedLimit(today: string, period: BusyPeriod): string {
   const base = lastReturn(today)
   const target = period.end_date || period.start_date
   if (!target || target <= base) return base
+  const max = latestReturn(today)
+  if (target >= max) return max
   const date = new Date(`${target}T00:00:00Z`)
   date.setUTCMonth(date.getUTCMonth() + 2, 1)
-  return date.toISOString().slice(0, 10)
+  const limit = date.toISOString().slice(0, 10)
+  return limit < max ? limit : max
 }

@@ -53,6 +53,18 @@
   gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
 }
 
+@media (min-width: 48em) {
+  .resultsHeader {
+    align-items: center;
+  }
+
+  .sortSelect {
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-xs);
+  }
+}
+
 .resultsHeadingGroup {
   min-width: 0;
 }

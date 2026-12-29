@@ -7,6 +7,7 @@ import {
   firstFreePickupDate,
   hasFreeDates,
   lastReturn,
+  latestReturn,
   periodDays,
   searchPeriod,
 } from '../src/utils/rentalPeriod.ts'
@@ -243,4 +244,22 @@ test('public selection saves and restores vessel name, dates and services', () =
   })
   clearPublicSelection(5)
   assert.equal(readPublicSelection(5, today), null)
+})
+
+test('search and drafts stop at the same inclusive return boundary as the busy calendar', () => {
+  const limit = latestReturn(today)
+  assert.equal(limit, '2032-05-30')
+  const accepted = period('2032-05-29', limit)
+  const outside = period(limit, '2032-05-31')
+  assert.deepEqual(searchPeriod(new URLSearchParams(accepted), today), accepted)
+  assert.equal(extendedLimit(today, accepted), limit)
+  assert.deepEqual(searchPeriod(new URLSearchParams(outside), today), period('', ''))
+  assert.equal(
+    readHistoryReservationDraft(
+      { reservationDraft: { vessel: 5, ...outside, services: [] } },
+      5,
+      today,
+    ),
+    null,
+  )
 })

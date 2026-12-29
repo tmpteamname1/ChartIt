@@ -31,7 +31,7 @@ function formatCents(totalCents: bigint): string {
 }
 
 export function VesselCard({ vessel, companyPage, originSearch, lazy }: VesselCardProps) {
-  const { search } = useLocation()
+  const { search, state } = useLocation()
   const navigate = useNavigate()
   const today = todayInZagreb()
   const activePeriod = searchPeriod(new URLSearchParams(search), today)
@@ -76,8 +76,14 @@ export function VesselCard({ vessel, companyPage, originSearch, lazy }: VesselCa
       return
     }
     event.preventDefault()
+    const draft =
+      companyPage && state?.fromVessel?.id === vessel.id ? state.fromVessel.reservationDraft : null
     void navigate(to, {
-      state: { resultPosition, ...(cardOriginSearch ? { originSearch: cardOriginSearch } : {}) },
+      state: {
+        resultPosition,
+        ...(cardOriginSearch ? { originSearch: cardOriginSearch } : {}),
+        ...(draft ? { reservationDraft: draft } : {}),
+      },
     })
   }
 
@@ -87,30 +93,45 @@ export function VesselCard({ vessel, companyPage, originSearch, lazy }: VesselCa
         <VesselImage key={vessel.thumbnail} src={vessel.thumbnail} name={vessel.name} lazy={lazy} />
       </Box>
       <Stack className={styles.content} gap="xs" p="md">
-        <div>
-          <Group gap="xs" justify="space-between" align="center">
-            <Text size="xs" c="blue.8" fw={700} tt="uppercase" lts="0.07em">
-              {vessel.category.name}
+        <div className={styles.summary}>
+          <div>
+            <Group gap="xs" justify="space-between" align="center">
+              <Text size="xs" c="blue.8" fw={700} tt="uppercase" lts="0.07em">
+                {vessel.category.name}
+              </Text>
+              <Text component="span" size="sm" c="dimmed" className={styles.fact}>
+                <IconMapPin size={16} aria-hidden />
+                {vessel.home_port.name}
+              </Text>
+            </Group>
+            <Anchor
+              className={styles.vesselLink}
+              component={Link}
+              to={to}
+              onClick={openDetails}
+              data-vessel-id={vessel.id}
+              display="block"
+              fw={700}
+              fz="xl"
+              mt={4}
+              underline="never"
+            >
+              {vessel.name} <IconChevronRight size={18} aria-hidden className={styles.arrow} />
+            </Anchor>
+          </div>
+          <div className={styles.priceBlock}>
+            <Text fw={700} size="lg" c="blue.9">
+              {formatPrice(vessel.daily_price)}{' '}
+              <Text c="dimmed" component="span" fw={400} size="sm">
+                / dan
+              </Text>
             </Text>
-            <Text component="span" size="sm" c="dimmed" className={styles.fact}>
-              <IconMapPin size={16} aria-hidden />
-              {vessel.home_port.name}
-            </Text>
-          </Group>
-          <Anchor
-            className={styles.vesselLink}
-            component={Link}
-            to={to}
-            onClick={openDetails}
-            data-vessel-id={vessel.id}
-            display="block"
-            fw={700}
-            fz="xl"
-            mt={4}
-            underline="never"
-          >
-            {vessel.name}
-          </Anchor>
+            {stayEstimate && (
+              <Text size="xs" c="dimmed">
+                {rentalDays(stayDays)} bez dodataka: {stayEstimate}
+              </Text>
+            )}
+          </div>
         </div>
         <Group gap="sm" fz="sm" c="dimmed">
           {vessel.max_people != null && (
@@ -153,24 +174,6 @@ export function VesselCard({ vessel, companyPage, originSearch, lazy }: VesselCa
             <span className={styles.companyName}>{vessel.company.name}</span>
           </Anchor>
         )}
-        <div className={styles.priceBlock}>
-          <Group justify="space-between" align="center" className={styles.price} gap="xs">
-            <div>
-              <Text fw={700} size="lg" c="blue.9">
-                {formatPrice(vessel.daily_price)}{' '}
-                <Text c="dimmed" component="span" fw={400} size="sm">
-                  / dan
-                </Text>
-              </Text>
-              {stayEstimate && (
-                <Text size="xs" c="dimmed">
-                  {rentalDays(stayDays)} bez dodataka: {stayEstimate}
-                </Text>
-              )}
-            </div>
-            <IconChevronRight size={20} aria-hidden />
-          </Group>
-        </div>
       </Stack>
     </Card>
   )

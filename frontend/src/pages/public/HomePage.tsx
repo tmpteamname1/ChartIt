@@ -35,6 +35,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
   type FormEvent,
   type ReactNode,
 } from 'react'
@@ -57,7 +58,7 @@ import {
 } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import { formatDate, formatPrice } from '../../utils/format'
-import { searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
+import { latestReturn, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import {
   type AppliedFilter,
   MAX_DAILY_PRICE,
@@ -255,12 +256,22 @@ function firstErrorFieldKey(error: FilterError): 'start' | 'end' | 'minPrice' | 
   return null
 }
 
+// Mantine can run autofocus again after the first arrow key. Keep it on the active day.
+function rememberFocusedDay(event: FocusEvent<HTMLButtonElement>) {
+  const day = event.currentTarget
+  const calendar = day.closest('[data-dates-dropdown]')
+  if (!calendar) return
+  calendar.querySelector('[data-autofocus]')?.removeAttribute('data-autofocus')
+  day.setAttribute('data-autofocus', 'true')
+}
+
 function HomePage() {
   const { key: locationKey, state } = useLocation()
   const [urlParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const today = useSyncExternalStore(watchDayChange, todayInZagreb)
   const searchParams = searchFilters(urlParams, today)
+  const latestEnd = latestReturn(today)
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
   const [opened, panel] = useDisclosure()
   const filterForm = useRef<HTMLFormElement>(null)
@@ -297,8 +308,7 @@ function HomePage() {
   const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
 
-  const showMoreFilters =
-    mobile || moreFiltersOpen || hasSecondaryFilter(draftFilters, draftSearchParams)
+  const showMoreFilters = mobile || moreFiltersOpen
 
   const draftDirty =
     normalizedFilterSignature(draftSearchParams) !== normalizedFilterSignature(searchParams)
@@ -313,12 +323,12 @@ function HomePage() {
 
   const displayedMinPriceError =
     draft?.error?.minPrice ??
-    urlMinPrice.error ??
-    (urlPricesInverted ? 'Najniža cijena je veća od najviše.' : undefined)
+    (draft ? undefined : urlMinPrice.error) ??
+    (!draft && urlPricesInverted ? 'Najniža cijena je veća od najviše.' : undefined)
   const displayedMaxPriceError =
     draft?.error?.maxPrice ??
-    urlMaxPrice.error ??
-    (urlPricesInverted && urlMinPrice.value !== undefined
+    (draft ? undefined : urlMaxPrice.error) ??
+    (!draft && urlPricesInverted && urlMinPrice.value !== undefined
       ? `Najviša cijena mora biti barem ${formatPrice(String(urlMinPrice.value))}.`
       : undefined)
 
@@ -452,10 +462,10 @@ function HomePage() {
       minPrice: minPriceField,
       maxPrice: maxPriceField,
     }
-    const target = fieldKey ? refMap[fieldKey].current : null
-    if (!target) return
-    target.focus({ preventScroll: true })
     requestAnimationFrame(() => {
+      const target = fieldKey ? refMap[fieldKey].current : null
+      if (!target) return
+      target.focus({ preventScroll: true })
       const wrapper = target.closest('.mantine-InputWrapper-root') ?? target
       wrapper.scrollIntoView({ block: 'center' })
     })
@@ -517,6 +527,7 @@ function HomePage() {
     if (maxParsed.raw !== undefined) next.set('max_price', maxParsed.raw)
     else next.delete('max_price')
     if (filters.ordering) next.set('ordering', filters.ordering)
+    else next.delete('ordering')
     next.delete('page')
     const search = next.get('search')?.trim()
     if (search) {
@@ -768,8 +779,10 @@ function HomePage() {
                       getDayAriaLabel={formatDate}
                       {...startField}
                       minDate={today}
-                      defaultDate={today}
+                      maxDate={dayjs(latestEnd).subtract(1, 'day').format('YYYY-MM-DD')}
+                      defaultDate={start ?? today}
                       getDayProps={(date) => ({
+                        onFocus: rememberFocusedDay,
                         'data-autofocus': date === (start ?? today) || undefined,
                       })}
                       value={start ?? null}
@@ -783,8 +796,10 @@ function HomePage() {
                       getDayAriaLabel={formatDate}
                       {...endField}
                       minDate={earliestEnd}
-                      defaultDate={earliestEnd}
+                      maxDate={latestEnd}
+                      defaultDate={end ?? earliestEnd}
                       getDayProps={(date) => ({
+                        onFocus: rememberFocusedDay,
                         'data-autofocus': date === (end ?? earliestEnd) || undefined,
                       })}
                       value={end ?? null}
@@ -919,12 +934,7 @@ function HomePage() {
                 )}
 
                 <div className={styles.actionColumn}>
-                  <Group
-                    justify={mobile ? 'space-between' : 'space-between'}
-                    gap="xs"
-                    wrap="wrap"
-                    className={styles.actions}
-                  >
+                  <Group justify="space-between" gap="xs" wrap="wrap" className={styles.actions}>
                     {!mobile ? (
                       <Button
                         type="button"
@@ -946,7 +956,7 @@ function HomePage() {
                       <span />
                     )}
                     <Group gap="xs" wrap="wrap" className={styles.actionButtons}>
-                      {canClearFilters && (
+                      {canClearFilters && (mobile || results?.count !== 0 || !filterCount) && (
                         <Button type="button" variant="subtle" px="sm" onClick={clearFilters}>
                           Ukloni filtre
                         </Button>
@@ -968,6 +978,7 @@ function HomePage() {
         {ignoredPeriod && (
           <Alert color="yellow" title="Termin nije primijenjen" role="status">
             Prikazujemo rezultate bez provjere dostupnosti. Odaberite novi početak i kraj termina.
+            Najkasniji povrat je {formatDate(latestEnd)}
           </Alert>
         )}
 
@@ -1073,7 +1084,15 @@ function HomePage() {
             {filterCount > 0 && (
               <Group gap={6} className={styles.chips}>
                 {applied.map((item) => (
-                  <Tooltip key={item.key} label={item.label} openDelay={300}>
+                  <Tooltip
+                    key={item.key}
+                    label={item.label}
+                    openDelay={300}
+                    events={{ hover: true, focus: true, touch: true }}
+                    multiline
+                    maw="min(24rem, 90vw)"
+                    style={{ overflowWrap: 'anywhere' }}
+                  >
                     <button
                       type="button"
                       className={styles.chip}

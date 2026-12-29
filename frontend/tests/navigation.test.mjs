@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setup, vessel } from './vesselBrowser.mjs'
+import { setup, vessel, day, service } from './vesselBrowser.mjs'
 
 // Only this test process builds the local test login into the app.
 process.env.VITE_ENABLE_TEST_LOGIN = 'true'
@@ -522,4 +522,56 @@ test('PR 4: deactivated account explains contact path and links to search (#169)
     .filter({ hasText: /charter tvrtki|Kontakt podrške/ })
     .waitFor()
   assert.equal(await page.getByRole('link', { name: 'Pretraži plovila' }).getAttribute('href'), '/')
+})
+
+test('header login resumes edited dates and services without changing the original results', async (t) => {
+  let signedIn = false
+  const user = { username: 'marija', name: 'Marija', role: 'KORISNIK' }
+  const page = await setup(t, {
+    '/api/auth/me/': (send) => (signedIn ? send(account(user.role)) : send({}, 401)),
+    '/api/auth/test-login/': (send, params, route) => {
+      if (route.request().method() === 'GET') return send([user])
+      signedIn = true
+      return send(user)
+    },
+  })
+  const results = '/?start_date=2027-06-12&end_date=2027-06-13'
+  await page.goto('/plovila/5' + results.slice(1) + '&from=search')
+  await day(page, 14).click()
+  await day(page, 15).click()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Prijava').click()
+  await page.getByText(/Odabrani termin:.*14\..*15\..*2027\./).waitFor()
+  await page.getByPlaceholder('Testni korisnik').click()
+  await page.getByRole('option', { name: /Marija/ }).click()
+  await page.getByRole('button', { name: 'Nastavi na zahtjev' }).waitFor()
+  await page.getByText(/185,00/).waitFor()
+  assert.ok(await page.getByRole('checkbox').isChecked())
+  assert.match(
+    await page.getByRole('button', { name: /Datum preuzimanja/ }).innerText(),
+    /14\..*2027/,
+  )
+  assert.match(await page.getByRole('button', { name: /Datum povrata/ }).innerText(), /15\..*2027/)
+  assert.equal(await link(page, 'Natrag na rezultate').getAttribute('href'), results)
+  await link(page, 'Natrag na rezultate').click()
+  await page.getByRole('link', { name: /Plovilo 5/ }).click()
+  await page.getByText('Ukupno').waitFor()
+  assert.equal(await page.getByRole('checkbox').isChecked(), false)
+})
+
+test('restoring a protected page from the browser cache rechecks its session', async (t) => {
+  let loggedIn = true
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(account('KORISNIK')) : send({}, 401)),
+    '/api/my-reservations/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await p.goto('/moje-rezervacije')
+  await p.getByRole('button', { name: /Izbornik računa/ }).waitFor()
+  loggedIn = false
+  await p.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
+  )
+  await p.waitForURL('/prijava')
+  await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
 })

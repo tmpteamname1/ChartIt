@@ -2,6 +2,7 @@
   container-type: inline-size;
 }
 .days {
+  position: relative;
   display: flex;
   gap: var(--mantine-spacing-xs);
   overflow-x: auto;

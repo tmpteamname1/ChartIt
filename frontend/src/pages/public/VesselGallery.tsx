@@ -51,13 +51,14 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
   const count = photos.length
   const index = selected < count ? selected : 0
   const photo = photos[index]
-  const allFailed = count > 0 && failedIds.length >= count
+  const allFailed = count > 0 && photos.every(({ id }) => failedIds.includes(id))
 
   function markFailed(id: number) {
     setFailedIds((current) => (current.includes(id) ? current : [...current, id]))
   }
 
   function retryPhotos() {
+    setOpened(false)
     setFailedIds([])
     setRetryCount((current) => current + 1)
   }

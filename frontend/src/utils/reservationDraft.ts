@@ -1,5 +1,6 @@
 import type { QuoteParams } from '../api/reservations'
 import { formatDate } from './format.ts'
+import { latestReturn } from './rentalPeriod.ts'
 
 export interface ReservationDraft {
   start_date: string
@@ -68,14 +69,16 @@ export function readPublicSelection(vesselId: number, today?: string): PublicSel
         ? parsed.vesselName.trim()
         : undefined
     const validFull =
+      (today === undefined || end_date <= latestReturn(today)) &&
       Boolean(formatDate(start_date)) &&
       Boolean(formatDate(end_date)) &&
       start_date < end_date &&
-      (today === undefined || start_date >= today)
+      (today === undefined || (start_date >= today && start_date < latestReturn(today)))
     const validStartOnly =
       end_date === '' &&
       (start_date === '' ||
-        (Boolean(formatDate(start_date)) && (today === undefined || start_date >= today)))
+        (Boolean(formatDate(start_date)) &&
+          (today === undefined || (start_date >= today && start_date < latestReturn(today)))))
     if (!validFull && !validStartOnly) {
       return { vessel: vesselId, vesselName, start_date: '', end_date: '', services }
     }
@@ -102,7 +105,7 @@ export function parseReservationDraft(value: unknown, today?: string): Reservati
     !formatDate(start_date) ||
     !formatDate(end_date) ||
     start_date >= end_date ||
-    (today !== undefined && start_date < today) ||
+    (today !== undefined && (start_date < today || end_date > latestReturn(today))) ||
     !Array.isArray(services)
   ) {
     return null
@@ -182,7 +185,9 @@ export function readHistoryReservationDraft(
     end_date === '' &&
     Array.isArray(services) &&
     (start_date === '' ||
-      (typeof start_date === 'string' && formatDate(start_date) && (!today || start_date >= today)))
+      (typeof start_date === 'string' &&
+        formatDate(start_date) &&
+        (!today || (start_date >= today && start_date < latestReturn(today)))))
   ) {
     return { start_date, end_date, services: validServices(services) }
   }
