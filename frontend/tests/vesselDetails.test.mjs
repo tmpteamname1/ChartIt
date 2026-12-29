@@ -1439,3 +1439,32 @@ test('the same vessel via the fleet retains edits and two back links lead to the
   await p.getByRole('link', { name: 'Natrag na rezultate' }).click()
   await p.waitForURL(origin + '/' + search)
 })
+
+test('PR 4: showing all company vessels removes stale dates from compare link without losing results return (#134, #143)', async (t) => {
+  const p = await setup(t, {
+    '/api/vessels/': (send, params) => {
+      if (params.get('company') === '5' && params.has('start_date')) {
+        return send({ count: 0, results: [], next: null, previous: null })
+      }
+      return send({ count: 1, results: [vessel(5)], next: null, previous: null })
+    },
+  })
+  const search = '?start_date=2027-06-12&end_date=2027-06-13&people=2'
+  await p.goto('/' + search)
+  await p.getByRole('link', { name: 'Tvrtka 5', exact: true }).click()
+  await p.getByText('Za odabrani termin nema dostupnih plovila.').waitFor()
+  await p.getByRole('link', { name: 'Prikaži sva plovila tvrtke' }).click()
+  await p.getByRole('link', { name: 'Plovilo 5', exact: true }).waitFor()
+  const compareHref = await p
+    .getByRole('link', { name: /Prikaži plovila ove tvrtke u pretrazi/ })
+    .getAttribute('href')
+  const compareParams = new URL(compareHref, origin).searchParams
+  assert.equal(compareParams.get('company'), '5')
+  assert.equal(compareParams.get('people'), '2')
+  assert.equal(compareParams.has('start_date'), false)
+  assert.equal(compareParams.has('end_date'), false)
+  assert.equal(
+    await p.getByRole('link', { name: 'Natrag na rezultate' }).getAttribute('href'),
+    '/' + search,
+  )
+})

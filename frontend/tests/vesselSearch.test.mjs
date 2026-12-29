@@ -1264,3 +1264,117 @@ test('PR 4: secondary filter toggle shows active count and re-expands on Back (#
   await p.getByRole('button', { name: 'Manje filtara', exact: true }).waitFor()
   assert.equal(await p.getByLabel('Pretraga po nazivu').isVisible(), true)
 })
+
+test('PR 4: raw invalid price inputs like 1e9 and -25 stay verbatim and never coerce (#259)', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(list(5))
+    },
+  })
+  await p.goto('/')
+  await card(p, 5).waitFor()
+  const initialCount = requests.length
+  await button(p, 'Više filtara').click()
+  const min = p.getByLabel('Najniža cijena (€ / dan)')
+  const max = p.getByLabel('Najviša cijena (€ / dan)')
+  await min.fill('1e9')
+  await max.fill('-25')
+  assert.equal(await min.inputValue(), '1e9')
+  assert.equal(await max.inputValue(), '-25')
+  await button(p, 'Pretraži').click()
+  await p.getByText('Unesite valjani iznos bez eksponentskog zapisa.').waitFor()
+  await p.getByText('Unesite nenegativan iznos s najviše dvije decimale.').waitFor()
+  assert.equal(await min.inputValue(), '1e9')
+  assert.equal(await max.inputValue(), '-25')
+  assert.equal(requests.length, initialCount)
+
+  // URL with invalid scientific notation shows verbatim value and blocks fetch.
+  const urlRequests = []
+  const p2 = await setup(t, {
+    [api]: (send, params) => {
+      urlRequests.push(Object.fromEntries(params))
+      return send(list(5))
+    },
+  })
+  await p2.goto('/?min_price=1e9')
+  assert.equal(await p2.getByLabel('Najniža cijena (€ / dan)').inputValue(), '1e9')
+  await p2.getByRole('alert').filter({ hasText: 'Raspon cijena nije valjan' }).waitFor()
+  assert.equal(urlRequests.length, 0)
+})
+
+test('PR 4: browser Back after removing a chip restores removed filter alongside unapplied edits (#258, #135)', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(list(5))
+    },
+  })
+  await p.goto('/?people=2&search=Jugo')
+  await card(p, 5).waitFor()
+  await p.getByLabel('Pretraga po nazivu').fill('Otok sunca')
+  await button(p, 'Ukloni broj osoba: Najmanje 2 osobe').click()
+  await p.waitForURL(origin + '/?search=Jugo')
+  await p.goBack()
+  await p.waitForURL(origin + '/?people=2&search=Jugo')
+  assert.equal(await p.getByLabel('Najmanje osoba').inputValue(), '2')
+  assert.equal(await p.getByLabel('Pretraga po nazivu').inputValue(), 'Otok sunca')
+  const applied = p.waitForResponse((res) => {
+    const url = new URL(res.url())
+    return (
+      url.pathname === api &&
+      url.searchParams.get('people') === '2' &&
+      url.searchParams.get('search') === 'Otok sunca'
+    )
+  })
+  await button(p, 'Pretraži').click()
+  await p.waitForURL((url) => {
+    return url.searchParams.get('people') === '2' && url.searchParams.get('search') === 'Otok sunca'
+  })
+  await applied
+  assert.deepEqual(requests.at(-1), {
+    page_size: '24',
+    people: '2',
+    search: 'Otok sunca',
+  })
+})
+
+test('PR 4: swap and clear price bounds preserve unapplied search draft (#083, #258)', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(list(5))
+    },
+  })
+  await p.goto('/?search=Bonaca&min_price=600&max_price=100')
+  const search = p.getByLabel('Pretraga po nazivu')
+  await search.fill('Otok sunca')
+  const swapped = p.waitForResponse((res) => {
+    const url = new URL(res.url())
+    return (
+      url.pathname === api &&
+      url.searchParams.get('min_price') === '100' &&
+      url.searchParams.get('max_price') === '600'
+    )
+  })
+  await button(p, 'Zamijeni granice').click()
+  await p.waitForURL(origin + '/?search=Bonaca&min_price=100&max_price=600')
+  await swapped
+  assert.equal(await search.inputValue(), 'Otok sunca')
+  assert.equal(requests.at(-1).search, 'Bonaca')
+
+  await p.goto('/?search=Bonaca&min_price=1e9')
+  await p.getByLabel('Pretraga po nazivu').fill('Otok sunca')
+  const cleared = p.waitForResponse((res) => {
+    const url = new URL(res.url())
+    return url.pathname === api && !url.searchParams.has('min_price')
+  })
+  await button(p, 'Ukloni cijene').click()
+  await p.waitForURL(origin + '/?search=Bonaca')
+  await cleared
+  assert.equal(await p.getByLabel('Pretraga po nazivu').inputValue(), 'Otok sunca')
+  assert.equal(requests.at(-1).search, 'Bonaca')
+})

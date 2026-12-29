@@ -82,10 +82,19 @@ interface ReturnContext {
   vesselBackTo?: string
   vesselName?: string
   dateRange?: string
+  originSearch?: string
+}
+
+function withResumeParam(path: string): string {
+  const [pathname, search = ''] = path.split('?')
+  const params = new URLSearchParams(search)
+  params.set('resume', '1')
+  return `${pathname}?${params.toString()}`
 }
 
 function describeReturnTarget(
   from: string | undefined,
+  navState: { originSearch?: string; backTo?: string } | null,
   queryClient: ReturnType<typeof useQueryClient>,
 ): ReturnContext | null {
   if (!from) return null
@@ -101,13 +110,24 @@ function describeReturnTarget(
       selection?.start_date && selection?.end_date
         ? formatDateRange(selection.start_date, selection.end_date)
         : undefined
+    const originSearch =
+      (typeof navState?.originSearch === 'string' && navState.originSearch.trim()) ||
+      selection?.originSearch ||
+      undefined
+    const rawBackTo = isRequest
+      ? typeof navState?.backTo === 'string' && navState.backTo.startsWith(`/plovila/${vesselId}`)
+        ? navState.backTo
+        : `/plovila/${vesselId}`
+      : from
+    const vesselBackTo = withResumeParam(rawBackTo)
     const targetPhrase = isRequest ? 'nastavit ćete zahtjev za' : 'vratit ćete se na'
     const vesselLabel = vesselName ? `plovilo ${vesselName}` : `odabrano plovilo`
     return {
       message: `Nakon prijave ${targetPhrase} ${vesselLabel}.`,
-      vesselBackTo: `/plovila/${vesselId}`,
+      vesselBackTo,
       vesselName,
       dateRange,
+      originSearch,
     }
   }
   if (pathname.startsWith('/moje-rezervacije')) {
@@ -130,11 +150,19 @@ function LoginPage() {
   const errorCode = searchParams.get('greska')
   const errorMessage =
     errorCode === null ? null : (LOGIN_ERRORS.get(errorCode) ?? UNKNOWN_LOGIN_ERROR)
-  const navState = location.state as { from?: string; sessionExpired?: boolean } | null
+  const navState = location.state as {
+    from?: string
+    sessionExpired?: boolean
+    originSearch?: string
+    backTo?: string
+  } | null
   // Set by RequireRole when a visitor opened a protected page, or header Prijava on a vessel page.
   const from = navState?.from
   const [showExpired] = useState(() => Boolean(navState?.sessionExpired))
-  const returnContext = describeReturnTarget(from, queryClient)
+  const returnContext = describeReturnTarget(from, navState, queryClient)
+  const returnState = returnContext?.originSearch
+    ? { originSearch: returnContext.originSearch }
+    : null
   const [redirecting, setRedirecting] = useState(false)
 
   // Clear the global expiry flag once shown so later direct guest visits stay neutral (#276).
@@ -154,7 +182,7 @@ function LoginPage() {
 
   if (status === 'loading') return <PageLoader />
   // Already logged in, e.g. back from Google or /prijava opened by hand.
-  if (user) return <Navigate to={from ?? HOME_BY_ROLE[user.role]} replace />
+  if (user) return <Navigate to={from ?? HOME_BY_ROLE[user.role]} replace state={returnState} />
 
   return (
     <Card maw={440} mx="auto" mt={{ base: 'xs', sm: 'xl' }} p={{ base: 'md', sm: 'lg' }}>
@@ -215,6 +243,7 @@ function LoginPage() {
           <Button
             component={Link}
             to={returnContext.vesselBackTo}
+            state={returnState}
             variant="subtle"
             leftSection={<IconChevronLeft size={17} aria-hidden />}
           >

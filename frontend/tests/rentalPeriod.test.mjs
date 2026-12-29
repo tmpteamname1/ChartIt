@@ -263,3 +263,46 @@ test('search and drafts stop at the same inclusive return boundary as the busy c
     null,
   )
 })
+
+test('savePublicSelection returns false and clears stale entries on QuotaExceededError', () => {
+  const saved = new Map()
+  let failWrites = false
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      setItem: (key, value) => {
+        if (failWrites) throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        saved.set(key, value)
+      },
+      getItem: (key) => saved.get(key) ?? null,
+      removeItem: (key) => saved.delete(key),
+    },
+  })
+  assert.equal(
+    savePublicSelection({
+      vessel: 5,
+      vesselName: 'Bonaca',
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [],
+      originSearch: 'start_date=2027-06-12&end_date=2027-06-13&people=2',
+    }),
+    true,
+  )
+  assert.equal(
+    readPublicSelection(5, today)?.originSearch,
+    'start_date=2027-06-12&end_date=2027-06-13&people=2',
+  )
+  failWrites = true
+  assert.equal(
+    savePublicSelection({
+      vessel: 5,
+      vesselName: 'Bonaca',
+      start_date: '2027-06-14',
+      end_date: '2027-06-15',
+      services: [1],
+    }),
+    false,
+  )
+  assert.equal(readPublicSelection(5, today), null)
+})

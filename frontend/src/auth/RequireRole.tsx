@@ -14,7 +14,27 @@ function RequireRole({ roles }: { roles?: Role[] }) {
   if (status === 'loading') return <PageLoader />
   if (!user) {
     const from = location.pathname + location.search
-    return <Navigate to="/prijava" replace state={{ from, sessionExpired }} />
+    const navState = location.state as { originSearch?: unknown; backTo?: unknown } | null
+    const originSearch =
+      typeof navState?.originSearch === 'string' && navState.originSearch.trim()
+        ? navState.originSearch.trim()
+        : undefined
+    const backTo =
+      typeof navState?.backTo === 'string' && navState.backTo.startsWith('/plovila/')
+        ? navState.backTo
+        : undefined
+    return (
+      <Navigate
+        to="/prijava"
+        replace
+        state={{
+          from,
+          sessionExpired,
+          ...(originSearch ? { originSearch } : {}),
+          ...(backTo ? { backTo } : {}),
+        }}
+      />
+    )
   }
   if (roles && !roles.includes(user.role)) return <ForbiddenPage />
   return <Outlet />

@@ -79,7 +79,7 @@ Kratak sažetak: [README – Uporaba umjetne inteligencije](../README.md#ai-usag
 
 | Alat | Inačica ili model | Koristio/la | Glavna svrha |
 | --- | --- | --- | --- |
-| Google Antigravity | Gemini 4 Neon | Rušev | Početna provedba PR-a #284 (Revizija 4/4: pretraga, detalji plovila, galerija, profil tvrtke, navigacija i prijava) te završni pregled i dorada prije Nikolićeva pregleda (`sessionExpired` nakon odlaska s prijave, stanje `Više filtara` s brojačem na navigaciji/povratku, ujednačene oznake `#034`/`#103`, jedinstvena traka galerije `#147`, regresijski testovi i ažuriranje opisa PR-a). |
+| Google Antigravity | Gemini 4 Neon | Rušev | Početna provedba PR-a #284 (Revizija 4/4), završna dorada prije pregleda te ispravci svih šest nalaza iz Nikolićeva pregleda PR-a #284 (provjera pohrane odabira pri prijavi iz zaglavlja, sirovi tekst cijene prije validacije, očuvanje `originSearch` i upita pri prijavi/odustajanju, nacrt kao sloj ručnih izmjena pri povratku i ispravku cijena, uklanjanje starih datuma iz usporedbe tvrtke) i pripadajući regresijski testovi. |
 | OpenAI Codex | GPT-6 | Rušev | Pregled i dorada postojećeg PR-a #284. Provjera pretrage, prijave i odabira termina na PostgreSQL-u i u Chromiumu, regresijski testovi te snimke zaslona. |
 | Google Antigravity | Gemini 4 Neon | Rušev | Pregled PR-a #281 prije Nikolićeva pregleda, uklanjanje zastarjelog prijedloga kandidata nakon greške `400` pri dodjeli vlasnika, usklađivanje simuliranih odgovora s backendom #228 i dopuna testova (#235). |
 | OpenAI Codex | GPT-6 | Rušev | Povezivanje administracije tvrtki sa stvarnim API-jem, uklanjanje probnih podataka, prilagodba testova, lokalna provjera nakon spajanja #280 i usporedba s javnim API-jem (#235). |

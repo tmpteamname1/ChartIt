@@ -184,6 +184,8 @@ function CompanyPage() {
   const compareParams = new URLSearchParams(originSearch)
   compareParams.set('company', String(company.id))
   compareParams.delete('page')
+  compareParams.delete('start_date')
+  compareParams.delete('end_date')
   if (activePeriod.start_date && activePeriod.end_date) {
     compareParams.set('start_date', activePeriod.start_date)
     compareParams.set('end_date', activePeriod.end_date)

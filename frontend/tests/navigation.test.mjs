@@ -504,7 +504,7 @@ test('PR 4: test login shows company names (#167) and login preserves vessel ret
   await page.getByText(/Odabrani termin:.*12\..*15\..*2027\./).waitFor()
   assert.equal(
     await page.getByRole('link', { name: 'Natrag na Bonaca' }).getAttribute('href'),
-    '/plovila/5',
+    '/plovila/5?start_date=2027-06-12&end_date=2027-06-15&resume=1',
   )
   assert.equal(await page.getByText('Prijava je istekla').count(), 0)
   await page.getByText('Odabir računa odmah prijavljuje korisnika.').waitFor()
@@ -601,4 +601,82 @@ test('PR 4: expired session notice clears before a later direct guest visit (#27
   await p.waitForURL('/prijava')
   await p.getByRole('heading', { name: 'Prijava' }).waitFor()
   assert.equal(await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).count(), 0)
+})
+
+test('PR 4: header login blocks navigation with alert when storage fails or exceeds quota (#268)', async (t) => {
+  // Case 1: initial save succeeds, then subsequent writes throw QuotaExceededError.
+  const page = await setup(t)
+  await page.goto('/plovila/5?start_date=2027-06-12&end_date=2027-06-13&from=search')
+  await page.getByText('Ukupno').waitFor()
+  await page.evaluate(() => {
+    const origSetItem = Storage.prototype.setItem
+    window.__failQuota = true
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__failQuota && key.startsWith('chartit:selection:')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return origSetItem.call(this, key, value)
+    }
+  })
+  await day(page, 14).click()
+  await day(page, 15).click()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Prijava').click()
+  const alert = page.getByRole('alert').filter({ hasText: 'Odabir nije moguće spremiti.' })
+  await alert.waitFor()
+  assert.equal(new URL(page.url()).pathname, '/plovila/5')
+  assert.ok(await alert.evaluate((el) => document.activeElement === el))
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('chartit:selection:5')), null)
+
+  // Case 2: storage completely blocked from the very beginning.
+  const blocked = await setup(t)
+  await blocked.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error('blocked')
+    }
+  })
+  await blocked.goto('/plovila/5?start_date=2027-06-12&end_date=2027-06-13&from=search')
+  await blocked.getByText('Ukupno').waitFor()
+  await link(blocked, 'Prijava').click()
+  await blocked.getByRole('alert').filter({ hasText: 'Odabir nije moguće spremiti.' }).waitFor()
+  assert.equal(new URL(blocked.url()).pathname, '/plovila/5')
+})
+
+test('PR 4: login and login cancellation preserve originSearch through company profile (#134, #264, #268)', async (t) => {
+  let signedIn = false
+  const user = { username: 'marija', name: 'Marija', role: 'KORISNIK' }
+  const page = await setup(t, {
+    '/api/auth/me/': (send) => (signedIn ? send(account(user.role)) : send({}, 401)),
+    '/api/auth/test-login/': (send, params, route) => {
+      if (route.request().method() === 'GET') return send([user])
+      signedIn = true
+      return send(user)
+    },
+  })
+  const search = '/?start_date=2027-06-12&end_date=2027-06-13&people=2'
+  await page.goto(search)
+  await page.getByRole('link', { name: 'Tvrtka 5', exact: true }).click()
+  await page.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await page.getByText('Ukupno').waitFor()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+
+  // First cancel login from vessel page and confirm company -> results origin is preserved.
+  await link(page, 'Prijava').click()
+  await page.getByRole('link', { name: 'Natrag na Plovilo 5' }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Natrag na tvrtku').click()
+  assert.equal(await link(page, 'Natrag na rezultate').getAttribute('href'), search)
+
+  // Now complete login from vessel page via header Prijava.
+  await page.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await page.getByText('Ukupno').waitFor()
+  await link(page, 'Prijava').click()
+  await page.getByPlaceholder('Testni korisnik').click()
+  await page.getByRole('option', { name: /Marija/ }).click()
+  await page.getByRole('button', { name: 'Nastavi na zahtjev' }).waitFor()
+  await link(page, 'Natrag na tvrtku').click()
+  await link(page, 'Natrag na rezultate').click()
+  await page.waitForURL((url) => url.pathname + url.search === search)
 })

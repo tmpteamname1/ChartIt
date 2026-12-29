@@ -14,6 +14,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useMatch, useNavigate } from 'react-router'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_LABELS } from '../auth/roles'
+import {
+  getActivePublicSelection,
+  notifySelectionStorageError,
+  savePublicSelection,
+} from '../utils/reservationDraft'
 import styles from './AppLayout.module.css'
 
 function AccountMenu({ onOpen }: { onOpen?: () => void }) {
@@ -40,16 +45,58 @@ function AccountMenu({ onOpen }: { onOpen?: () => void }) {
     if (onLoginPage) return null
     // Keep search dates for the results link but resume the edited selection after OAuth.
     const params = new URLSearchParams(location.search)
-    if (/^\/plovila\/\d+\/?$/.test(location.pathname)) params.set('resume', '1')
+    const vesselMatch = location.pathname.match(/^\/plovila\/([1-9]\d*)\/?$/)
+    const vesselId = vesselMatch ? Number(vesselMatch[1]) : null
+    if (vesselId !== null) params.set('resume', '1')
+    const navState = location.state as { originSearch?: unknown } | null
+    const stateOriginSearch =
+      typeof navState?.originSearch === 'string' && navState.originSearch.trim()
+        ? navState.originSearch.trim()
+        : ''
     const from =
       location.pathname !== '/' ? location.pathname + (params.size ? '?' + params : '') : undefined
     return (
       <Button
         component={Link}
         to="/prijava"
-        state={from ? { from } : null}
+        state={
+          from
+            ? { from, ...(stateOriginSearch ? { originSearch: stateOriginSearch } : {}) }
+            : stateOriginSearch
+              ? { originSearch: stateOriginSearch }
+              : null
+        }
         variant="default"
         className={styles.loginButton}
+        onClick={(event) => {
+          if (
+            vesselId === null ||
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return
+          }
+          const active = getActivePublicSelection(vesselId)
+          if (!active) return
+          const hasSelection = Boolean(active.start_date) || active.services.length > 0
+          if (hasSelection && !savePublicSelection(active)) {
+            event.preventDefault()
+            notifySelectionStorageError(vesselId)
+            return
+          }
+          const originSearch = stateOriginSearch || active.originSearch || ''
+          event.preventDefault()
+          void navigate('/prijava', {
+            state: from
+              ? { from, ...(originSearch ? { originSearch } : {}) }
+              : originSearch
+                ? { originSearch }
+                : null,
+          })
+        }}
       >
         Prijava
       </Button>

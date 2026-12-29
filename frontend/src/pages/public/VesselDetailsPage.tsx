@@ -39,6 +39,7 @@ import PageLoader from '../../components/PageLoader'
 import PortMap from '../../components/PortMap'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
 import { searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
+import { readPublicSelection } from '../../utils/reservationDraft'
 import { searchFilters } from '../../utils/vesselSearch'
 import { VesselGallery } from './VesselGallery'
 import { VesselRental } from './VesselRental'
@@ -295,8 +296,12 @@ function VesselDetailsPage() {
   const params = new URLSearchParams(search)
   const fromSearch = params.get('from') === 'search'
   const results = fromSearch ? searchFilters(search, today).toString() : ''
+  const resumedOrigin =
+    params.get('resume') === '1' && valid
+      ? (readPublicSelection(vesselId, today)?.originSearch ?? '')
+      : ''
   const originSearch: string =
-    results || (typeof state?.originSearch === 'string' ? state.originSearch : '')
+    results || (typeof state?.originSearch === 'string' ? state.originSearch : '') || resumedOrigin
   const fromCompany = params.get('from') === 'company' && vessel && !missing
   const page = Number(params.get('page'))
   const companyParams = new URLSearchParams()
@@ -424,6 +429,7 @@ function VesselDetailsPage() {
                 vesselName={vessel.name}
                 portName={vessel.home_port.name}
                 dailyPrice={vessel.daily_price}
+                originSearch={originSearch}
                 onPeriodChange={setSelectedPeriod}
                 onServicesChange={setSelectedServices}
               />

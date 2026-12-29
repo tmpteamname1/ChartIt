@@ -14,9 +14,29 @@ export interface PublicSelection {
   start_date: string
   end_date: string
   services: number[]
+  originSearch?: string
 }
 
 const PUBLIC_SELECTION_PREFIX = 'chartit:selection:'
+
+let activePublicSelection: PublicSelection | null = null
+let selectionStorageErrorListener: ((vesselId: number) => void) | null = null
+
+export function registerActivePublicSelection(selection: PublicSelection | null) {
+  activePublicSelection = selection
+}
+
+export function getActivePublicSelection(vesselId: number): PublicSelection | null {
+  return activePublicSelection?.vessel === vesselId ? activePublicSelection : null
+}
+
+export function setSelectionStorageErrorListener(listener: ((vesselId: number) => void) | null) {
+  selectionStorageErrorListener = listener
+}
+
+export function notifySelectionStorageError(vesselId: number) {
+  selectionStorageErrorListener?.(vesselId)
+}
 
 export function reservationDraftKey(vesselId: number) {
   return `chartit:reservation:${vesselId}`
@@ -44,14 +64,31 @@ export function savePublicSelection({
   start_date,
   end_date,
   services = [],
-}: PublicSelection) {
+  originSearch,
+}: PublicSelection): boolean {
+  const key = publicSelectionKey(vessel)
+  const payload = JSON.stringify({
+    vessel,
+    vesselName,
+    start_date,
+    end_date,
+    services,
+    ...(originSearch ? { originSearch } : {}),
+  })
   try {
-    sessionStorage.setItem(
-      publicSelectionKey(vessel),
-      JSON.stringify({ vessel, vesselName, start_date, end_date, services }),
-    )
+    sessionStorage.setItem(key, payload)
+    if (sessionStorage.getItem(key) !== payload) {
+      throw new Error('Selection verification failed')
+    }
+    return true
   } catch {
-    // Ignore blocked sessionStorage when keeping a public selection preview.
+    // Remove any older entry so a stale selection can never look current on return (#268).
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      // Ignore blocked storage removal.
+    }
+    return false
   }
 }
 
@@ -68,6 +105,10 @@ export function readPublicSelection(vesselId: number, today?: string): PublicSel
       typeof parsed.vesselName === 'string' && parsed.vesselName.trim()
         ? parsed.vesselName.trim()
         : undefined
+    const originSearch =
+      typeof parsed.originSearch === 'string' && parsed.originSearch.trim()
+        ? parsed.originSearch.trim()
+        : undefined
     const validFull =
       (today === undefined || end_date <= latestReturn(today)) &&
       Boolean(formatDate(start_date)) &&
@@ -80,9 +121,23 @@ export function readPublicSelection(vesselId: number, today?: string): PublicSel
         (Boolean(formatDate(start_date)) &&
           (today === undefined || (start_date >= today && start_date < latestReturn(today)))))
     if (!validFull && !validStartOnly) {
-      return { vessel: vesselId, vesselName, start_date: '', end_date: '', services }
+      return {
+        vessel: vesselId,
+        vesselName,
+        start_date: '',
+        end_date: '',
+        services,
+        ...(originSearch ? { originSearch } : {}),
+      }
     }
-    return { vessel: vesselId, vesselName, start_date, end_date, services }
+    return {
+      vessel: vesselId,
+      vesselName,
+      start_date,
+      end_date,
+      services,
+      ...(originSearch ? { originSearch } : {}),
+    }
   } catch {
     return null
   }

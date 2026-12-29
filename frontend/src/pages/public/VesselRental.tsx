@@ -31,9 +31,11 @@ import {
   type PriceSnapshot,
   readHistoryReservationDraft,
   readPublicSelection,
+  registerActivePublicSelection,
   saveHistoryReservationDraft,
   savePublicSelection,
   saveReservationDraft,
+  setSelectionStorageErrorListener,
 } from '../../utils/reservationDraft'
 import { LoadError } from '../../components/LoadError'
 import styles from './VesselDetailsPage.module.css'
@@ -107,6 +109,7 @@ export function VesselRental({
   vesselName,
   portName,
   dailyPrice,
+  originSearch,
   headingRef,
   onPeriodChange,
   onServicesChange,
@@ -115,6 +118,7 @@ export function VesselRental({
   vesselName: string
   portName: string
   dailyPrice: string
+  originSearch?: string
   headingRef: Ref<HTMLHeadingElement>
   onPeriodChange?: (period: BusyPeriod) => void
   onServicesChange?: (ids: number[]) => void
@@ -122,9 +126,10 @@ export function VesselRental({
   const { online } = useNetwork()
   const { status, user } = useAuth()
   const navigate = useNavigate()
-  const { state, key } = useLocation()
+  const { pathname, search, state, key } = useLocation()
   const serviceErrorId = useId()
   const servicesHeading = useRef<HTMLHeadingElement>(null)
+  const storageAlertRef = useRef<HTMLDivElement>(null)
   const [params] = useSearchParams()
   const today = todayInZagreb()
   const [initialDraft] = useState(() => {
@@ -213,6 +218,32 @@ export function VesselRental({
     stalePrices || (available && cents(dailyPrice) !== cents(quote.data.daily_price)),
     initialDraft.snapshot,
   )
+  // Keep the header login bridge in sync with the current in-memory selection (#268).
+  useEffect(() => {
+    registerActivePublicSelection({
+      vessel: vesselId,
+      vesselName,
+      start_date: period.start_date,
+      end_date: period.end_date,
+      services: ids,
+      ...(originSearch ? { originSearch } : {}),
+    })
+    return () => registerActivePublicSelection(null)
+  }, [vesselId, vesselName, period, ids, originSearch])
+
+  useEffect(() => {
+    setSelectionStorageErrorListener((targetVesselId) => {
+      if (targetVesselId === vesselId) setStorageError(true)
+    })
+    return () => setSelectionStorageErrorListener(null)
+  }, [vesselId])
+
+  useEffect(() => {
+    if (!storageError) return
+    storageAlertRef.current?.focus({ preventScroll: true })
+    storageAlertRef.current?.scrollIntoView({ block: 'center' })
+  }, [storageError])
+
   // The header login can be used before the first quote arrives.
   useEffect(() => {
     if ((window.history.state?.key ?? 'default') !== key) return
@@ -223,8 +254,9 @@ export function VesselRental({
       start_date: period.start_date,
       end_date: period.end_date,
       services: ids,
+      ...(originSearch ? { originSearch } : {}),
     })
-  }, [period, ids, vesselId, vesselName, key, snapshot])
+  }, [period, ids, vesselId, vesselName, originSearch, key, snapshot])
 
   const refreshServices = services.refetch
 
@@ -251,6 +283,14 @@ export function VesselRental({
       end_date: request.end_date,
       services: request.services,
     }
+    const selectionSaved = savePublicSelection({
+      vessel: vesselId,
+      vesselName,
+      start_date: request.start_date,
+      end_date: request.end_date,
+      services: request.services,
+      ...(originSearch ? { originSearch } : {}),
+    })
     try {
       saveReservationDraft(request)
     } catch {
@@ -259,15 +299,18 @@ export function VesselRental({
         return
       }
     }
-    savePublicSelection({
-      vessel: vesselId,
-      vesselName,
-      start_date: request.start_date,
-      end_date: request.end_date,
-      services: request.services,
-    })
+    if (status !== 'authenticated' && !selectionSaved) {
+      setStorageError(true)
+      return
+    }
     saveHistoryReservationDraft(request)
-    void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
+    void navigate(`/plovila/${vesselId}/rezervacija`, {
+      state: {
+        draft,
+        backTo: `${pathname}${search}`,
+        ...(originSearch ? { originSearch } : {}),
+      },
+    })
   }
 
   const hasServices = Boolean(services.data && services.data.length > 0)
@@ -417,7 +460,7 @@ export function VesselRental({
         {(status === 'anonymous' || user?.role === 'KORISNIK') && (
           <>
             {storageError && (
-              <Alert role="alert" color="red">
+              <Alert ref={storageAlertRef} tabIndex={-1} role="alert" color="red">
                 Odabir nije moguće spremiti. Omogućite pohranu podataka u pregledniku i pokušajte
                 ponovno.
               </Alert>

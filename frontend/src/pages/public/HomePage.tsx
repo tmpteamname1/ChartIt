@@ -61,7 +61,6 @@ import { formatDate, formatPrice } from '../../utils/format'
 import { latestReturn, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import {
   type AppliedFilter,
-  MAX_DAILY_PRICE,
   appliedFilters,
   parsePriceParam,
   restoreVesselPosition,
@@ -73,16 +72,6 @@ import styles from './HomePage.module.css'
 // Full rows in the three-column desktop and two-column tablet grids.
 const SEARCH_PAGE_SIZE = 24
 const SLOW_LOADING_MS = 4_000
-
-const priceInputProps = {
-  min: 0,
-  max: MAX_DAILY_PRICE,
-  clampBehavior: 'none' as const,
-  decimalScale: 2,
-  decimalSeparator: ',',
-  allowedDecimalSeparators: ['.', ','],
-  allowNegative: false,
-}
 
 const orderingOptions: { value: VesselOrdering; label: string }[] = [
   { value: 'name', label: 'Naziv: A–Ž' },
@@ -245,10 +234,22 @@ interface FilterError {
   maxPrice?: string
 }
 
+type DraftEdits = Partial<Record<keyof VesselFilters, string | null>>
+
 interface FilterDraft {
   key: string
-  params: URLSearchParams
+  edits: DraftEdits
   error?: FilterError
+}
+
+function applyDraftEdits(base: URLSearchParams, edits?: DraftEdits): URLSearchParams {
+  const next = new URLSearchParams(base)
+  if (!edits) return next
+  for (const [key, value] of Object.entries(edits)) {
+    if (value === null || value === '') next.delete(key)
+    else if (value !== undefined) next.set(key, value)
+  }
+  return next
 }
 
 function firstErrorFieldKey(error: FilterError): 'start' | 'end' | 'minPrice' | 'maxPrice' | null {
@@ -305,7 +306,7 @@ function HomePage() {
   // Recovering a missing page replaces the history entry, but it is still the same search.
   const searchKey: string = state?.searchKey ?? locationKey
   const draft = draftState?.key === searchKey ? draftState : null
-  const draftSearchParams = draft?.params ?? searchParams
+  const draftSearchParams = applyDraftEdits(searchParams, draft?.edits)
   const draftFilters = readFilters(draftSearchParams)
 
   const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
@@ -322,8 +323,9 @@ function HomePage() {
   const draftDirty =
     normalizedFilterSignature(draftSearchParams) !== normalizedFilterSignature(searchParams)
 
-  // Preserve partial/invalid decimal input until the search is applied.
+  // Preserve partial/invalid text input verbatim until the search is applied (#259).
   const priceValue = (field: 'min_price' | 'max_price') => draftSearchParams.get(field) ?? ''
+  const priceEdited = Boolean(draft && ('min_price' in draft.edits || 'max_price' in draft.edits))
   const start = draftFilters.start_date
   const end = draftFilters.end_date
   const earliestEnd = dayjs(start && start >= today ? start : today)
@@ -332,12 +334,12 @@ function HomePage() {
 
   const displayedMinPriceError =
     draft?.error?.minPrice ??
-    (draft ? undefined : urlMinPrice.error) ??
-    (!draft && urlPricesInverted ? 'Najniža cijena je veća od najviše.' : undefined)
+    (priceEdited ? undefined : urlMinPrice.error) ??
+    (!priceEdited && urlPricesInverted ? 'Najniža cijena je veća od najviše.' : undefined)
   const displayedMaxPriceError =
     draft?.error?.maxPrice ??
-    (draft ? undefined : urlMaxPrice.error) ??
-    (!draft && urlPricesInverted && urlMinPrice.value !== undefined
+    (priceEdited ? undefined : urlMaxPrice.error) ??
+    (!priceEdited && urlPricesInverted && urlMinPrice.value !== undefined
       ? `Najviša cijena mora biti barem ${formatPrice(String(urlMinPrice.value))}.`
       : undefined)
 
@@ -431,15 +433,16 @@ function HomePage() {
   const updateFilter = (field: keyof VesselFilters, value: string | number | null) => {
     setDraftState((current) => {
       const active = current?.key === searchKey ? current : null
-      const next = new URLSearchParams(active?.params ?? searchParams)
+      const nextEdits: DraftEdits = { ...active?.edits }
       if (value === null || value === '') {
-        next.delete(field)
+        nextEdits[field] = null
       } else {
-        next.set(field, String(value))
+        nextEdits[field] = String(value)
       }
-      const previousEnd = next.get('end_date')
+      const previousEnd =
+        'end_date' in nextEdits ? nextEdits.end_date : searchParams.get('end_date')
       if (field === 'start_date' && value && previousEnd && String(value) >= previousEnd) {
-        next.delete('end_date')
+        nextEdits.end_date = null
       }
       let error = active?.error
       if (error) {
@@ -454,7 +457,7 @@ function HomePage() {
         }
         error = Object.keys(nextError).length > 0 ? nextError : undefined
       }
-      return { key: searchKey, params: next, error }
+      return { key: searchKey, edits: nextEdits, error }
     })
   }
 
@@ -525,15 +528,15 @@ function HomePage() {
 
     if (Object.keys(error).length > 0) {
       if (error.minPrice || error.maxPrice) setMoreFiltersOpen(true)
-      setDraftState({ key: searchKey, params: draftSearchParams, error })
+      setDraftState({ key: searchKey, edits: draft?.edits ?? {}, error })
       focusInvalidField(error)
       return
     }
 
     const next = new URLSearchParams(draftSearchParams)
-    if (minParsed.raw !== undefined) next.set('min_price', minParsed.raw)
+    if (minParsed.value !== undefined) next.set('min_price', String(minParsed.value))
     else next.delete('min_price')
-    if (maxParsed.raw !== undefined) next.set('max_price', maxParsed.raw)
+    if (maxParsed.value !== undefined) next.set('max_price', String(maxParsed.value))
     else next.delete('max_price')
     if (filters.ordering) next.set('ordering', filters.ordering)
     else next.delete('ordering')
@@ -573,38 +576,41 @@ function HomePage() {
     changeResults(next)
   }
 
+  const dropDraftFields = (fields: (keyof VesselFilters)[], errorGroup?: 'date' | 'price') => {
+    if (!draft) return
+    const nextEdits: DraftEdits = { ...draft.edits }
+    for (const key of fields) delete nextEdits[key]
+    let nextError = draft.error
+    if (nextError && errorGroup === 'price') {
+      const { minPrice: _min, maxPrice: _max, ...rest } = nextError
+      nextError = Object.keys(rest).length > 0 ? rest : undefined
+    }
+    if (nextError && errorGroup === 'date') {
+      const { start: _s, end: _e, ...rest } = nextError
+      nextError = Object.keys(rest).length > 0 ? rest : undefined
+    }
+    if (Object.keys(nextEdits).length === 0 && !nextError) {
+      setDraftState(null)
+    } else {
+      setDraftState({ key: searchKey, edits: nextEdits, error: nextError })
+    }
+  }
+
   const removeFilter = (field: AppliedFilter['key']) => {
-    const removeKeys = (params: URLSearchParams) => {
-      const next = new URLSearchParams(params)
-      if (field === 'start_date') {
-        next.delete('start_date')
-        next.delete('end_date')
-      } else if (field === 'price_range') {
-        next.delete('min_price')
-        next.delete('max_price')
-      } else {
-        next.delete(field)
-      }
-      next.delete('page')
-      return next
+    const nextUrl = new URLSearchParams(searchFilters(urlParams, today))
+    if (field === 'start_date') {
+      nextUrl.delete('start_date')
+      nextUrl.delete('end_date')
+      dropDraftFields(['start_date', 'end_date'], 'date')
+    } else if (field === 'price_range') {
+      nextUrl.delete('min_price')
+      nextUrl.delete('max_price')
+      dropDraftFields(['min_price', 'max_price'], 'price')
+    } else {
+      nextUrl.delete(field)
+      dropDraftFields([field], field === 'min_price' || field === 'max_price' ? 'price' : undefined)
     }
-    const nextUrl = removeKeys(searchFilters(urlParams, today))
-    if (draft) {
-      const nextDraft = removeKeys(draft.params)
-      let nextError = draft.error
-      if (
-        nextError &&
-        (field === 'price_range' || field === 'min_price' || field === 'max_price')
-      ) {
-        const { minPrice: _min, maxPrice: _max, ...rest } = nextError
-        nextError = Object.keys(rest).length > 0 ? rest : undefined
-      }
-      if (nextError && field === 'start_date') {
-        const { start: _s, end: _e, ...rest } = nextError
-        nextError = Object.keys(rest).length > 0 ? rest : undefined
-      }
-      setDraftState({ key: searchKey, params: nextDraft, error: nextError })
-    }
+    nextUrl.delete('page')
     setSearchParams(nextUrl, { state: { showResults: true, searchKey } })
   }
 
@@ -617,7 +623,8 @@ function HomePage() {
     if (minVal !== null) next.set('max_price', minVal)
     else next.delete('max_price')
     next.delete('page')
-    changeResults(next)
+    dropDraftFields(['min_price', 'max_price'], 'price')
+    setSearchParams(next, { state: { showResults: true, searchKey } })
   }
 
   const clearPriceFilters = () => {
@@ -625,7 +632,8 @@ function HomePage() {
     next.delete('min_price')
     next.delete('max_price')
     next.delete('page')
-    changeResults(next)
+    dropDraftFields(['min_price', 'max_price'], 'price')
+    setSearchParams(next, { state: { showResults: true, searchKey } })
   }
 
   const clearFilters = () => {
@@ -924,27 +932,25 @@ function HomePage() {
                       />
                     </Grid.Col>
                     <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                      <NumberInput
+                      <TextInput
                         label="Najniža cijena (€ / dan)"
                         ref={minPriceField}
+                        inputMode="decimal"
+                        autoComplete="off"
                         error={displayedMinPriceError}
-                        {...priceInputProps}
                         value={priceValue('min_price')}
-                        onChange={(value) =>
-                          updateFilter('min_price', value === '' ? null : String(value))
-                        }
+                        onChange={(event) => updateFilter('min_price', event.currentTarget.value)}
                       />
                     </Grid.Col>
                     <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
-                      <NumberInput
+                      <TextInput
                         label="Najviša cijena (€ / dan)"
                         ref={maxPriceField}
+                        inputMode="decimal"
+                        autoComplete="off"
                         error={displayedMaxPriceError}
-                        {...priceInputProps}
                         value={priceValue('max_price')}
-                        onChange={(value) =>
-                          updateFilter('max_price', value === '' ? null : String(value))
-                        }
+                        onChange={(event) => updateFilter('max_price', event.currentTarget.value)}
                       />
                     </Grid.Col>
                   </Grid>
