@@ -1,13 +1,9 @@
 // Platform administration API for ADMINISTRATOR (#228–#231): companies and owner assignment
 // (#228), user accounts (#229), categories and ports (#230).
-// Users, categories and ports call the merged backend endpoints; companies use an in-memory mock
-// until #228 is merged. Switch the company calls and owner lookup together in #235.
-// client.ts already provides apiPatch and apiDelete (#214). DecimalField values stay strings.
 
 import type { Role } from '../auth/roles'
 import type { NamedRef, Paginated } from './catalog'
 import { apiDelete, apiGet, apiPatch, apiPost, toQueryString } from './client'
-import { platformCompanyMock } from './mocks/platform'
 
 export interface PlatformCompanyOwner {
   id: number
@@ -143,41 +139,29 @@ function listQuery(params: { page?: number; search?: string }): string {
 }
 
 // GET /api/platform/companies/?search=&is_active=&page=&page_size= (#228).
-// Mocked until #228 is merged.
 export function getPlatformCompanies(
   params: PlatformCompanyFilters = {},
   signal?: AbortSignal,
 ): Promise<Paginated<PlatformCompany>> {
-  // Real call after #228:
-  // return apiGet<Paginated<PlatformCompany>>(`/api/platform/companies/${listQuery(params)}`, signal)
-  return platformCompanyMock.list(params, signal)
+  return apiGet<Paginated<PlatformCompany>>(`/api/platform/companies/${listQuery(params)}`, signal)
 }
 
 // GET /api/platform/companies/<id>/ (#228). Includes future_confirmed_count.
-// Mocked until #228 is merged.
 export function getPlatformCompany(
   id: number,
   signal?: AbortSignal,
 ): Promise<PlatformCompanyDetail> {
-  // Real call after #228:
-  // return apiGet<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, signal)
-  return platformCompanyMock.get(id, signal)
+  return apiGet<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, signal)
 }
 
 // POST /api/platform/companies/ (201, #228). Duplicate or invalid OIB answers 400 on field oib.
-// Mocked until #228 is merged.
 export function createCompany(data: CompanyInput): Promise<PlatformCompany> {
-  // Real call after #228:
-  // return apiPost<PlatformCompany>('/api/platform/companies/', data)
-  return platformCompanyMock.create(data)
+  return apiPost<PlatformCompany>('/api/platform/companies/', data)
 }
 
 // PATCH /api/platform/companies/<id>/ (200, #228). Does not change is_active.
-// Mocked until #228 is merged.
 export function updateCompany(id: number, data: CompanyUpdate): Promise<PlatformCompanyDetail> {
-  // Real call after #228:
-  // return apiPatch<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, data)
-  return platformCompanyMock.update(id, data)
+  return apiPatch<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, data)
 }
 
 // #229 searches by substring, so an exact email may appear on a later page.
@@ -187,10 +171,8 @@ export async function findOwnerCandidate(
 ): Promise<PlatformUser | null> {
   const search = email.trim().toLowerCase()
   if (!search) return null
-  // Use getPlatformUsers in #235 once owner assignment uses the same accounts.
-  const listCandidates = platformCompanyMock.listOwnerCandidates
   for (let page = 1; ; page++) {
-    const { results, next } = await listCandidates(
+    const { results, next } = await getPlatformUsers(
       { search, is_active: true, page, page_size: 100 },
       signal,
     )
@@ -203,28 +185,19 @@ export async function findOwnerCandidate(
 // POST /api/platform/companies/<id>/owner/ (200, #228) with { email, replace }.
 // Answers 400 on email for missing/inactive/admin/other-company accounts, and 409 owner_exists
 // when the company already has an owner and replace is not true.
-// Mocked until #228 is merged.
 export function assignOwner(id: number, email: string, replace = false): Promise<PlatformCompany> {
-  // Real call after #228:
-  // return apiPost<PlatformCompany>(`/api/platform/companies/${id}/owner/`, { email, replace })
-  return platformCompanyMock.assignOwner(id, email, replace)
+  return apiPost<PlatformCompany>(`/api/platform/companies/${id}/owner/`, { email, replace })
 }
 
 // POST /api/platform/companies/<id>/deactivate/ (200, #228). Rejects pending requests and keeps
 // confirmed bookings. Already inactive returns 200 without changes (UC-15, 4a).
-// Mocked until #228 is merged.
 export function deactivateCompany(id: number): Promise<CompanyDeactivationResult> {
-  // Real call after #228:
-  // return apiPost<CompanyDeactivationResult>(`/api/platform/companies/${id}/deactivate/`)
-  return platformCompanyMock.deactivate(id)
+  return apiPost<CompanyDeactivationResult>(`/api/platform/companies/${id}/deactivate/`)
 }
 
 // POST /api/platform/companies/<id>/activate/ (200, #228).
-// Mocked until #228 is merged.
 export function activateCompany(id: number): Promise<PlatformCompany> {
-  // Real call after #228:
-  // return apiPost<PlatformCompany>(`/api/platform/companies/${id}/activate/`)
-  return platformCompanyMock.activate(id)
+  return apiPost<PlatformCompany>(`/api/platform/companies/${id}/activate/`)
 }
 
 // GET /api/platform/users/?search=&role=&is_active=&page=&page_size= (#229).
