@@ -12,10 +12,10 @@ from accounts.models import User
 from fleet.models import Category, Port, Vessel
 from reservations.domain import RentalPeriod
 from reservations.models import Reservation
-from reservations.services import ReservationService, default_service
+from reservations.services import DjangoReservationRepository, ReservationService, default_service
 
 from .models import Company
-from .services import deactivate_company
+from .services import assign_owner, deactivate_company
 
 URL = '/api/platform/companies/'
 JSON = 'application/json'
@@ -301,3 +301,104 @@ class DeactivationConcurrencyTests(TransactionTestCase):
         company.refresh_from_db()
         self.assertFalse(company.is_active)
         self.assertFalse(Reservation.objects.filter(status='REQUESTED').exists())
+
+
+class OwnerAssignmentConcurrencyTests(TransactionTestCase):
+    """Two database connections: a user becomes an owner while a reservation is being saved."""
+
+    def setUp(self):
+        fields = {'address': 'Riva 1', 'email': 't@example.com', 'phone': '021123456'}
+        self.company = Company.objects.create(name='Adria', oib='69435151530', **fields)
+        self.other = Company.objects.create(name='Bura', oib='12345678903', **fields)
+        self.employee = make_user('djelatnik', User.Role.DJELATNIK, self.company)
+        self.customer = make_user('ana')
+        self.vessel = Vessel.objects.create(
+            company=self.company,
+            category=Category.objects.create(name='Jedrilica'),
+            home_port=Port.objects.create(name='Split', latitude='43.5', longitude='16.4'),
+            name='Burin',
+            length_m='12.00',
+            max_people=6,
+            cabins=3,
+            year_built=2015,
+            daily_price='100.00',
+        )
+        start = timezone.localdate() + timedelta(days=10)
+        self.period = RentalPeriod(start, start + timedelta(days=2))
+
+    def assert_assignment_sees_the_reservation(self, book):
+        paused, resume = Event(), Event()
+        errors = []
+        save = DjangoReservationRepository.save
+
+        def wait_then_save(*args):
+            paused.set()  # the role is checked, the reservation is not saved yet
+            resume.wait(10)
+            save(*args)
+
+        def run(work):
+            try:
+                work()
+            except Exception as exc:  # noqa: BLE001 - checked by the main thread
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        def assign():
+            assign_owner(self.other.pk, self.customer.email, replace=False)
+
+        with patch.object(DjangoReservationRepository, 'save', wait_then_save):
+            booking = Thread(target=run, args=(book,))
+            assignment = Thread(target=run, args=(assign,))
+            booking.start()
+            self.assertTrue(paused.wait(10))
+            assignment.start()
+            assignment.join(2)  # with the fix it is still waiting for the user row
+            resume.set()
+            booking.join(10)
+            assignment.join(10)
+
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.role, User.Role.KORISNIK)
+        self.assertEqual(Reservation.objects.filter(customer=self.customer).count(), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('email', errors[0].detail)
+
+    def test_customer_request(self):
+        self.assert_assignment_sees_the_reservation(
+            lambda: default_service().create_request(
+                customer=self.customer,
+                vessel_id=self.vessel.pk,
+                period=self.period,
+                number_of_people=2,
+                service_ids=[],
+                expected_total='200.00',
+            )
+        )
+
+    def test_reservation_from_company_panel(self):
+        self.assert_assignment_sees_the_reservation(
+            lambda: default_service().create_for_customer(
+                employee=self.employee,
+                customer_email=self.customer.email,
+                vessel_id=self.vessel.pk,
+                period=self.period,
+                number_of_people=2,
+                service_ids=[],
+            )
+        )
+
+    def test_role_changed_after_the_first_check_is_noticed(self):
+        stale = User.objects.get(pk=self.customer.pk)
+        assign_owner(self.other.pk, self.customer.email, replace=False)
+
+        with self.assertRaises(exceptions.PermissionDenied):
+            default_service().create_request(
+                customer=stale,
+                vessel_id=self.vessel.pk,
+                period=self.period,
+                number_of_people=2,
+                service_ids=[],
+                expected_total='200.00',
+            )
+        self.assertFalse(Reservation.objects.exists())

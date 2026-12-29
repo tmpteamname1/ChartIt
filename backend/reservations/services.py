@@ -83,6 +83,9 @@ class CustomerDirectory(Protocol):
     def find_by_email(self, email) -> User | None:
         """Return the user with the e-mail address (case-insensitive) or None."""
 
+    def get_for_update(self, user_id) -> User:
+        """Return the user as stored now, locked until the end of the transaction."""
+
 
 class ReservationNotifier(Protocol):
     def notify_confirmed(self, reservation: Reservation) -> None: ...
@@ -128,10 +131,7 @@ class ReservationService:
         """The account a panel reservation can be created for; errors are put next to `field`."""
         _require_staff(employee)
         customer = self.customers.find_by_email(email)
-        if customer is None or not customer.is_active:
-            raise invalid(field, CUSTOMER_NOT_REGISTERED_ERROR)
-        if customer.role != User.Role.KORISNIK:
-            raise invalid(field, NOT_A_CUSTOMER_ERROR)
+        _require_customer(customer, field)
         return customer
 
     # Creating reservations
@@ -142,6 +142,10 @@ class ReservationService:
         """Customer's reservation request (UC-02). Nothing is saved if the total changed."""
         _require_role(customer, (User.Role.KORISNIK,))
         with transaction.atomic():
+            # The role may have changed since the request started. The row stays locked
+            # until commit, so it can't change while the reservation is being saved.
+            customer = self.customers.get_for_update(customer.pk)
+            _require_role(customer, (User.Role.KORISNIK,))
             reservation, selected = self._build(
                 customer, vessel_id, period, number_of_people, service_ids, Status.REQUESTED
             )
@@ -157,6 +161,9 @@ class ReservationService:
         customer = self.find_customer(employee, customer_email, field='customer_email')
 
         with transaction.atomic():
+            # Checked again on the locked row, as in create_request.
+            customer = self.customers.get_for_update(customer.pk)
+            _require_customer(customer, 'customer_email')
             reservation, selected = self._build(
                 customer,
                 vessel_id,
@@ -291,6 +298,13 @@ def _require_role(user, roles):
         raise exceptions.PermissionDenied()
 
 
+def _require_customer(user, field):
+    if user is None or not user.is_active:
+        raise invalid(field, CUSTOMER_NOT_REGISTERED_ERROR)
+    if user.role != User.Role.KORISNIK:
+        raise invalid(field, NOT_A_CUSTOMER_ERROR)
+
+
 def _require_staff(user):
     _require_role(user, STAFF_ROLES)
     if user.company_id is None or not user.company.is_active:
@@ -367,6 +381,10 @@ class DjangoFleetCatalog:
 class DjangoCustomerDirectory:
     def find_by_email(self, email):
         return User.objects.filter(email__iexact=(email or '').strip()).first()
+
+    def get_for_update(self, user_id):
+        # no_key: rows that only point to the user, such as reservations, are not blocked.
+        return User.objects.select_for_update(no_key=True).get(pk=user_id)
 
 
 def default_service():
