@@ -72,6 +72,9 @@ class FakeCustomers:
     def find_by_email(self, email):
         return self.users.get(email.lower())
 
+    def get_for_update(self, user_id):
+        return next(u for u in self.users.values() if u.pk == user_id)
+
 
 class FakeNotifier:
     def __init__(self):

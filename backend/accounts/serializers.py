@@ -19,6 +19,7 @@ ADMIN_DEACTIVATED_EMPLOYEE_ERROR = (
 EMPLOYEE_NOT_REGISTERED_ERROR = (
     'Korisnik s tom adresom nije registriran. Osoba se prvo mora prijaviti Google računom.'
 )
+SECOND_OWNER_ERROR = 'Tvrtka već ima aktivnog vlasnika.'
 EMPLOYEE_UNAVAILABLE_ERROR = 'Račun već pripada tvrtki ili je administrator.'
 
 
@@ -67,6 +68,16 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
         return value
 
     def validate_is_active(self, value):
+        if (
+            value
+            and self.instance.role == User.Role.VLASNIK
+            and User.objects.filter(
+                role=User.Role.VLASNIK, is_active=True, company_id=self.instance.company_id
+            )
+            .exclude(pk=self.instance.pk)
+            .exists()
+        ):
+            raise serializers.ValidationError(SECOND_OWNER_ERROR)
         if not value and self.instance.pk == self.context['request'].user.pk:
             raise serializers.ValidationError('Ne možete deaktivirati vlastiti račun.')
         if (
