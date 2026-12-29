@@ -1,24 +1,8 @@
-// Tests for the platform administration API module (#231): real endpoints for users (#229),
-// categories and ports (#230), and the in-memory mock for companies until #228 is merged.
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { before, beforeEach, test } from 'node:test'
+import { before, test } from 'node:test'
 import { build } from 'vite'
 
 let api
-
-function oibWithCheckDigit(firstTen) {
-  let remainder = 10
-  for (const ch of firstTen) {
-    remainder = (remainder + Number(ch)) % 10
-    if (remainder === 0) remainder = 10
-    remainder = (remainder * 2) % 11
-  }
-  const check = 11 - remainder
-  return `${firstTen}${check === 10 ? 0 : check}`
-}
 
 function jsonResponse(body, status = 200) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -52,35 +36,16 @@ function stubBrowser(t, handler) {
 }
 
 before(async () => {
-  const platformPath = path.resolve('src/api/platform.ts').replaceAll('\\', '/')
-  const mockPath = path.resolve('src/api/mocks/platform.ts').replaceAll('\\', '/')
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chartit-platform-api-'))
-  const entryPath = path.join(tempDir, 'entry.ts')
-
-  // Bundle both from one entry so resetPlatformMock() clears the exact state used by platform.ts.
-  let code
-  try {
-    fs.writeFileSync(
-      entryPath,
-      `export * from ${JSON.stringify(platformPath)}\nexport { resetPlatformMock } from ${JSON.stringify(mockPath)}\n`,
-    )
-    const bundle = await build({
-      configFile: false,
-      logLevel: 'silent',
-      build: {
-        write: false,
-        lib: { entry: entryPath, formats: ['es'], fileName: 'platform-test' },
-      },
-    })
-    code = [bundle].flat()[0].output[0].code
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true })
-  }
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      lib: { entry: 'src/api/platform.ts', formats: ['es'] },
+    },
+  })
+  const code = [bundle].flat()[0].output[0].code
   api = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
-})
-
-beforeEach(() => {
-  api.resetPlatformMock()
 })
 
 test('platformKeys builds hierarchical cache keys', () => {
@@ -227,252 +192,116 @@ test('category and port functions call real #230 endpoints and handle 204 and in
   }
 })
 
-test('mocked company list supports pagination, search and status filters', async () => {
-  const page1 = await api.getPlatformCompanies()
-  assert.equal(page1.count, 24)
-  assert.equal(page1.results.length, 20)
-  assert.equal(page1.previous, null)
-  assert.ok(page1.next)
-  assert.equal('future_confirmed_count' in page1.results[0], false)
-
-  const page2 = await api.getPlatformCompanies({ page: 2 })
-  assert.equal(page2.results.length, 4)
-  assert.equal(page2.next, null)
-  assert.ok(page2.previous)
-
-  const page3Err = await api.getPlatformCompanies({ page: 3 }).catch((e) => e)
-  assert.equal(page3Err.status, 404)
-
-  const byName = await api.getPlatformCompanies({ search: 'adria' })
-  assert.equal(byName.count, 1)
-  assert.equal(byName.results[0].name, 'Adria Charter d.o.o.')
-
-  const byOib = await api.getPlatformCompanies({ search: oibWithCheckDigit('1000000002') })
-  assert.equal(byOib.count, 1)
-  assert.equal(byOib.results[0].name, 'Kvarner Sails d.o.o.')
-
-  const inactive = await api.getPlatformCompanies({ is_active: false })
-  assert.equal(inactive.count, 3)
-  assert(inactive.results.every((c) => !c.is_active))
-
-  const active = await api.getPlatformCompanies({ is_active: true })
-  assert.equal(active.count, 21)
-  assert(active.results.every((c) => c.is_active))
-
-  const detail = await api.getPlatformCompany(1)
+test('company queries send filters, pagination and the abort signal to #228', async (t) => {
+  const { signal } = new AbortController()
+  const calls = stubBrowser(t, (url, init) => {
+    assert.equal(init.signal, signal)
+    assert.equal(init.method, 'GET')
+    if (url.endsWith('/42/')) return jsonResponse({ id: 42, future_confirmed_count: 5 })
+    return jsonResponse({ count: 0, results: [], next: null, previous: null })
+  })
+  await api.getPlatformCompanies({ search: '  ', page: 1 }, signal)
+  await api.getPlatformCompanies(
+    { search: '  A & B ', is_active: false, page: 2, page_size: 10 },
+    signal,
+  )
+  const detail = await api.getPlatformCompany(42, signal)
   assert.equal(detail.future_confirmed_count, 5)
-  const missingErr = await api.getPlatformCompany(9999).catch((e) => e)
-  assert.equal(missingErr.status, 404)
+  assert.deepEqual(
+    calls.map((call) => call.url),
+    [
+      '/api/platform/companies/',
+      '/api/platform/companies/?search=A+%26+B&is_active=false&page=2&page_size=10',
+      '/api/platform/companies/42/',
+    ],
+  )
 })
 
-test('mocked createCompany and updateCompany enforce OIB and field validation', async () => {
-  const blankErr = await api
-    .createCompany({ name: ' ', oib: '', address: '', email: 'not-an-email', phone: '' })
-    .catch((e) => e)
-  assert.equal(blankErr.status, 400)
-  assert.deepEqual(blankErr.errors, {
-    name: ['Ovo polje ne smije biti prazno.'],
-    oib: ['Ovo polje ne smije biti prazno.'],
-    address: ['Ovo polje ne smije biti prazno.'],
-    email: ['Unesite valjanu adresu e-pošte.'],
-    phone: ['Ovo polje ne smije biti prazno.'],
-  })
-
-  const shortOibErr = await api
-    .createCompany({
-      name: 'Nova d.o.o.',
-      oib: '12345',
-      address: 'Riva 1',
-      email: 'nova@example.com',
-      phone: '+38521000099',
-    })
-    .catch((e) => e)
-  assert.deepEqual(shortOibErr.errors.oib, ['OIB mora sadržavati točno 11 znamenki.'])
-
-  const validOib = oibWithCheckDigit('2000000001')
-  const wrongCheckDigit = `${validOib.slice(0, 10)}${(Number(validOib[10]) + 1) % 10}`
-  const badChecksumErr = await api
-    .createCompany({
-      name: 'Nova d.o.o.',
-      oib: wrongCheckDigit,
-      address: 'Riva 1',
-      email: 'nova@example.com',
-      phone: '+38521000099',
-    })
-    .catch((e) => e)
-  assert.deepEqual(badChecksumErr.errors.oib, [
-    'OIB nije ispravan (neispravna kontrolna znamenka).',
-  ])
-
-  // Duplicate OIB of an inactive company (#8) must still be rejected.
-  const duplicateErr = await api
-    .createCompany({
-      name: 'Duplikat d.o.o.',
-      oib: oibWithCheckDigit('1000000008'),
-      address: 'Riva 2',
-      email: 'dup@example.com',
-      phone: '+38521000098',
-    })
-    .catch((e) => e)
-  assert.deepEqual(duplicateErr.errors.oib, ['Tvrtka s ovim OIB-om već postoji.'])
-
-  const created = await api.createCompany({
-    name: '  Nova Charter d.o.o.  ',
-    oib: validOib,
-    address: 'Obala 9, 21000 Split',
-    email: 'nova@example.com',
-    phone: '+38521000099',
-  })
-  assert.equal(created.name, 'Nova Charter d.o.o.')
-  assert.equal(created.is_active, true)
-  assert.equal(created.owner, null)
-
-  // Keeping the same OIB on update is allowed; is_active is ignored on PATCH.
-  const updated = await api.updateCompany(created.id, {
-    oib: validOib,
-    phone: '+38521000100',
-    is_active: false,
-  })
-  assert.equal(updated.phone, '+38521000100')
-  assert.equal(updated.is_active, true)
-  assert.equal(updated.name, 'Nova Charter d.o.o.')
-
-  const updateDupErr = await api
-    .updateCompany(created.id, { oib: oibWithCheckDigit('1000000001') })
-    .catch((e) => e)
-  assert.deepEqual(updateDupErr.errors.oib, ['Tvrtka s ovim OIB-om već postoji.'])
-})
-
-test('mocked assignOwner rejects unknown accounts without querying the users API', async (t) => {
-  const calls = stubBrowser(t, (url) => assert.fail(`Unexpected request to ${url}`))
-
-  await assert.rejects(api.assignOwner(5, 'test-korisnik@example.com'), {
-    status: 400,
-    code: 'invalid',
-    errors: { email: ['Nema korisnika s tom adresom e-pošte.'] },
-  })
-  assert.equal(calls.length, 0)
-  assert.equal((await api.getPlatformCompany(5)).owner, null)
-})
-
-test('mocked assignOwner enforces #228 eligibility and requires confirmation to replace an owner', async () => {
-  const inactiveErr = await api.assignOwner(5, 'neaktivni.korisnik@example.com').catch((e) => e)
-  assert.equal(inactiveErr.status, 400)
-  assert.deepEqual(inactiveErr.errors, { email: ['Nema korisnika s tom adresom e-pošte.'] })
-
-  const adminErr = await api.assignOwner(5, 'admin@chartit.example').catch((e) => e)
-  assert.equal(adminErr.status, 400)
-  assert.deepEqual(adminErr.errors, { email: ['Administrator ne može biti vlasnik tvrtke.'] })
-
-  const otherCompanyErr = await api.assignOwner(5, 'igor.djelatnik@example.com').catch((e) => e)
-  assert.equal(otherCompanyErr.status, 400)
-  assert.deepEqual(otherCompanyErr.errors, { email: ['Korisnik već pripada drugoj tvrtki.'] })
-
-  // Assign a free KORISNIK to ownerless company #5.
-  const assigned = await api.assignOwner(5, 'nika.lovric@example.com')
-  assert.equal(assigned.owner?.email, 'nika.lovric@example.com')
-
-  // Company #1 already has Marko Kovač as owner -> 409 owner_exists without replace.
-  const conflictErr = await api.assignOwner(1, 'matej.grgic@example.com', false).catch((e) => e)
-  assert.equal(conflictErr.status, 409)
-  assert.equal(conflictErr.code, 'owner_exists')
-
-  // With replace: true, Matej replaces Marko and Marko becomes free for company #12.
-  const replaced = await api.assignOwner(1, 'matej.grgic@example.com', true)
-  assert.equal(replaced.owner?.email, 'matej.grgic@example.com')
-  const reassignedOldOwner = await api.assignOwner(12, 'marko.kovac@example.com')
-  assert.equal(reassignedOldOwner.owner?.email, 'marko.kovac@example.com')
-})
-
-test('mocked deactivateCompany and activateCompany are idempotent and preserve future bookings', async () => {
-  const first = await api.deactivateCompany(1)
-  assert.equal(first.is_active, false)
-  assert.equal(first.rejected_requests_count, 3)
-
-  const detail = await api.getPlatformCompany(1)
-  assert.equal(detail.is_active, false)
-  assert.equal(detail.future_confirmed_count, 5)
-
-  const second = await api.deactivateCompany(1)
-  assert.equal(second.is_active, false)
-  assert.equal(second.rejected_requests_count, 0)
-
-  const reactivated = await api.activateCompany(1)
-  assert.equal(reactivated.is_active, true)
-
-  const missingDeactivate = await api.deactivateCompany(9999).catch((e) => e)
-  assert.equal(missingDeactivate.status, 404)
-  const missingActivate = await api.activateCompany(9999).catch((e) => e)
-  assert.equal(missingActivate.status, 404)
-})
-
-test('mocked company list ignores invalid page_size values and respects AbortSignal', async () => {
-  for (const page_size of [Number.NaN, 0, -5, 2.5]) {
-    const res = await api.getPlatformCompanies({ page_size })
-    assert.equal(res.results.length, 20)
-    assert.equal(res.count, 24)
+test('company writes use CSRF and send only the relevant fields', async (t) => {
+  const input = {
+    name: 'Adria',
+    oib: '69435151530',
+    address: 'Riva 1',
+    email: 'adria@example.com',
+    phone: '021123456',
   }
+  const company = { ...input, id: 42, owner: null, is_active: true }
+  const email = 'ana@example.com'
+  const calls = stubBrowser(t, (url, init) => {
+    if (url.endsWith('/deactivate/')) {
+      return jsonResponse({ ...company, is_active: false, rejected_requests_count: 3 })
+    }
+    if (url.endsWith('/owner/')) return jsonResponse({ ...company, owner: { id: 7, email } })
+    if (init.method === 'PATCH')
+      return jsonResponse({ ...company, phone: '123', future_confirmed_count: 2 })
+    return jsonResponse(company, url.endsWith('/companies/') ? 201 : 200)
+  })
 
-  const capped = await api.getPlatformCompanies({ page_size: 500 })
-  assert.equal(capped.results.length, 24)
-  assert.equal(capped.next, null)
+  assert.deepEqual(await api.createCompany(input), company)
+  assert.equal((await api.updateCompany(42, { phone: '123' })).future_confirmed_count, 2)
+  assert.equal((await api.assignOwner(42, email)).owner.email, email)
+  await api.assignOwner(42, email, true)
+  assert.equal((await api.deactivateCompany(42)).rejected_requests_count, 3)
+  assert.equal((await api.activateCompany(42)).is_active, true)
 
+  for (const call of calls) assert.equal(call.headers['X-CSRFToken'], 'test-csrf-token')
+  assert.deepEqual(
+    calls.map(({ method, url, body }) => [
+      method,
+      url,
+      body === undefined ? undefined : JSON.parse(body),
+    ]),
+    [
+      ['POST', '/api/platform/companies/', input],
+      ['PATCH', '/api/platform/companies/42/', { phone: '123' }],
+      ['POST', '/api/platform/companies/42/owner/', { email, replace: false }],
+      ['POST', '/api/platform/companies/42/owner/', { email, replace: true }],
+      ['POST', '/api/platform/companies/42/deactivate/', undefined],
+      ['POST', '/api/platform/companies/42/activate/', undefined],
+    ],
+  )
+})
+
+test('assignOwner preserves field errors and requires explicit confirmation after owner_exists', async (t) => {
+  const errors = { email: ['Korisnik već pripada drugoj tvrtki.'] }
+  const calls = stubBrowser(t, (_, init) => {
+    if (JSON.parse(init.body).email === 'ana@example.com') {
+      return jsonResponse({ detail: 'Tvrtka već ima vlasnika.', code: 'owner_exists' }, 409)
+    }
+    return jsonResponse({ detail: 'Uneseni podaci nisu ispravni.', code: 'invalid', errors }, 400)
+  })
+  await assert.rejects(api.assignOwner(42, 'igor@example.com'), { status: 400, errors })
+  await assert.rejects(api.assignOwner(42, 'ana@example.com'), {
+    status: 409,
+    code: 'owner_exists',
+  })
+  assert.equal(calls.length, 2)
+})
+
+test('owner lookup ignores empty input, partial matches and inactive users, and forwards cancellation', async (t) => {
   const controller = new AbortController()
+  const calls = stubBrowser(t, (_, { signal }) => {
+    assert.equal(signal, controller.signal)
+    signal.throwIfAborted()
+    return jsonResponse({
+      count: 2,
+      next: null,
+      previous: null,
+      results: [
+        { email: 'ivana@example.com', is_active: true },
+        { email: 'ana@example.com', is_active: false },
+      ],
+    })
+  })
+  assert.equal(await api.findOwnerCandidate('  '), null)
+  assert.equal(calls.length, 0)
+  assert.equal(await api.findOwnerCandidate(' ANA@example.com ', controller.signal), null)
+  assert.equal(
+    calls[0].url,
+    '/api/platform/users/?search=ana%40example.com&is_active=true&page_size=100',
+  )
   controller.abort()
-  const abortErr = await api.getPlatformCompanies({}, controller.signal).catch((e) => e)
-  assert.equal(abortErr.name, 'AbortError')
-})
-
-test('mocked assignOwner can promote an employee of the same company', async () => {
-  const promoted = await api.assignOwner(1, '  IGOR.Djelatnik@example.com  ', true)
-  assert.equal(promoted.owner?.email, 'igor.djelatnik@example.com')
-})
-
-test('mocked assignOwner prevents concurrent assignments of one account to two companies', async () => {
-  const [res1, res2] = await Promise.allSettled([
-    api.assignOwner(5, 'nika.lovric@example.com'),
-    api.assignOwner(12, 'nika.lovric@example.com'),
-  ])
-  const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled')
-  const rejected = [res1, res2].filter((r) => r.status === 'rejected')
-  assert.equal(fulfilled.length, 1)
-  assert.equal(rejected.length, 1)
-  assert.equal(rejected[0].reason.status, 400)
-  assert.equal(rejected[0].reason.code, 'invalid')
-  assert.deepEqual(rejected[0].reason.errors, { email: ['Korisnik već pripada drugoj tvrtki.'] })
-
-  const company5 = await api.getPlatformCompany(5)
-  const company12 = await api.getPlatformCompany(12)
-  const owners = [company5.owner?.email ?? null, company12.owner?.email ?? null]
-  assert.equal(owners.filter((email) => email === 'nika.lovric@example.com').length, 1)
-  assert.equal(owners.filter((email) => email === null).length, 1)
-})
-
-test('mocked findOwnerCandidate matches active accounts case-insensitively and respects AbortSignal', async () => {
-  const found = await api.findOwnerCandidate('  NIKA.Lovric@example.com  ')
-  assert.ok(found)
-  assert.equal(found.email, 'nika.lovric@example.com')
-  assert.equal(found.role, 'KORISNIK')
-  assert.equal(found.company, null)
-
-  // Mutating the returned copy must not affect internal mock state.
-  found.first_name = 'Promijenjeno'
-  const refetched = await api.findOwnerCandidate('nika.lovric@example.com')
-  assert.equal(refetched.first_name, 'Nika')
-
-  // Employee match preserves company copy.
-  const employee = await api.findOwnerCandidate('igor.djelatnik@example.com')
-  assert.ok(employee)
-  assert.deepEqual(employee.company, { id: 1, name: 'Adria Charter d.o.o.' })
-
-  // Inactive and unknown accounts return null.
-  assert.equal(await api.findOwnerCandidate('neaktivni.korisnik@example.com'), null)
-  assert.equal(await api.findOwnerCandidate('nepostojeci@example.com'), null)
-
-  const controller = new AbortController()
-  controller.abort()
-  const abortErr = await api
-    .findOwnerCandidate('nika.lovric@example.com', controller.signal)
-    .catch((e) => e)
-  assert.equal(abortErr.name, 'AbortError')
+  await assert.rejects(api.findOwnerCandidate('ana@example.com', controller.signal), {
+    name: 'AbortError',
+  })
 })
