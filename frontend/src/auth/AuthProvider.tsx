@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
 import { setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
@@ -43,6 +43,7 @@ async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false)
+  const clearSessionExpired = useCallback(() => setSessionExpired(false), [])
   const queryClient = useQueryClient()
   const { data, isPending } = useQuery({
     queryKey: ME_KEY,
@@ -84,6 +85,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
       status,
       user,
       sessionExpired,
+      clearSessionExpired,
       loginAsTestUser: async (username: string) => {
         await testLogin(username)
         resetSession(queryClient)
@@ -103,7 +105,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }
-  }, [data, isPending, queryClient, sessionExpired])
+  }, [data, isPending, queryClient, sessionExpired, clearSessionExpired])
 
   return <AuthContext value={value}>{children}</AuthContext>
 }

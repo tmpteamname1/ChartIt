@@ -81,7 +81,7 @@ export function appliedFilters(
     items.push({ key: 'start_date', name: 'termin', label: formatDateRange(start_date, end_date) })
   }
   for (const [key, name, options, fallback] of [
-    ['port', 'luku', ports, { neutral: 'Polazna luka', missing: 'Nedostupna luka' }],
+    ['port', 'luku', ports, { neutral: 'Luka preuzimanja', missing: 'Nedostupna luka' }],
     [
       'category',
       'kategoriju',

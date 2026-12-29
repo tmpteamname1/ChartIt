@@ -139,7 +139,28 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
           </UnstyledButton>
         )}
       </div>
-      {count > 1 && <div className={styles.photoNav}>{controls()}</div>}
+      {count > 1 && (
+        <div className={styles.galleryStrip}>
+          <div className={styles.photoNav}>{controls()}</div>
+          <div className={styles.thumbnails}>
+            {photos.map((item, i) => (
+              <UnstyledButton
+                key={item.id}
+                className={styles.thumbnail}
+                aria-label={`Prikaži fotografiju ${i + 1}`}
+                aria-pressed={i === index}
+                onClick={() => setSelected(i)}
+              >
+                <Thumbnail
+                  key={`${retryCount}:${item.thumbnail}:${item.image}`}
+                  photo={item}
+                  onError={() => markFailed(item.id)}
+                />
+              </UnstyledButton>
+            ))}
+          </div>
+        </div>
+      )}
       {photo && (
         <Modal
           opened={opened}
@@ -193,25 +214,6 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
             {count > 1 && <div className={styles.galleryControls}>{controls(true)}</div>}
           </div>
         </Modal>
-      )}
-      {count > 1 && (
-        <div className={styles.thumbnails}>
-          {photos.map((item, i) => (
-            <UnstyledButton
-              key={item.id}
-              className={styles.thumbnail}
-              aria-label={`Prikaži fotografiju ${i + 1}`}
-              aria-pressed={i === index}
-              onClick={() => setSelected(i)}
-            >
-              <Thumbnail
-                key={`${retryCount}:${item.thumbnail}:${item.image}`}
-                photo={item}
-                onError={() => markFailed(item.id)}
-              />
-            </UnstyledButton>
-          ))}
-        </div>
       )}
     </Stack>
   )

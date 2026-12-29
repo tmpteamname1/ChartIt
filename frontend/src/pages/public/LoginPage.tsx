@@ -123,7 +123,7 @@ function describeReturnTarget(
 }
 
 function LoginPage() {
-  const { status, user } = useAuth()
+  const { status, user, clearSessionExpired } = useAuth()
   const location = useLocation()
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
@@ -133,9 +133,14 @@ function LoginPage() {
   const navState = location.state as { from?: string; sessionExpired?: boolean } | null
   // Set by RequireRole when a visitor opened a protected page, or header Prijava on a vessel page.
   const from = navState?.from
-  const sessionExpired = Boolean(navState?.sessionExpired)
+  const [showExpired] = useState(() => Boolean(navState?.sessionExpired))
   const returnContext = describeReturnTarget(from, queryClient)
   const [redirecting, setRedirecting] = useState(false)
+
+  // Clear the global expiry flag once shown so later direct guest visits stay neutral (#276).
+  useEffect(() => {
+    if (navState?.sessionExpired) clearSessionExpired()
+  }, [navState?.sessionExpired, clearSessionExpired])
 
   // Back from Google with the browser's back button: the page comes from the back-forward
   // cache with the button still loading.
@@ -167,7 +172,7 @@ function LoginPage() {
             </Text>
           )}
         </Stack>
-        {sessionExpired && !errorMessage && (
+        {showExpired && !errorMessage && (
           <Alert color="yellow" title="Prijava je istekla" role="status">
             Prijava je istekla. Ponovno se prijavite za nastavak.
           </Alert>

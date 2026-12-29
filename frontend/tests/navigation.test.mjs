@@ -575,3 +575,30 @@ test('restoring a protected page from the browser cache rechecks its session', a
   await p.waitForURL('/prijava')
   await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
 })
+
+test('PR 4: expired session notice clears before a later direct guest visit (#276)', async (t) => {
+  let loggedIn = true
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(account('KORISNIK')) : send({}, 401)),
+    '/api/my-reservations/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await p.goto('/moje-rezervacije')
+  await p.getByRole('button', { name: /Izbornik računa/ }).waitFor()
+  loggedIn = false
+  await p.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
+  )
+  await p.waitForURL('/prijava')
+  await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
+  await link(p, 'Pretraga').click()
+  await p.waitForURL('/')
+  await p.getByRole('heading', { name: 'Pronađite plovilo' }).waitFor()
+  // Trigger a fresh SPA visit to a protected route as a guest.
+  await p.evaluate(() => {
+    window.history.pushState({}, '', '/moje-rezervacije')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await p.waitForURL('/prijava')
+  await p.getByRole('heading', { name: 'Prijava' }).waitFor()
+  assert.equal(await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).count(), 0)
+})

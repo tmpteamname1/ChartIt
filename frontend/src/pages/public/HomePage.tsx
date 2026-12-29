@@ -145,14 +145,17 @@ function normalizedFilterSignature(searchParams: URLSearchParams): string {
   })
 }
 
+function countSecondaryFilters(filters: VesselListParams, searchParams: URLSearchParams): number {
+  let count = 0
+  if (filters.search) count += 1
+  if (filters.category !== undefined) count += 1
+  if (filters.company !== undefined) count += 1
+  if (searchParams.get('min_price')?.trim() || searchParams.get('max_price')?.trim()) count += 1
+  return count
+}
+
 function hasSecondaryFilter(filters: VesselListParams, searchParams: URLSearchParams): boolean {
-  return Boolean(
-    filters.search ||
-    filters.category !== undefined ||
-    filters.company !== undefined ||
-    searchParams.get('min_price')?.trim() ||
-    searchParams.get('max_price')?.trim(),
-  )
+  return countSecondaryFilters(filters, searchParams) > 0
 }
 
 function filterPlaceholder(
@@ -296,9 +299,6 @@ function HomePage() {
   const ignoredPeriod =
     !filters.start_date && (urlParams.has('start_date') || urlParams.has('end_date'))
   const [draftState, setDraftState] = useState<FilterDraft | null>(null)
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(() =>
-    hasSecondaryFilter(filters, searchParams),
-  )
   const [slowLoadingKey, setSlowLoadingKey] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
@@ -308,6 +308,15 @@ function HomePage() {
   const draftSearchParams = draft?.params ?? searchParams
   const draftFilters = readFilters(draftSearchParams)
 
+  const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(() =>
+    hasSecondaryFilter(filters, searchParams),
+  )
+  if (prevSearchKey !== searchKey) {
+    setPrevSearchKey(searchKey)
+    setMoreFiltersOpen(hasSecondaryFilter(filters, searchParams))
+  }
+  const secondaryCount = countSecondaryFilters(draftFilters, draftSearchParams)
   const showMoreFilters = mobile || moreFiltersOpen
 
   const draftDirty =
@@ -962,9 +971,13 @@ function HomePage() {
                             <IconChevronDown size={16} aria-hidden />
                           )
                         }
-                        onClick={() => setMoreFiltersOpen((current) => !current)}
+                        onClick={() => setMoreFiltersOpen((open) => !open)}
                       >
-                        {showMoreFilters ? 'Manje filtara' : 'Više filtara'}
+                        {showMoreFilters
+                          ? 'Manje filtara'
+                          : secondaryCount > 0
+                            ? `Više filtara (${secondaryCount})`
+                            : 'Više filtara'}
                       </Button>
                     ) : (
                       <span />

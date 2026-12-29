@@ -40,6 +40,14 @@
   color: var(--mantine-color-dimmed);
 }
 
+.galleryStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-xs);
+}
+
 .thumbnails {
   display: flex;
   align-items: center;
@@ -47,6 +55,7 @@
   overflow-x: auto;
   padding-block: 4px;
   max-width: 100%;
+  min-width: 0;
 }
 
 .thumbnail {
@@ -183,7 +192,9 @@
 
 .photoNav {
   display: flex;
+  align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
 
 .photoNav [aria-live] {
