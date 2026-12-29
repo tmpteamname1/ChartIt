@@ -44,10 +44,38 @@ export function canPickUp(date: string, busy: BusyPeriod[]) {
   return !busy.some(({ start_date, end_date }) => start_date <= date && date < end_date)
 }
 
-export function hasFreeDates(today: string, busy: BusyPeriod[]) {
-  const limit = lastReturn(today)
+export function hasFreeDates(today: string, busy: BusyPeriod[], limit = lastReturn(today)) {
   return (
     canPickUp(today, busy) ||
     busy.some(({ end_date }) => end_date > today && end_date < limit && canPickUp(end_date, busy))
   )
+}
+
+export function firstFreePickupDate(
+  today: string,
+  busy: BusyPeriod[],
+  limit = lastReturn(today),
+): string | null {
+  if (canPickUp(today, busy)) return today
+  const candidates = busy
+    .map(({ end_date }) => end_date)
+    .filter((end_date) => end_date > today && end_date < limit && canPickUp(end_date, busy))
+    .sort()
+  return candidates[0] ?? null
+}
+
+export function periodDays(startDate: string, endDate: string): number {
+  const start = Date.parse(`${startDate}T00:00:00Z`)
+  const end = Date.parse(`${endDate}T00:00:00Z`)
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return 0
+  return Math.round((end - start) / 86_400_000)
+}
+
+export function extendedLimit(today: string, period: BusyPeriod): string {
+  const base = lastReturn(today)
+  const target = period.end_date || period.start_date
+  if (!target || target <= base) return base
+  const date = new Date(`${target}T00:00:00Z`)
+  date.setUTCMonth(date.getUTCMonth() + 2, 1)
+  return date.toISOString().slice(0, 10)
 }

@@ -8,6 +8,7 @@ import {
   getQuote,
   getVesselServices,
   reservationKeys,
+  type BusyPeriod,
   type Quote,
   type VesselService,
 } from '../../api/reservations'
@@ -19,11 +20,19 @@ import { cents, rentalDays, rentalAmount, servicePricesMatch } from '../../utils
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { WeatherForecast } from '../../components/WeatherForecast'
 import { formatDateRange, formatPrice } from '../../utils/format'
-import { conflict, searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
+import {
+  conflict,
+  extendedLimit,
+  lastReturn,
+  searchPeriod,
+  todayInZagreb,
+} from '../../utils/rentalPeriod'
 import {
   type PriceSnapshot,
   readHistoryReservationDraft,
+  readPublicSelection,
   saveHistoryReservationDraft,
+  savePublicSelection,
   saveReservationDraft,
 } from '../../utils/reservationDraft'
 import { LoadError } from '../../components/LoadError'
@@ -49,22 +58,38 @@ function usePriceChange(
   return last.snapshot
 }
 
-function PriceEstimate({ quote, services }: { quote: Quote; services: VesselService[] }) {
+function PriceEstimate({
+  quote,
+  services,
+  itemize,
+}: {
+  quote: Quote
+  services: VesselService[]
+  itemize: boolean
+}) {
   return (
     <Stack gap="xs">
-      <Group justify="space-between">
+      <Group justify="space-between" gap="xs">
         <Text>
           Najam: {rentalDays(quote.days)} ×{' '}
           <span className={styles.price}>{formatPrice(quote.daily_price)}</span>
         </Text>
         <span className={styles.price}>{formatPrice(rentalAmount(quote))}</span>
       </Group>
-      {services.length > 0 && (
-        <Group justify="space-between">
-          <Text>{services.map((service) => service.name).join(', ')}</Text>
-          <span className={styles.price}>{formatPrice(quote.services_total)}</span>
-        </Group>
-      )}
+      {services.length > 0 &&
+        (itemize ? (
+          services.map((service) => (
+            <Group key={service.id} justify="space-between" gap="xs">
+              <Text>{service.name}</Text>
+              <span className={styles.price}>{formatPrice(service.price)}</span>
+            </Group>
+          ))
+        ) : (
+          <Group justify="space-between" gap="xs">
+            <Text>{services.map((service) => service.name).join(', ')}</Text>
+            <span className={styles.price}>{formatPrice(quote.services_total)}</span>
+          </Group>
+        ))}
       <Divider />
       <Group justify="space-between" fw={700} fz="lg" c="blue.9" aria-live="polite">
         <span>Ukupno</span>
@@ -79,14 +104,20 @@ function PriceEstimate({ quote, services }: { quote: Quote; services: VesselServ
 
 export function VesselRental({
   vesselId,
+  vesselName,
   portName,
   dailyPrice,
   headingRef,
+  onPeriodChange,
+  onServicesChange,
 }: {
   vesselId: number
+  vesselName: string
   portName: string
   dailyPrice: string
   headingRef: Ref<HTMLHeadingElement>
+  onPeriodChange?: (period: BusyPeriod) => void
+  onServicesChange?: (ids: number[]) => void
 }) {
   const { online } = useNetwork()
   const { status, user } = useAuth()
@@ -105,16 +136,39 @@ export function VesselRental({
         snapshot: draft.snapshot,
       }
     }
-    return { period: searchPeriod(params, today), services: [] as number[] }
+    const urlPeriod = searchPeriod(params, today)
+    if (urlPeriod.start_date) {
+      return { period: urlPeriod, services: [] as number[] }
+    }
+    const saved = readPublicSelection(vesselId, today)
+    if (saved) {
+      return {
+        period: { start_date: saved.start_date, end_date: saved.end_date },
+        services: saved.services,
+      }
+    }
+    return { period: urlPeriod, services: [] as number[] }
   })
   const [period, setPeriod] = useState(initialDraft.period)
   const [ids, setIds] = useState<number[]>(initialDraft.services)
   const [serviceWarning, setServiceWarning] = useState('')
   const [storageError, setStorageError] = useState(false)
   const lastServiceError = useRef('')
+
+  useEffect(() => {
+    onPeriodChange?.(period)
+  }, [onPeriodChange, period])
+
+  useEffect(() => {
+    onServicesChange?.(ids)
+  }, [onServicesChange, ids])
+
+  const busyUntil = extendedLimit(today, period)
+  const untilParam = busyUntil > lastReturn(today) ? busyUntil : undefined
+
   const busy = useQuery({
-    queryKey: reservationKeys.busyPeriods(vesselId),
-    queryFn: ({ signal }) => getBusyPeriods(vesselId, signal),
+    queryKey: reservationKeys.busyPeriods(vesselId, untilParam),
+    queryFn: ({ signal }) => getBusyPeriods(vesselId, signal, untilParam),
     retry: false,
   })
   const services = useQuery({
@@ -168,7 +222,14 @@ export function VesselRental({
       return
     if ((window.history.state?.key ?? 'default') !== key) return
     saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids }, snapshot)
-  }, [period, ids, initialDraft, vesselId, key, snapshot])
+    savePublicSelection({
+      vessel: vesselId,
+      vesselName,
+      start_date: period.start_date,
+      end_date: period.end_date,
+      services: ids,
+    })
+  }, [period, ids, initialDraft, vesselId, vesselName, key, snapshot])
 
   const refreshServices = services.refetch
 
@@ -203,9 +264,18 @@ export function VesselRental({
         return
       }
     }
+    savePublicSelection({
+      vessel: vesselId,
+      vesselName,
+      start_date: request.start_date,
+      end_date: request.end_date,
+      services: request.services,
+    })
     saveHistoryReservationDraft(request)
     void navigate(`/plovila/${vesselId}/rezervacija`, { state: { draft } })
   }
+
+  const hasServices = Boolean(services.data && services.data.length > 0)
 
   return (
     <Stack gap="lg" miw={0}>
@@ -214,16 +284,18 @@ export function VesselRental({
           <Title ref={headingRef} order={2} tabIndex={-1} className={styles.rentalHeading}>
             Termin najma
           </Title>
-          <Button
-            hiddenFrom="md"
-            variant="light"
-            onClick={() => {
-              servicesHeading.current?.focus({ preventScroll: true })
-              servicesHeading.current?.scrollIntoView()
-            }}
-          >
-            Na usluge i cijenu
-          </Button>
+          {hasServices && (
+            <Button
+              hiddenFrom="md"
+              variant="light"
+              onClick={() => {
+                servicesHeading.current?.focus({ preventScroll: true })
+                servicesHeading.current?.scrollIntoView()
+              }}
+            >
+              Vidi dodatne usluge
+            </Button>
+          )}
           {offline && (
             <Alert role="status" color="yellow">
               Nema internetske veze. Nakon ponovnog spajanja provjerit ćemo termin i cijenu.
@@ -243,6 +315,7 @@ export function VesselRental({
               today={today}
               busy={busy.data}
               value={period}
+              maxDate={busyUntil}
               onChange={(next) => {
                 lastServiceError.current = ''
                 setServiceWarning('')
@@ -342,7 +415,7 @@ export function VesselRental({
             {quote.isError ? (
               <LoadError retry={quote.refetch} pending={quote.isFetching} />
             ) : (
-              <PriceEstimate quote={quote.data} services={selected} />
+              <PriceEstimate quote={quote.data} services={selected} itemize={!stalePrices} />
             )}
           </Stack>
         )}
@@ -355,7 +428,7 @@ export function VesselRental({
               </Alert>
             )}
             <Button fullWidth size="md" mih={44} disabled={!available} onClick={proceed}>
-              Nastavi na zahtjev
+              {status === 'anonymous' ? 'Prijavi se i nastavi' : 'Nastavi na zahtjev'}
             </Button>
             {status === 'anonymous' && (
               <Text size="sm" c="dimmed">

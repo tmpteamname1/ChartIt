@@ -42,7 +42,7 @@ import { ServiceChoices } from '../../components/ServiceChoices'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
 import { servicePricesMatch } from '../../utils/quote'
-import { conflict, todayInZagreb } from '../../utils/rentalPeriod'
+import { conflict, extendedLimit, lastReturn, todayInZagreb } from '../../utils/rentalPeriod'
 import {
   clearReservationDraft,
   parseReservationDraft,
@@ -196,9 +196,12 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
     clearReservationDraft(id)
   }, [id])
 
+  const busyUntil = extendedLimit(today, period)
+  const untilParam = busyUntil > lastReturn(today) ? busyUntil : undefined
+
   const busy = useQuery({
-    queryKey: reservationKeys.busyPeriods(id),
-    queryFn: ({ signal }) => getBusyPeriods(id, signal),
+    queryKey: reservationKeys.busyPeriods(id, untilParam),
+    queryFn: ({ signal }) => getBusyPeriods(id, signal, untilParam),
     retry: false,
   })
   const services = useQuery({
@@ -362,6 +365,7 @@ function ReservationForm({ vessel, vesselError }: { vessel: VesselDetail; vessel
                     today={today}
                     busy={busy.data}
                     value={period}
+                    maxDate={busyUntil}
                     startError={fields?.start_date?.join(' ')}
                     endError={fields?.end_date?.join(' ')}
                     onChange={(next) => {

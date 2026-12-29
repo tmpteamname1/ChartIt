@@ -13,11 +13,16 @@ const list = (...ids) => ({
   next: null,
   previous: null,
 })
-const countLabel = (p) => p.getByText(/^\d+ plovil[ao]$/)
+const countLabel = (p) => p.getByText(/^(?:\d+–\d+ od )?\d+ plovil[ao]$/)
 async function checkPeriod(p, count, start, end) {
   await p.getByText(count, { exact: true }).waitFor()
   await button(p, 'Ukloni termin: ' + formatDateRange('2027-' + start, '2027-' + end)).waitFor()
-  await p.getByText(/Dostupnost za odabrani termin/).waitFor()
+  const numeric = Number(String(count).match(/(\d+) plovil/)?.[1] ?? 0)
+  if (numeric > 0) {
+    await p.getByText(/Dostupnost za odabrani termin/).waitFor()
+  } else {
+    assert.equal(await p.getByText(/Dostupnost za odabrani termin/).count(), 0)
+  }
   assert.equal(await p.getByText(/slobodno/).count(), 0)
 }
 // Wait for the queued scroll and focus restoration to run before checking focus.
@@ -43,11 +48,13 @@ test('first offline search waits for the connection instead of announcing active
   await search.click()
   await p.getByText(/Nema veze s poslužiteljem/).waitFor()
   const paused = p.getByPlaceholder('Čeka se veza…')
+  assert.equal(await paused.count(), 1)
+  await button(p, 'Više filtara').click()
   assert.equal(await paused.count(), 3)
   await p.context().setOffline(false)
   await card(p, 5).waitFor()
   await paused.first().waitFor({ state: 'detached' })
-  assert.ok(await p.getByRole('combobox', { name: 'Polazna luka' }).isEnabled())
+  assert.ok(await p.getByRole('combobox', { name: 'Luka preuzimanja' }).isEnabled())
 })
 
 test('filter dropdown borders distinguish pointer selection from keyboard focus', async (t) => {
@@ -55,7 +62,7 @@ test('filter dropdown borders distinguish pointer selection from keyboard focus'
     '/api/ports/': (send) => send([{ id: 1, name: 'Split' }]),
   })
   await p.goto('/')
-  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const port = p.getByRole('combobox', { name: 'Luka preuzimanja' })
   const idle = await border(port)
   await port.click()
   const active = await border(port)
@@ -74,6 +81,7 @@ test('filter dropdown borders distinguish pointer selection from keyboard focus'
   await sort.press('Enter')
   assert.equal(await sort.getAttribute('aria-expanded'), 'false')
   assert.equal(await border(sort), active)
+  await button(p, 'Više filtara').click()
   const search = p.getByLabel('Pretraga po nazivu')
   await search.click()
   assert.equal(await border(search), active)
@@ -128,7 +136,7 @@ test('keyboard selection moves from pickup to the first possible return and back
   await p.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
   assert.equal(await end(p).getAttribute('aria-expanded'), 'false')
   await button(p, 'Pretraži').click()
-  await checkPeriod(p, '41 plovilo', '06-06', '06-07')
+  await checkPeriod(p, '1–24 od 41 plovilo', '06-06', '06-07')
 })
 
 test('only a complete period is applied, resets pagination and survives reload and details', async (t) => {
@@ -209,7 +217,7 @@ test('mobile filters discard edits on close and changing pickup invalidates an e
   await day(p, '2027-07-01').click()
   await button(p, 'Primijeni filtre').click()
   await p.getByRole('dialog').waitFor({ state: 'hidden' })
-  await p.getByText('Promijenite termin ili filtre.').waitFor()
+  await p.getByText('Promijenite datume ili uklonite neki filtar.').waitFor()
   await checkPeriod(p, '0 plovila', '06-30', '07-01')
   await button(p, 'Ukloni filtre').click()
   await card(p, 5).waitFor()
@@ -228,7 +236,7 @@ test('mobile summary reflects applied filters and actions stay visible at both e
   await button(p, 'Ukloni luku: Split').waitFor()
   await button(p, 'Ukloni kategoriju: Jedrilica').waitFor()
   await applied.waitFor()
-  await checkPeriod(p, '41 plovilo', '06-12', '06-13')
+  await checkPeriod(p, '25–41 od 41 plovilo', '06-12', '06-13')
   await button(p, 'Filtri (4)').click()
   const apply = button(p, 'Primijeni filtre')
   // Wait for the opening transition to settle without scrolling to the action bar.
@@ -292,7 +300,7 @@ test('changing dates hides previous results until the API responds and preserves
   } finally {
     pending.resolve()
   }
-  await checkPeriod(p, '25 plovila', '06-12', '06-17')
+  await checkPeriod(p, '1–24 od 25 plovila', '06-12', '06-17')
   await p.getByRole('button', { name: 'Stranica 2', exact: true }).click()
   await card(p, 813).waitFor()
   const expected = { start_date: '2027-06-12', end_date: '2027-06-17', page: '2' }
@@ -345,7 +353,7 @@ test('reselecting the same pickup rechecks availability once without adding hist
   await day(p, '2027-06-12').click()
   assert.equal(requests.length, initialRequests)
   await button(p, 'Pretraži').click()
-  await p.getByText('Promijenite termin ili filtre.').waitFor()
+  await p.getByText('Promijenite datume ili uklonite neki filtar.').waitFor()
   assert.equal(requests.length, initialRequests + 1)
   assert.deepEqual(requests.at(-1), {
     page_size: '24',
@@ -414,7 +422,7 @@ test('a repeated search rechecks availability and a failed refresh cannot confir
   assert.equal(await card(p, 813).count(), 0)
   response = 'busy'
   await button(p, 'Pokušaj ponovno').click()
-  await p.getByText('Promijenite termin ili filtre.').waitFor()
+  await p.getByText('Promijenite datume ili uklonite neki filtar.').waitFor()
   assert.equal(requests, initialRequests + 2)
 })
 
@@ -446,7 +454,7 @@ for (const back of [false, true]) {
     assert.equal(await p.getByRole('article').count(), 0)
     assert.equal(await p.getByText('Učitavanje rezultata…').count(), 0)
     await p.context().setOffline(false)
-    await p.getByText('Promijenite termin ili filtre.').waitFor()
+    await p.getByText('Promijenite datume ili uklonite neki filtar.').waitFor()
     assert.equal(await notice.count(), 0)
   })
 }
@@ -457,13 +465,13 @@ test('returning to an earlier search restores its dates without the invalid draf
   await end(p).click()
   await day(p, '2027-06-17').click()
   await button(p, 'Pretraži').click()
-  await checkPeriod(p, '41 plovilo', '06-12', '06-17')
+  await checkPeriod(p, '1–24 od 41 plovilo', '06-12', '06-17')
   await button(p, 'Ukloni datum početka').click()
   await button(p, 'Pretraži').click()
   await p.getByText('Odaberite početak termina.').waitFor()
   assert(await start(p).evaluate((element) => element === document.activeElement))
   await p.goBack()
-  await checkPeriod(p, '41 plovilo', '06-12', '06-13')
+  await checkPeriod(p, '1–24 od 41 plovilo', '06-12', '06-13')
   assert.equal(await p.getByText('Odaberite početak termina.').count(), 0)
   assert.match(await start(p).innerText(), /12\. 6\. 2027\./)
   assert.match(await end(p).innerText(), /13\. 6\. 2027\./)
@@ -521,7 +529,7 @@ test('retrying a failed filter only reloads that lookup and keeps the catalogue 
   await retry.press('Enter')
   await warning.waitFor({ state: 'detached' })
   await response
-  await dialog.getByRole('combobox', { name: 'Polazna luka' }).click()
+  await dialog.getByRole('combobox', { name: 'Luka preuzimanja' }).click()
   await p.getByRole('option', { name: 'Split' }).click()
   assert.equal(await name.inputValue(), 'Žal')
   await button(dialog, 'Zatvori filtre').click()
@@ -686,8 +694,7 @@ test('removing each applied filter preserves ordering and resets the page in the
     ['company', 'tvrtku: Val'],
     ['category', 'kategoriju: Gumenjak'],
     ['people', 'broj osoba: Najmanje 11 osoba'],
-    ['min_price', 'najnižu cijenu: Od 0,00 €'],
-    ['max_price', 'najvišu cijenu: Do 375,50 €'],
+    ['price_range', 'raspon cijena: 0,00 € – 375,50 €'],
     ['search', 'naziv: „Bro&d”'],
     ['start_date', 'termin:'],
   ]) {
@@ -696,7 +703,12 @@ test('removing each applied filter preserves ordering and resets the page in the
     await chip.waitFor({ state: 'detached' })
     await card(p, 5).waitFor()
     params.delete('page')
-    params.delete(field)
+    if (field === 'price_range') {
+      params.delete('min_price')
+      params.delete('max_price')
+    } else {
+      params.delete(field)
+    }
     if (field === 'start_date') params.delete('end_date')
     assert.deepEqual(Object.fromEntries(new URL(p.url()).searchParams), Object.fromEntries(params))
     assert.deepEqual(requests.at(-1), { ...Object.fromEntries(params), page_size: '24' })
@@ -768,7 +780,7 @@ test('different photo ratios, long values and unavailable photos keep cards alig
   const cards = p.getByRole('article')
   await cards.nth(2).getByText('Fotografija nije dostupna').waitFor()
   await cards.nth(3).getByText('Fotografija nije dostupna').waitFor()
-  await cards.nth(1).getByText('0 kabina').waitFor()
+  await cards.nth(1).getByText('Bez kabina').waitFor()
   assert.doesNotMatch(await cards.nth(3).innerText(), /null|NaN|undefined|kabina/)
   for (const width of [1280, 992, 991, 820, 768, 767, 375, 320]) {
     await p.setViewportSize({ width, height: 600 })
@@ -807,18 +819,20 @@ test('a late results refresh on Back leaves the focused search draft alone', asy
   await card(p, 5).click()
   await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
   returning = true
-  const field = p.getByLabel('Pretraga po nazivu')
   try {
     await p.goBack()
     await p.getByText('Učitavanje rezultata…').waitFor()
+    await button(p, 'Više filtara').click()
+    const field = p.getByLabel('Pretraga po nazivu')
     await field.fill('Bonaca')
+    gate.resolve()
+    await card(p, 6).waitFor()
+    await afterPaint(p)
+    assert.equal(await field.inputValue(), 'Bonaca')
+    assert(await field.evaluate((el) => el === document.activeElement))
   } finally {
     gate.resolve()
   }
-  await card(p, 6).waitFor()
-  await afterPaint(p)
-  assert.equal(await field.inputValue(), 'Bonaca')
-  assert(await field.evaluate((el) => el === document.activeElement))
 })
 
 test('moving to the next filter before the next paint keeps Enter on that filter', async (t) => {
@@ -897,6 +911,7 @@ for (const mobile of [false, true]) {
       await p.goBack()
       await p.getByText('Učitavanje rezultata…').waitFor()
       if (mobile) await button(p, 'Filtri (1)').click()
+      else await button(p, 'Više filtara').click()
       await field.fill('Bonaca')
     } finally {
       gate.resolve()
@@ -999,18 +1014,18 @@ test('price filters accept Croatian decimals and reject a reversed range before 
   const p = await setup(t)
   await p.goto('/')
   await card(p, 5).waitFor()
+  await button(p, 'Više filtara').click()
   const min = p.getByLabel('Najniža cijena')
   const max = p.getByLabel('Najviša cijena')
   await min.pressSequentially('250,75')
   await max.pressSequentially('250.50')
   await button(p, 'Pretraži').click()
   await p.getByText(/Najviša cijena mora/).waitFor()
-  assert.equal(await max.evaluate((el) => document.activeElement === el), true)
+  assert.equal(await min.evaluate((el) => document.activeElement === el), true)
   assert.equal(new URL(p.url()).search, '')
   await max.fill('420,50')
   await button(p, 'Pretraži').click()
-  await button(p, 'Ukloni najnižu cijenu: Od 250,75 €').waitFor()
-  await button(p, 'Ukloni najvišu cijenu: Do 420,50 €').waitFor()
+  await button(p, 'Ukloni raspon cijena: 250,75 € – 420,50 €').waitFor()
   const params = new URL(p.url()).searchParams
   assert.equal(params.get('min_price'), '250.75')
   assert.equal(params.get('max_price'), '420.5')
@@ -1034,10 +1049,10 @@ test('clear controls in the mobile filters have names, usable targets and preser
     )
   }
   await button(p, 'Poništi luku').press('Enter')
-  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const port = p.getByRole('combobox', { name: 'Luka preuzimanja' })
   await port.and(p.locator(':focus')).waitFor()
   await p.keyboard.press('Tab')
-  await p.getByRole('combobox', { name: 'Kategorija plovila' }).and(p.locator(':focus')).waitFor()
+  await p.getByLabel('Najmanje osoba').and(p.locator(':focus')).waitFor()
   await button(p, 'Primijeni filtre').click()
   await p.waitForURL('/' + dates)
 })
@@ -1048,7 +1063,7 @@ test('pointer clear on an unfocused select filter keeps the idle border', async 
     '/api/categories/': (send) => send([{ id: 1, name: 'Jedrilica' }]),
   })
   await p.goto('/?port=94&category=1')
-  const port = p.getByRole('combobox', { name: 'Polazna luka' })
+  const port = p.getByRole('combobox', { name: 'Luka preuzimanja' })
   const category = p.getByRole('combobox', { name: 'Kategorija plovila' })
   await port.waitFor()
   const idle = await border(p.getByLabel('Pretraga po nazivu'))
@@ -1076,7 +1091,7 @@ test('calendars use the field label and the mobile dialog adds no banner', async
 
 test('Back restores the original position after clicking the visible top of a card', async (t) => {
   const p = await setup(t, { [api]: (send) => send(list(5, 6, 7, 8, 9, 10)) })
-  await p.setViewportSize({ width: 1280, height: 690 })
+  await p.setViewportSize({ width: 1280, height: 480 })
   await p.goto('/')
   const target = card(p, 5)
   await target.waitFor()
@@ -1084,10 +1099,125 @@ test('Back restores the original position after clicking the visible top of a ca
   const before = await p.evaluate(() => scrollY)
   const photo = p.getByRole('article').first()
   const box = await photo.boundingBox()
-  assert((await target.boundingBox()).y > 690)
+  assert((await target.boundingBox()).y > 480)
   await p.mouse.click(box.x + 80, box.y + 55)
   await p.getByRole('link', { name: /Natrag na rezultate/ }).waitFor()
   await p.goBack()
   await target.and(p.locator(':focus')).waitFor()
   assert.ok(Math.abs((await p.evaluate(() => scrollY)) - before) < 2)
+})
+
+test('PR 4: inverted URL prices block fetch and offer swap/clear (#083, #259)', async (t) => {
+  const requests = []
+  const p = await setup(t, {
+    [api]: (send, params) => {
+      requests.push(Object.fromEntries(params))
+      return send(list(5))
+    },
+  })
+  await p.goto('/?search=Bonaca&min_price=600&max_price=100')
+  await p.getByRole('alert').filter({ hasText: 'Raspon cijena nije valjan' }).waitFor()
+  assert.equal(requests.length, 0)
+  await button(p, 'Zamijeni granice').click()
+  await p.waitForURL(origin + '/?search=Bonaca&min_price=100&max_price=600')
+  await card(p, 5).waitFor()
+  assert.deepEqual(requests.at(-1), {
+    page_size: '24',
+    search: 'Bonaca',
+    min_price: '100',
+    max_price: '600',
+  })
+})
+
+test('PR 4: removing a chip preserves unapplied draft and dirty notice appears (#258, #135)', async (t) => {
+  const p = await setup(t, {
+    '/api/ports/': (send) => send([{ id: 1, name: 'Split' }]),
+  })
+  await p.goto('/?min_price=100')
+  await card(p, 5).waitFor()
+  await button(p, 'Manje filtara').waitFor()
+  const search = p.getByLabel('Pretraga po nazivu')
+  await search.fill('Otok sunca')
+  await p.getByText('Filtri su izmijenjeni. Primijenite ih za nove rezultate.').waitFor()
+  await button(p, 'Ukloni najnižu cijenu').click()
+  assert.equal(await search.inputValue(), 'Otok sunca')
+  assert.equal(new URL(p.url()).searchParams.has('min_price'), false)
+})
+
+test('PR 4: paginated companies load all pages and unavailable company shows alert (#256, #084)', async (t) => {
+  const p = await setup(t, {
+    '/api/companies/': (send, params) => {
+      if (params.get('page') === '2') {
+        return send({
+          count: 2,
+          next: null,
+          previous: '/api/companies/?page_size=100',
+          results: [{ id: 2, name: 'Druga tvrtka', address: '', email: 'b@x.hr', phone: '2' }],
+        })
+      }
+      return send({
+        count: 2,
+        next: '/api/companies/?page=2&page_size=100',
+        previous: null,
+        results: [{ id: 1, name: 'Prva tvrtka', address: '', email: 'a@x.hr', phone: '1' }],
+      })
+    },
+    '/api/companies/999/': (send) => send({}, 404),
+  })
+  await p.goto('/?company=999')
+  await p.getByRole('status').filter({ hasText: 'Odabrana tvrtka više nije dostupna.' }).waitFor()
+  await button(p, 'Ukloni filtar tvrtke').click()
+  assert.equal(new URL(p.url()).searchParams.has('company'), false)
+  await afterPaint(p)
+  await p.getByRole('combobox', { name: 'Tvrtka' }).click()
+  await p.getByRole('option', { name: 'Druga tvrtka' }).waitFor()
+})
+
+test('PR 4: card shows whole-stay estimate when dates are active (#036)', async (t) => {
+  const p = await setup(t)
+  await p.goto('/?start_date=2027-06-12&end_date=2027-06-15')
+  await card(p, 5).waitFor()
+  await p
+    .getByText(/3 dana bez dodataka: 450,00/)
+    .first()
+    .waitFor()
+})
+
+test('PR 4: slow loading banner cancels previous request and retries (#104)', async (t) => {
+  let attempt = 0
+  let hold = true
+  const p = await setup(t, {
+    [api]: async (send) => {
+      attempt += 1
+      if (hold) {
+        await new Promise(() => {})
+      }
+      return send(list(5))
+    },
+  })
+  await p.clock.install({ time: new Date('2027-06-05T12:00:00Z') })
+  await p.goto('/', { waitUntil: 'domcontentloaded' })
+  await p.getByText('Učitavanje rezultata…').waitFor()
+  await p.clock.runFor(4500)
+  await p
+    .getByRole('status')
+    .filter({ hasText: 'Učitavanje traje dulje nego uobičajeno.' })
+    .waitFor()
+  hold = false
+  await button(p, 'Pokušaj ponovno').click()
+  await card(p, 5).waitFor()
+  assert.ok(attempt >= 2)
+})
+
+test('PR 4: Escape inside mobile filter date picker closes only the calendar (#008)', async (t) => {
+  const p = await setup(t)
+  await p.setViewportSize({ width: 320, height: 640 })
+  await p.goto('/')
+  await button(p, 'Filtri').click()
+  const dialog = p.getByRole('dialog', { name: 'Filtri' })
+  await start(p).click()
+  await p.getByRole('dialog', { name: 'Termin od', exact: true }).waitFor()
+  await p.keyboard.press('Escape')
+  await p.getByRole('dialog', { name: 'Termin od', exact: true }).waitFor({ state: 'hidden' })
+  assert.equal(await dialog.isVisible(), true)
 })

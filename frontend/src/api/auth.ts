@@ -10,6 +10,8 @@ export interface CurrentUser {
   last_name: string
   email: string
   role: Role
+  company_id?: number | null
+  company_name?: string | null
 }
 
 export const authKeys = {
@@ -66,6 +68,7 @@ export interface TestUser {
   username: string
   name: string
   role: Role
+  company_name?: string | null
 }
 
 export function getTestUsers(signal?: AbortSignal): Promise<TestUser[]> {

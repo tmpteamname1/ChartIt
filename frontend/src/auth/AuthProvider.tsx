@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
 import { setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
@@ -7,9 +7,24 @@ import { AuthContext, type AuthContextValue, type AuthStatus, type User } from '
 // The login state is not stored in the browser; the server session decides (4.4.3).
 const ME_KEY = authKeys.me()
 
-function toUser({ id, first_name, last_name, email, role }: CurrentUser): User {
+function toUser({
+  id,
+  first_name,
+  last_name,
+  email,
+  role,
+  company_id,
+  company_name,
+}: CurrentUser): User {
   const name = `${first_name} ${last_name}`.trim()
-  return { id, name: name || email, email, role }
+  return {
+    id,
+    company_id: company_id ?? null,
+    company_name: company_name ?? null,
+    name: name || email,
+    email,
+    role,
+  }
 }
 
 // Every query except the login check holds data loaded for the current user.
@@ -26,18 +41,24 @@ function resetSession(queryClient: QueryClient) {
 // data is cleared before the new user is set, including a list that reached the cache while
 // the check was running. Reset, not remove: an open page keeps its query and loads it again
 // for the new session, while removing would leave it showing the removed data.
-async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
+async function checkCurrentUser(
+  queryClient: QueryClient,
+  signal: AbortSignal,
+  onExpired: () => void,
+) {
   const user = await getCurrentUser(signal)
   const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
+  if (previous && !user) onExpired()
   if (previous && previous.id !== user?.id) void queryClient.resetQueries(userData)
   return user
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
+  const [sessionExpired, setSessionExpired] = useState(false)
   const { data, isPending } = useQuery({
     queryKey: ME_KEY,
-    queryFn: ({ signal }) => checkCurrentUser(queryClient, signal),
+    queryFn: ({ signal }) => checkCurrentUser(queryClient, signal, () => setSessionExpired(true)),
     // Login and logout in this tab update it here, and a 401 below resets it.
     staleTime: Infinity,
     // Login or logout in another tab: checked again when the user comes back to this one.
@@ -49,7 +70,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (queryClient.getQueryData(ME_KEY)) resetSession(queryClient)
+      if (queryClient.getQueryData(ME_KEY)) {
+        setSessionExpired(true)
+        resetSession(queryClient)
+      }
     })
     return () => setUnauthorizedHandler(null)
   }, [queryClient])
@@ -60,8 +84,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return {
       status,
       user,
+      sessionExpired,
       loginAsTestUser: async (username: string) => {
         await testLogin(username)
+        setSessionExpired(false)
         resetSession(queryClient)
         const me = await queryClient.fetchQuery({
           queryKey: ME_KEY,
@@ -71,6 +97,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         return toUser(me)
       },
       logout: async () => {
+        setSessionExpired(false)
         try {
           await logout()
         } finally {
@@ -78,7 +105,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }
-  }, [data, isPending, queryClient])
+  }, [data, isPending, queryClient, sessionExpired])
 
   return <AuthContext value={value}>{children}</AuthContext>
 }

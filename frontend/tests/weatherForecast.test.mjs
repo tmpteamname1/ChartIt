@@ -17,7 +17,11 @@ test('seven days by default, then selected dates including return and missing da
   await block.getByText('Split · 5.–11. 6. 2027.').waitFor()
   await block.getByText(/danas i idućih šest dana/).waitFor()
   assert.equal(await cards.count(), 7)
-  assert.match(await cards.first().textContent(), /5\. 6\..*27,5 °C.*12 km\/h.*sunčano/)
+  assert.match(
+    await cards.first().textContent(),
+    /5\. 6\..*Najviša.*27,5 °C.*Najniža.*19 °C.*Vjetar do.*12 km\/h.*sunčano/,
+  )
+  await block.getByText(/1–\d+ od 7 dana/).waitFor()
   assert.equal(await block.getByRole('link').getAttribute('href'), 'https://open-meteo.com/')
   assert(await block.getByRole('list').evaluate((el) => el.scrollWidth > el.clientWidth))
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

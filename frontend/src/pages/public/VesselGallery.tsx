@@ -1,5 +1,6 @@
 import {
   ActionIcon,
+  Button,
   Group,
   Modal,
   Stack,
@@ -12,6 +13,7 @@ import {
   IconChevronRight,
   IconMaximize,
   IconPhoto,
+  IconRefresh,
   IconSailboat,
 } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
@@ -19,7 +21,7 @@ import type { VesselDetail, VesselPhoto } from '../../api/catalog'
 import { VesselImage } from '../../components/VesselImage'
 import styles from './VesselDetailsPage.module.css'
 
-function Thumbnail({ photo }: { photo: VesselPhoto }) {
+function Thumbnail({ photo, onError }: { photo: VesselPhoto; onError?: () => void }) {
   const [src, setSrc] = useState<string | null>(photo.thumbnail ?? photo.image)
   if (!src) return <IconSailboat aria-hidden="true" size={24} stroke={1.4} />
   return (
@@ -27,7 +29,14 @@ function Thumbnail({ photo }: { photo: VesselPhoto }) {
       src={src}
       alt=""
       loading="lazy"
-      onError={() => setSrc(src === photo.image ? null : photo.image)}
+      onError={() => {
+        if (src !== photo.image) {
+          setSrc(photo.image)
+        } else {
+          setSrc(null)
+          onError?.()
+        }
+      }}
     />
   )
 }
@@ -36,10 +45,23 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
   const photos = vessel.photos.toSorted((a, b) => a.sort_order - b.sort_order)
   const [selected, setSelected] = useState(0)
   const [opened, setOpened] = useState(false)
+  const [failedIds, setFailedIds] = useState<number[]>([])
+  const [retryCount, setRetryCount] = useState(0)
   const swipe = useRef<{ x: number; y: number } | null>(null)
   const count = photos.length
   const index = selected < count ? selected : 0
   const photo = photos[index]
+  const allFailed = count > 0 && failedIds.length >= count
+
+  function markFailed(id: number) {
+    setFailedIds((current) => (current.includes(id) ? current : [...current, id]))
+  }
+
+  function retryPhotos() {
+    setFailedIds([])
+    setRetryCount((current) => current + 1)
+  }
+
   function move(step: number) {
     setSelected((index + step + count) % count)
   }
@@ -77,11 +99,36 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
       </Group>
     )
 
+  if (allFailed) {
+    return (
+      <div className={styles.media}>
+        <div className={styles.photoFallback} role="status">
+          <IconPhoto size={36} stroke={1.4} aria-hidden />
+          <Text size="sm">Fotografije se nisu mogle učitati.</Text>
+          <Button
+            variant="light"
+            size="sm"
+            mih={44}
+            leftSection={<IconRefresh size={16} aria-hidden />}
+            onClick={retryPhotos}
+          >
+            Ponovno učitaj fotografije
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <Stack gap="xs">
       <div className={styles.media}>
-        <VesselImage key={photo?.image} src={photo?.image ?? null} name={vessel.name} />
-        {photo && (
+        <VesselImage
+          key={`${retryCount}:${photo?.image ?? ''}`}
+          src={photo?.image ?? null}
+          name={vessel.name}
+          onError={photo ? () => markFailed(photo.id) : undefined}
+        />
+        {photo && !failedIds.includes(photo.id) && (
           <UnstyledButton
             className={styles.expand}
             aria-label="Prikaži cijelu fotografiju"
@@ -135,14 +182,19 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
                 if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1)
               }}
             >
-              <VesselImage key={photo.image} src={photo.image} name={vessel.name} />
+              <VesselImage
+                key={`${retryCount}:full:${photo.image}`}
+                src={photo.image}
+                name={vessel.name}
+                onError={() => markFailed(photo.id)}
+              />
             </div>
-            {controls(true)}
+            {count > 1 && <div className={styles.galleryControls}>{controls(true)}</div>}
           </div>
         </Modal>
       )}
       {count > 1 && (
-        <Group gap="xs">
+        <div className={styles.thumbnails}>
           {photos.map((item, i) => (
             <UnstyledButton
               key={item.id}
@@ -151,10 +203,14 @@ export function VesselGallery({ vessel }: { vessel: VesselDetail }) {
               aria-pressed={i === index}
               onClick={() => setSelected(i)}
             >
-              <Thumbnail key={`${item.thumbnail}:${item.image}`} photo={item} />
+              <Thumbnail
+                key={`${retryCount}:${item.thumbnail}:${item.image}`}
+                photo={item}
+                onError={() => markFailed(item.id)}
+              />
             </UnstyledButton>
           ))}
-        </Group>
+        </div>
       )}
     </Stack>
   )

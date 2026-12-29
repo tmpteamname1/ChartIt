@@ -59,6 +59,9 @@ export interface VesselDetail extends VesselListItem {
   description: string
   equipment: string
   year_built: number
+  manufacturer?: string
+  model_name?: string
+  berths?: number | null
   photos: VesselPhoto[]
 }
 
@@ -123,9 +126,34 @@ export async function getPorts(signal?: AbortSignal): Promise<Port[]> {
   return apiGet<Port[]>('/api/ports/', signal)
 }
 
-// GET /api/companies/
+const MAX_COMPANY_PAGES = 50
+
+function sameOriginPath(url: string): string {
+  if (/^https?:\/\//i.test(url)) {
+    const parsed = new URL(url)
+    return `${parsed.pathname}${parsed.search}`
+  }
+  return url
+}
+
+// GET /api/companies/ — follows pagination so filter selects contain every active company (#256).
 export async function getCompanies(signal?: AbortSignal): Promise<Paginated<Company>> {
-  return apiGet<Paginated<Company>>('/api/companies/', signal)
+  const seen = new Set<number>()
+  const results: Company[] = []
+  let nextPath: string | null = '/api/companies/?page_size=100'
+  let totalCount = 0
+  for (let page = 0; page < MAX_COMPANY_PAGES && nextPath; page++) {
+    const data: Paginated<Company> = await apiGet<Paginated<Company>>(nextPath, signal)
+    totalCount = data.count
+    for (const company of data.results) {
+      if (!seen.has(company.id)) {
+        seen.add(company.id)
+        results.push(company)
+      }
+    }
+    nextPath = data.next ? sameOriginPath(data.next) : null
+  }
+  return { count: totalCount || results.length, next: null, previous: null, results }
 }
 
 // GET /api/vessels/<id>/ (#76). Inactive or missing vessel returns 404.
