@@ -1,6 +1,7 @@
 from django.db import transaction
 from rest_framework import serializers
 
+from config.api import DomainError
 from fleet.serializers import CompanyBriefSerializer
 from reservations.domain import ACTIVE_STATUSES
 from reservations.models import Reservation
@@ -37,6 +38,10 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
         choices=PLATFORM_ROLES, error_messages={'invalid_choice': ROLE_ERROR, 'null': ROLE_ERROR}
     )
     is_active = serializers.BooleanField()
+
+    expected_role = serializers.ChoiceField(
+        choices=User.Role.choices, required=False, write_only=True
+    )
 
     def _other_active_admin_exists(self):
         return (
@@ -90,6 +95,8 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        if attrs.pop('expected_role', self.instance.role) != self.instance.role:
+            raise DomainError('Uloga se promijenila. Provjerite račun.', 'role_changed')
         if not attrs:
             raise serializers.ValidationError('Navedite ulogu ili status aktivnosti računa.')
         return attrs
@@ -113,7 +120,7 @@ class CompanyEmployeeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'first_name', 'last_name', 'email', 'is_active']
+        fields = ['id', 'first_name', 'last_name', 'email', 'is_active', 'deactivated_by_admin']
         read_only_fields = fields
 
 
@@ -128,6 +135,12 @@ class CompanyEmployeeCreateSerializer(serializers.Serializer):
     def _resolve_candidate(self, email, *, for_update=False):
         queryset = User.objects.select_for_update() if for_update else User.objects
         user = queryset.filter(email__iexact=email.strip()).first()
+        if user and user.role == User.Role.DJELATNIK and not user.is_active:
+            if user.company_id != self.context['request'].user.company_id:
+                return None, EMPLOYEE_UNAVAILABLE_ERROR
+            if user.deactivated_by_admin:
+                return None, ADMIN_DEACTIVATED_EMPLOYEE_ERROR
+            return None, 'Djelatnik je već na popisu. Za povratak pristupa odaberite Aktiviraj.'
         if user is None or not user.is_active:
             return None, EMPLOYEE_NOT_REGISTERED_ERROR
         if user.role != User.Role.KORISNIK or user.company_id is not None:

@@ -10,5 +10,20 @@ class SessionAuthentication(authentication.SessionAuthentication):
     The client can then tell "log in first" (401) from "not allowed" (403).
     """
 
+    def authenticate(self, request):
+        result = super().authenticate(request)
+        expected = request.headers.get('X-ChartIt-Context')
+        if result and expected is not None:
+            user, _ = result
+            # A precondition only. The session remains the sole source of permissions.
+            if expected != f'{user.pk}:{user.role}:{user.company_id or "-"}':
+                from .api import DomainError
+
+                raise DomainError(
+                    'Prijavljeni račun se promijenio. Ponovno otvorite obrazac.',
+                    'session_changed',
+                )
+        return result
+
     def authenticate_header(self, request):
         return 'Session'

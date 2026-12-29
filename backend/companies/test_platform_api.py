@@ -47,7 +47,120 @@ class PlatformCompanyApiTests(TestCase):
 
     def assign(self, email, replace=False, company=None):
         url = f'{URL}{(company or self.company).pk}/owner/'
-        return self.post(url, {'email': email, 'replace': replace})
+        return self.post(
+            url, {'email': email, 'replace': replace, 'expected_owner_id': self.owner.pk}
+        )
+
+    def test_stale_tab_cannot_write_or_export_another_company(self):
+        other_owner = make_user('drugi', User.Role.VLASNIK, self.other)
+        self.client.force_login(other_owner)
+        me = self.client.get('/api/auth/me/').json()
+        self.assertEqual((me['company_id'], me['company_name']), (self.other.pk, self.other.name))
+        header = {'HTTP_X_CHARTIT_CONTEXT': f'{self.owner.pk}:VLASNIK:{self.company.pk}'}
+        for method, path, data in [
+            ('patch', 'profile', {'address': 'Pogrešna adresa'}),
+            ('post', 'employees', {'email': self.customer.email}),
+            ('post', 'services', {'name': 'Ručnik', 'price': '10.00'}),
+            ('post', 'vessels', {'name': 'Brod'}),
+        ]:
+            with self.subTest(path=path):
+                response = getattr(self.client, method)(
+                    f'/api/company/{path}/', data, content_type=JSON, **header
+                )
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json()['code'], 'session_changed')
+        response = self.client.get(
+            '/api/company/statistics/export/', HTTP_ACCEPT='text/csv', **header
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'session_changed')
+        self.assertFalse(Vessel.objects.exists())
+        self.customer.refresh_from_db()
+        self.assertIsNone(self.customer.company_id)
+        self.assertEqual(
+            list(Company.objects.values_list('address', flat=True)), ['Riva 1', 'Riva 1']
+        )
+        self.assertEqual(
+            self.client.get(
+                '/api/company/profile/',
+                HTTP_X_CHARTIT_CONTEXT=f'{other_owner.pk}:VLASNIK:{self.other.pk}',
+            ).status_code,
+            200,
+        )
+
+    def test_same_field_conflicts_but_independent_contact_changes_merge(self):
+        response = self.client.patch(
+            self.detail, {'address': 'Riva 2', 'original': {'address': 'Riva 1'}}, content_type=JSON
+        )
+        self.assertEqual(response.status_code, 200)
+        for user, url in [(self.admin, self.detail), (self.owner, '/api/company/profile/')]:
+            self.client.force_login(user)
+            response = self.client.patch(
+                url, {'address': 'Riva 3', 'original': {'address': 'Riva 1'}}, content_type=JSON
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()['current'], {'address': 'Riva 2'})
+            self.assertEqual(
+                self.client.patch(url, {'phone': 'nije telefon'}, content_type=JSON).status_code,
+                400,
+            )
+        response = self.client.patch(
+            url,
+            {'phone': '+385 (21) 123-456', 'original': {'phone': '021123456'}},
+            content_type=JSON,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.address, 'Riva 2')
+        self.assertEqual(self.company.phone, '+385 (21) 123-456')
+
+    def test_stale_owner_confirmation_cannot_remove_new_owner(self):
+        self.assertEqual(self.assign(self.employee.email, replace=True).status_code, 200)
+        response = self.assign(self.customer.email, replace=True)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'owner_changed')
+        self.assertEqual(self.client.get(self.detail).json()['owner']['id'], self.employee.id)
+        self.assertEqual(
+            self.post(
+                f'{self.detail}owner/', {'email': self.customer.email, 'replace': True}
+            ).status_code,
+            409,
+        )
+
+    def test_owner_of_inactive_company_only_gains_access_after_activation(self):
+        self.post(f'{self.detail}deactivate/')
+        response = self.assign(self.employee.email, replace=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['is_active'])
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.get('/api/company/profile/').status_code, 403)
+        self.client.force_login(self.admin)
+        self.post(f'{self.detail}activate/')
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.get('/api/company/profile/').json()['id'], self.company.pk)
+
+    def test_without_owner_combines_with_search_and_status(self):
+        data = self.client.get(
+            URL, {'without_owner': 'true', 'is_active': 'true', 'search': 'a'}
+        ).json()
+        self.assertEqual([row['id'] for row in data['results']], [self.other.pk])
+
+    def test_reconfirm_pending_count_even_without_future_confirmations(self):
+        requested, confirmed = self.make_reservations()
+        confirmed.status = Reservation.Status.CANCELLED
+        confirmed.save()
+        data = self.client.get(self.detail).json()
+        self.assertEqual((data['future_confirmed_count'], data['pending_requests_count']), (0, 1))
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.post(f'{self.detail}deactivate/', {'expected_pending_count': 0})
+        self.assertEqual(result.status_code, 409)
+        self.assertFalse(mail.outbox)
+        self.company.refresh_from_db()
+        self.assertTrue(self.company.is_active)
+        requested.refresh_from_db()
+        self.assertEqual(requested.status, Reservation.Status.REQUESTED)
+        result = self.post(f'{self.detail}deactivate/', {'expected_pending_count': 1})
+        self.assertEqual(result.json()['rejected_requests_count'], 1)
 
     def test_other_roles_get_403_and_anonymous_401(self):
         requests = [
@@ -103,8 +216,8 @@ class PlatformCompanyApiTests(TestCase):
         make_user('neaktivan', is_active=False)
         make_user('tudi', User.Role.DJELATNIK, self.other)
         cases = {
-            'nitko@example.com': 'Nema korisnika s tom adresom e-pošte.',
-            'neaktivan@example.com': 'Nema korisnika s tom adresom e-pošte.',
+            'nitko@example.com': 'Nije pronađen aktivan korisnik s tom adresom.',
+            'neaktivan@example.com': 'Nije pronađen aktivan korisnik s tom adresom.',
             'tudi@example.com': 'Korisnik već pripada drugoj tvrtki.',
             'admin@example.com': 'Administrator ne može biti vlasnik tvrtke.',
         }

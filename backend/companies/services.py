@@ -11,7 +11,7 @@ from reservations.services import default_service
 from .models import Company
 
 DEACTIVATION_REASON = 'Tvrtka više ne prima rezervacije.'
-UNKNOWN_EMAIL_ERROR = 'Nema korisnika s tom adresom e-pošte.'
+UNKNOWN_EMAIL_ERROR = 'Nije pronađen aktivan korisnik s tom adresom.'
 OTHER_COMPANY_ERROR = 'Korisnik već pripada drugoj tvrtki.'
 ADMIN_OWNER_ERROR = 'Administrator ne može biti vlasnik tvrtke.'
 ACTIVE_RESERVATIONS_ERROR = (
@@ -26,7 +26,7 @@ def _locked_company(company_id):
 
 
 @transaction.atomic
-def assign_owner(company_id, email, replace):
+def assign_owner(company_id, email, replace, expected_owner_id=None):
     company = _locked_company(company_id)
     user = User.objects.select_for_update().filter(email__iexact=email).first()
     if user is None or not user.is_active:
@@ -44,7 +44,10 @@ def assign_owner(company_id, email, replace):
         raise exceptions.ValidationError({'email': [ACTIVE_RESERVATIONS_ERROR]})
 
     owners = list(User.objects.select_for_update().filter(company=company, role=User.Role.VLASNIK))
-    if not replace and any(owner.is_active for owner in owners):
+    current_id = next((owner.pk for owner in owners if owner.is_active), None)
+    if replace and (not expected_owner_id or expected_owner_id != current_id):
+        raise DomainError('Vlasnik se promijenio. Provjerite novu dodjelu.', 'owner_changed')
+    if not replace and current_id is not None:
         raise DomainError('Tvrtka već ima vlasnika.', 'owner_exists', status_code=409)
 
     # The old owner first: the database allows only one active owner at any moment.
@@ -60,7 +63,7 @@ def assign_owner(company_id, email, replace):
 
 
 @transaction.atomic
-def deactivate_company(admin, company_id):
+def deactivate_company(admin, company_id, expected_pending_count=None):
     """Return the number of rejected requests; an inactive company is left as it is."""
     company = _locked_company(company_id)
     if not company.is_active:
@@ -70,7 +73,13 @@ def deactivate_company(admin, company_id):
     list(Vessel.objects.select_for_update().filter(company=company).order_by('pk'))
     company.is_active = False
     company.save(update_fields=['is_active'])
-    return default_service().reject_pending_for_company(admin, company.pk, DEACTIVATION_REASON)
+    rejected = default_service().reject_pending_for_company(admin, company.pk, DEACTIVATION_REASON)
+    # Raising here rolls back the entire operation, including on_commit notifications.
+    if expected_pending_count is not None and rejected != expected_pending_count:
+        raise DomainError(
+            'Broj zahtjeva se promijenio. Ponovno provjerite tvrtku.', 'pending_changed'
+        )
+    return rejected
 
 
 @transaction.atomic
