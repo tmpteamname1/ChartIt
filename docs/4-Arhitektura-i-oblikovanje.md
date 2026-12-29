@@ -416,6 +416,14 @@ Na 320 i 375 px provjeriti filtre, prijavu s povratkom na zahtjev i očuvanim od
 
 Pravila vrijede za sve endpointe i postavljena su jednom u `REST_FRAMEWORK` postavkama (`backend/config/settings.py`, `backend/config/api.py`), tako da ih novi pogledi dobivaju bez dodatnog koda.
 
+### Provjera prije spremanja i izvoza
+
+`GET /api/auth/me/` vraća i `company_id` i `company_name` (oboje `null` za račun bez tvrtke). Prijavljena kartica šalje `X-ChartIt-Context` u obliku `id:uloga:company_id`, s `-` umjesto ID-a ako nema tvrtke. Pozivi `/api/auth/` izuzeti su radi provjere prijave. Poslužitelj uspoređuje zaglavlje s korisnikom iz sesije i pri neskladu zaustavlja zahtjev, uključujući izvoz CSV-a. Zaglavlje ne dodjeljuje ovlasti.
+
+Obrasci za uređivanje tvrtke šalju `original` s polaznim vrijednostima polja koja se uređuju. Poslužitelj zaključava redak i uspoređuje samo polja obuhvaćena izmjenom. Detalji tvrtke za administratora vraćaju `pending_requests_count`, a klijent pri deaktivaciji šalje prikazani broj kao `expected_pending_count`. Zamjena vlasnika traži `replace: true` i `expected_owner_id`. Pri izmjeni računa klijent šalje prikazanu ulogu kao `expected_role`. Ostali klijenti mogu izostaviti zaglavlje i neobvezne preduvjete, čime izostaje ta provjera zastarjelosti. Pravila ovlasti vrijede za svaki zahtjev.
+
+Filtri `without_owner=true` za tvrtke, `company` (ID tvrtke) za korisnike i `search` za djelatnike primjenjuju se prije straničenja. Na popisu djelatnika `deactivated_by_admin` označava deaktivaciju koju može poništiti samo administrator.
+
 ### Dokumentacija API-ja
 
 Shema OpenAPI generira se iz koda (drf-spectacular) i uvijek odgovara stvarnom stanju API-ja:
@@ -506,6 +514,10 @@ Na kod `price_changed` obrazac zahtjeva trebat će prikazati novi iznos i ponudi
 | 403 | `permission_denied` | Korisnik je prijavljen, ali nema ovlast za radnju. |
 | 404 | `not_found` | Objekt ne postoji ili pripada drugoj tvrtki (poglavlje 4.6). |
 | 405 | `method_not_allowed` | Metoda nije podržana na tom endpointu. |
+| 409 | `session_changed` | Prijavljeni račun, uloga ili tvrtka ne odgovaraju otvorenoj kartici. Potrebno je učitati aktualne podatke. |
+| 409 | `company_changed` | `current` sadrži spremljene vrijednosti polja u sukobu. Korisnik bira koje želi zadržati. |
+| 409 | `owner_exists`, `owner_changed` | Tvrtka već ima vlasnika ili zamjena nema točan ID dosadašnjeg vlasnika. Prije ponovne potvrde dohvaća se trenutačni vlasnik. |
+| 409 | `pending_changed`, `role_changed` | Promijenio se broj zahtjeva na čekanju ili uloga uređivanog računa. Potrebna je nova odluka. |
 | 409 | prema domenskoj iznimci | Sukob s postojećim stanjem (`DomainError`), npr. promijenjena cijena (`price_changed`) ili preklapanje termina. |
 | 409 | `price_changed` | Iznos koji izračuna poslužitelj razlikuje se od pregledanog (ADR-04). Odgovor sadrži `new_total`; klijent prikazuje novi iznos i traži ponovnu potvrdu. |
 | 409 | `period_unavailable` | Plovilo je u odabranom terminu rezervirano ili nedostupno, uključujući istodobni zahtjev koji je odbilo ograničenje u bazi (ADR-03). Klijent traži drugi termin i zadržava ostale podatke obrasca. Pri unosu razdoblja nedostupnosti u panelu tvrtke (UC-09) odgovor sadrži i polje `reservation` (`id`, `start_date`, `end_date`) s prvom rezervacijom koja se preklapa, a `detail` glasi npr. „Termin se preklapa s rezervacijom #R-0241.”. |
