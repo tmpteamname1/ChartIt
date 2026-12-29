@@ -157,13 +157,14 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
   await page.waitForURL('/administracija/kategorije')
   await page.getByRole('heading', { level: 1, name: 'Kategorije plovila' }).waitFor()
 
-  // Used category has disabled Delete button.
+  // Used categories explain why deletion is unavailable.
   const usedRow = page.locator('tbody tr').filter({ hasText: 'Jedrilica' })
-  assert.equal(await btn(usedRow, 'Obriši').isDisabled(), true)
-  await usedRow.getByText('Koristi se na plovilima').waitFor()
+  assert.equal(await btn(usedRow, 'Obriši').count(), 0)
+  await usedRow.getByText('Kategorija u uporabi ne može se obrisati.').waitFor()
 
   // Empty submit shows inline error and focuses input.
-  const addInput = page.getByLabel('Naziv kategorije')
+  await btn(page, 'Nova kategorija').click()
+  const addInput = page.getByRole('dialog').getByLabel('Naziv')
   await btn(page, 'Dodaj kategoriju').click()
   await page.getByText('Unesite naziv kategorije.').waitFor()
   await page.locator('input[name="name"]:focus').waitFor()
@@ -178,7 +179,7 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
   // Valid create shows U-03 loading state and blocks double submit.
   await addInput.fill('  Gumenjak  ')
   await btn(page, 'Dodaj kategoriju').click()
-  const savingBtn = btn(page, 'Dodavanje…')
+  const savingBtn = btn(page, 'Spremanje…')
   await savingBtn.waitFor()
   assert.equal(await savingBtn.isDisabled(), true)
   await t.waitFor(() => assert.equal(postCount, 2))
@@ -186,9 +187,9 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
   assert.equal(postCount, 2)
   pendingPost.resolve()
 
-  await page.getByRole('status').filter({ hasText: 'Kategorija „Gumenjak” je dodana.' }).waitFor()
+  await page.getByRole('status').filter({ hasText: 'Kategorija je dodana („Gumenjak”).' }).waitFor()
   await page.locator('[role="status"]:focus').waitFor()
-  assert.equal(await addInput.inputValue(), '')
+  assert.equal(await addInput.count(), 0)
   await page.locator('tbody tr').filter({ hasText: 'Gumenjak' }).waitFor()
 
   // Edit dialog: Escape returns focus, unchanged name skips PATCH, duplicate shows 400, valid rename works.
@@ -234,7 +235,7 @@ test('Categories: add, validate, U-03 double-submit guard, edit, delete D-02, in
     .filter({ hasText: 'Kategoriju koristi 1 plovilo' })
     .waitFor()
   await btn(deleteDialog, 'Odustani').click()
-  assert.equal(await btn(renamedRow, 'Obriši').isDisabled(), true)
+  assert.equal(await btn(renamedRow, 'Obriši').count(), 0)
 
   // Delete unused created category 'Gumenjak' (id 3).
   const gumenjakRow = page.locator('tbody tr').filter({ hasText: 'Gumenjak' })
@@ -572,4 +573,69 @@ test('Categories and Ports: responsive layout without horizontal overflow on 128
       )
     }
   }
+})
+
+test('Reordering does not retarget a port draft, and changing selection can be cancelled', async (t) => {
+  const original = {
+    id: 7,
+    name: 'Split',
+    latitude: '43.500000',
+    longitude: '16.450000',
+    vessel_count: 2,
+  }
+  const other = {
+    id: 8,
+    name: 'Dubrovnik',
+    latitude: '42.640000',
+    longitude: '18.100000',
+    vessel_count: 0,
+  }
+  let ports = [original]
+  const patches = []
+  const page = await setup(t, {
+    ...adminMe,
+    [portsApi]: (send) => send(ports),
+    [portsApi + '7/']: (send, _, route) => {
+      patches.push(route.request().postDataJSON())
+      ports = [other, { ...original, name: 'Split centar' }]
+      return send(ports[1])
+    },
+  })
+  await page.goto('/administracija/luke')
+  const name = page.getByLabel('Naziv')
+  await name.fill('Split centar')
+  ports = [other, original]
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.getByRole('row').filter({ hasText: 'Dubrovnik' }).waitFor()
+  await btn(page.getByRole('row').filter({ hasText: 'Split' }), 'Odabrano').waitFor()
+  await btn(page, 'Spremi luku').click()
+  await page.getByText('Luka „Split centar” je ažurirana.').waitFor()
+  assert.deepEqual(patches, [{ name: 'Split centar' }])
+  await btn(page, 'Nova luka').click()
+  await name.fill('Šibenik')
+  await btn(page.getByRole('row').filter({ hasText: 'Dubrovnik' }), 'Uredi').click()
+  await btn(page, 'Zadrži unos').click()
+  assert.equal(await name.inputValue(), 'Šibenik')
+})
+
+test('A lost category response triggers a read without repeating the write', async (t) => {
+  const rows = []
+  const page = await setup(t, {
+    ...adminMe,
+    [categoriesApi]: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(rows)
+      rows.push({ id: 9, vessel_count: 0, ...route.request().postDataJSON() })
+      return route.abort()
+    },
+  })
+  await page.goto('/administracija/kategorije')
+  await btn(page, 'Nova kategorija').click()
+  await page.getByLabel('Naziv').fill('Testna brodica')
+  await btn(page, 'Dodaj kategoriju').click()
+  await page.getByRole('row').filter({ hasText: 'Testna brodica' }).waitFor()
+  await page.getByText(/nalazi se na popisu/).waitFor()
+  assert.equal(rows.length, 1)
 })

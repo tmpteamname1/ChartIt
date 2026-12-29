@@ -1,3 +1,4 @@
+import { phoneHref } from '../../utils/phone'
 import {
   Anchor,
   Button,
@@ -107,10 +108,16 @@ function CompanyVessels({ companyId }: { companyId: number }) {
       ) : isPending ? (
         <VesselListSkeleton count={3} />
       ) : !data ? (
-        <LoadError retry={refetch} pending={isFetching} />
+        <LoadError message="Popis plovila se nije učitao." retry={refetch} pending={isFetching} />
       ) : (
         <>
-          {error && <LoadError retry={refetch} pending={isFetching} />}
+          {error && (
+            <LoadError
+              message="Popis plovila se nije učitao."
+              retry={refetch}
+              pending={isFetching}
+            />
+          )}
           {data.count === 0 ? (
             <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
           ) : (
@@ -178,7 +185,7 @@ function CompanyPage() {
       <Container {...profileLayout}>
         <Stack>
           <Title order={1}>Profil tvrtke</Title>
-          <LoadError retry={refetch} pending={isFetching} />
+          <LoadError message="Profil tvrtke se nije učitao." retry={refetch} pending={isFetching} />
         </Stack>
       </Container>
     )
@@ -226,12 +233,14 @@ function CompanyPage() {
                 Telefon
               </dt>
               <dd>
-                <Anchor href={`tel:${company.phone}`}>{company.phone}</Anchor>
+                <Anchor href={phoneHref(company.phone)}>{company.phone}</Anchor>
               </dd>
             </div>
           </Paper>
         </Stack>
-        {error && <LoadError retry={refetch} pending={isFetching} />}
+        {error && (
+          <LoadError message="Profil tvrtke se nije učitao." retry={refetch} pending={isFetching} />
+        )}
         <CompanyVessels companyId={company.id} />
       </Stack>
     </Container>

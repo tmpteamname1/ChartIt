@@ -132,7 +132,10 @@ function PortsContent({
   const online = useOnline()
 
   const [selection, setSelection] = useState<'create' | number | null>(null)
-  const [draft, setDraft] = useState<PortDraft | null>(null)
+  const [edit, setEdit] = useState<{ base: PlatformPort | undefined; draft: PortDraft } | null>(
+    null,
+  )
+  const [pendingSelection, setPendingSelection] = useState<number | 'create' | null>(null)
   const [clientErrors, setClientErrors] = useState<FieldErrors>({})
   const [serverErrors, setServerErrors] = useState<FieldErrors>({})
   const [errorSeq, setErrorSeq] = useState(0)
@@ -150,8 +153,9 @@ function PortsContent({
 
   const selectedPort = selection === null ? ports[0] : ports.find((port) => port.id === selection)
 
-  const mode = selectedPort ? 'edit' : 'create'
-  const values: PortDraft = draft ?? (selectedPort ? portToDraft(selectedPort) : emptyDraft())
+  const missing = typeof selection === 'number' && !selectedPort
+  const mode = selectedPort || missing ? 'edit' : 'create'
+  const values: PortDraft = edit?.draft ?? (selectedPort ? portToDraft(selectedPort) : emptyDraft())
 
   useFocusReturn({ opened: deleteTarget !== null, shouldReturnFocus: !notice })
 
@@ -174,7 +178,7 @@ function PortsContent({
         if (!current || current.some((port) => port.id === created.id)) return current
         return [...current, created]
       })
-      setDraft(null)
+      setEdit(null)
       setClientErrors({})
       setServerErrors({})
       setSelection(created.id)
@@ -202,7 +206,7 @@ function PortsContent({
     networkMode: 'always',
     mutationFn: ({ id, data }: { id: number; data: Partial<PortInput> }) => updatePort(id, data),
     onSuccess: async (updated) => {
-      setDraft(null)
+      setEdit(null)
       setClientErrors({})
       setServerErrors({})
       setSelection(updated.id)
@@ -231,7 +235,7 @@ function PortsContent({
     mutationFn: (port: PlatformPort) => deletePort(port.id),
     onSuccess: async (_, deleted) => {
       setDeleteTarget(null)
-      setDraft(null)
+      setEdit(null)
       setClientErrors({})
       setServerErrors({})
       const remaining = ports.filter((port) => port.id !== deleted.id)
@@ -317,12 +321,20 @@ function PortsContent({
   }
   const mapKey = selectedPort ? `edit-${selectedPort.id}` : 'create'
 
-  function selectMode(next: 'create' | number, focusForm = true) {
+  function selectMode(next: 'create' | number) {
+    if (edit) {
+      setPendingSelection(next)
+      return
+    }
+    switchTo(next)
+  }
+
+  function switchTo(next: 'create' | number, focusForm = true) {
     if (saveBusy || deleteMutation.isPending) return
     createMutation.reset()
     updateMutation.reset()
     deleteMutation.reset()
-    setDraft(null)
+    setEdit(null)
     setClientErrors({})
     setServerErrors({})
     setNotice(null)
@@ -333,6 +345,11 @@ function PortsContent({
         nameRef.current?.focus()
       }, 0)
     }
+  }
+
+  function setDraft(draft: PortDraft) {
+    setSelection(selectedPort?.id ?? 'create')
+    setEdit({ base: edit ? edit.base : selectedPort, draft })
   }
 
   function updateField(field: PortField, value: string) {
@@ -358,7 +375,7 @@ function PortsContent({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (saveBusy) return
+    if (saveBusy || missing) return
     setNotice(null)
     createMutation.reset()
     updateMutation.reset()
@@ -375,19 +392,20 @@ function PortsContent({
       return
     }
     if (!selectedPort) return
+    const base = edit?.base ?? selectedPort
     const patch: Partial<PortInput> = {}
-    if (normalized.name !== selectedPort.name) patch.name = normalized.name
-    if (Number(normalized.latitude) !== Number(selectedPort.latitude)) {
+    if (normalized.name !== base.name) patch.name = normalized.name
+    if (Number(normalized.latitude) !== Number(base.latitude)) {
       patch.latitude = normalized.latitude
     }
-    if (Number(normalized.longitude) !== Number(selectedPort.longitude)) {
+    if (Number(normalized.longitude) !== Number(base.longitude)) {
       patch.longitude = normalized.longitude
     }
     if (Object.keys(patch).length === 0) {
       showNotice('Nema izmjena za spremanje.')
       return
     }
-    updateMutation.mutate({ id: selectedPort.id, data: patch })
+    updateMutation.mutate({ id: base.id, data: patch })
   }
 
   function openDeleteDialog(port: PlatformPort) {
@@ -428,6 +446,27 @@ function PortsContent({
       </div>
 
       {refreshWarning}
+      <Modal
+        opened={pendingSelection !== null}
+        onClose={() => setPendingSelection(null)}
+        title="Odbaciti nespremljeni unos?"
+      >
+        <Group>
+          <Button data-autofocus onClick={() => setPendingSelection(null)}>
+            Zadrži unos
+          </Button>
+          <Button
+            color="red"
+            variant="light"
+            onClick={() => {
+              if (pendingSelection !== null) switchTo(pendingSelection)
+              setPendingSelection(null)
+            }}
+          >
+            Odbaci unos
+          </Button>
+        </Group>
+      </Modal>
 
       {notice && (
         <Alert
@@ -477,13 +516,13 @@ function PortsContent({
                           <Table.Td ta="right">
                             <Button
                               type="button"
-                              variant={isSelected ? 'filled' : 'light'}
+                              variant="light"
                               mih={44}
                               aria-current={isSelected ? 'true' : undefined}
-                              disabled={saveBusy}
+                              disabled={saveBusy || isSelected}
                               onClick={() => selectMode(port.id)}
                             >
-                              Uredi
+                              {isSelected ? 'Odabrano' : 'Uredi'}
                             </Button>
                           </Table.Td>
                         </Table.Tr>
@@ -510,13 +549,13 @@ function PortsContent({
                         </Text>
                         <Button
                           type="button"
-                          variant={isSelected ? 'filled' : 'light'}
+                          variant="light"
                           mih={44}
                           aria-current={isSelected ? 'true' : undefined}
-                          disabled={saveBusy}
+                          disabled={saveBusy || isSelected}
                           onClick={() => selectMode(port.id)}
                         >
-                          Uredi
+                          {isSelected ? 'Odabrano' : 'Uredi'}
                         </Button>
                       </Stack>
                     </Card>
@@ -528,8 +567,16 @@ function PortsContent({
         </Stack>
 
         <Card>
+          {missing && (
+            <Alert color="orange" role="alert">
+              Odabrana luka više nije dostupna. Spremanje je zaustavljeno.{' '}
+              <Button onClick={() => selectMode(ports[0]?.id ?? 'create')}>
+                Vrati se na popis
+              </Button>
+            </Alert>
+          )}
           <form onSubmit={handleSubmit} noValidate className={styles.form}>
-            <Fieldset variant="unstyled" disabled={saveBusy}>
+            <Fieldset variant="unstyled" disabled={saveBusy || missing}>
               <Stack gap="md">
                 <Title ref={formHeadingRef} order={2} size="h4">
                   {mode === 'create' ? 'Nova luka' : 'Izmjena luke'}
@@ -546,6 +593,36 @@ function PortsContent({
                   onChange={(event) => updateField('name', event.currentTarget.value)}
                   error={fieldErrors.name}
                 />
+
+                {selectedPort && (
+                  <Text size="sm" className={styles.wrap}>
+                    Luka „{selectedPort.name}” · Povezanih plovila: {selectedPort.vessel_count}.
+                    Promjena naziva vidjet će se na svim povezanim plovilima.
+                  </Text>
+                )}
+                <Stack gap="xs">
+                  <Text size="sm" fw={500}>
+                    Klikom postavljate lokaciju luke.
+                  </Text>
+                  <PortMap
+                    key={mapKey}
+                    port={mapPort}
+                    interactive
+                    hasMarker={hasValidCoords}
+                    defaultZoom={hasValidCoords ? 13 : 7}
+                    height={260}
+                    disabled={saveBusy || missing}
+                    onSelectLocation={handleSelectLocation}
+                  />
+                  <Button
+                    variant="subtle"
+                    type="button"
+                    disabled={!edit}
+                    onClick={() => handleSelectLocation(edit?.base ?? emptyDraft())}
+                  >
+                    Vrati početnu lokaciju
+                  </Button>
+                </Stack>
 
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                   <TextInput
@@ -571,26 +648,6 @@ function PortsContent({
                     error={fieldErrors.longitude}
                   />
                 </SimpleGrid>
-
-                <Stack gap="xs">
-                  <Text size="sm" fw={500}>
-                    Karta
-                  </Text>
-                  <PortMap
-                    key={mapKey}
-                    port={mapPort}
-                    interactive
-                    hasMarker={hasValidCoords}
-                    defaultZoom={hasValidCoords ? 13 : 7}
-                    height={260}
-                    disabled={saveBusy}
-                    onSelectLocation={handleSelectLocation}
-                  />
-                  <Text size="xs" c="gray.7">
-                    Klik na kartu postavlja lokaciju luke. Ako karta nije dostupna, koordinate se
-                    unose ručno.
-                  </Text>
-                </Stack>
 
                 {generalSaveError && (
                   <Alert ref={generalErrorRef} tabIndex={-1} color="red" role="alert">

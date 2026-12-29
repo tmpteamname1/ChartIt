@@ -1,6 +1,6 @@
-import { Button, EmptyState } from '@mantine/core'
+import { EmptyState } from '@mantine/core'
 import { IconLock } from '@tabler/icons-react'
-import { Link } from 'react-router'
+import RecoveryLink from './RecoveryLink'
 import PageTitle from '../../layouts/PageTitle'
 
 function ForbiddenPage() {
@@ -12,9 +12,7 @@ function ForbiddenPage() {
         <EmptyState.Description>
           Ova stranica nije dostupna vašoj korisničkoj ulozi.
         </EmptyState.Description>
-        <Button component={Link} to="/">
-          Na početnu
-        </Button>
+        <RecoveryLink />
       </EmptyState>
     </>
   )

@@ -644,10 +644,7 @@ test('a temporary detail error can be retried and an inaccessible reservation is
   const app = await setup(t, { detailStatus: 500 })
   const { page } = app
   await page.goto(detailPath)
-  await page
-    .getByRole('alert')
-    .getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.')
-    .waitFor()
+  await page.getByRole('alert').getByText('Podatke nije moguće učitati.').waitFor()
   await page.getByRole('heading', { level: 1, name: 'Detalji rezervacije' }).waitFor()
   app.setDetailStatus(200)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()

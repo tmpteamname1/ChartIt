@@ -3,6 +3,8 @@ import type { Role } from './roles'
 
 export interface User {
   id: number
+  company_id: number | null
+  company_name: string | null
   // Full name, or the e-mail when the account has no name.
   name: string
   email: string

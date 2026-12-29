@@ -11,7 +11,8 @@ function RouteErrorPage() {
         <EmptyState icon={<IconAlertTriangle aria-hidden />} color="red">
           <EmptyState.Title order={1}>Nešto je pošlo po zlu</EmptyState.Title>
           <EmptyState.Description>
-            Došlo je do neočekivane greške. Pokušajte ponovno učitati stranicu.
+            Prikaz se nije učitao. Ako se greška ponovi, vratite se na početnu i provjerite
+            spremljene podatke prije ponovnog slanja.
           </EmptyState.Description>
           <EmptyState.Actions style={{ justifyContent: 'center' }}>
             <Button onClick={() => window.location.reload()}>Učitaj ponovno</Button>

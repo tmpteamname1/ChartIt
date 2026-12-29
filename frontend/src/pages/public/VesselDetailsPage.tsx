@@ -1,3 +1,4 @@
+import { phoneHref } from '../../utils/phone'
 import {
   Alert,
   Anchor,
@@ -115,7 +116,7 @@ function VesselInformation({ vessel }: { vessel: VesselDetail }) {
                 <IconMail size={19} aria-hidden />
                 <span>{company.email}</span>
               </Anchor>
-              <Anchor className={styles.contact} href={`tel:${company.phone}`}>
+              <Anchor className={styles.contact} href={phoneHref(company.phone)}>
                 <IconPhone size={19} aria-hidden />
                 <span>{company.phone}</span>
               </Anchor>

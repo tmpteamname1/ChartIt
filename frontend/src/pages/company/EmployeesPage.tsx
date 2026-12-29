@@ -46,8 +46,8 @@ type Change = { email: string } | { id: number; data: EmployeeUpdate }
 const wrap = { overflowWrap: 'anywhere' } as const
 const titles = {
   add: 'Dodaj djelatnika',
-  edit: 'Uredi djelatnika',
-  deactivate: 'Deaktiviraj djelatnika',
+  edit: 'Uredi ime i prezime',
+  deactivate: 'Ukloni pristup tvrtki',
 }
 
 function nameOf(employee: Employee) {
@@ -55,6 +55,12 @@ function nameOf(employee: Employee) {
 }
 
 function Status({ employee }: { employee: Employee }) {
+  if (employee.deactivated_by_admin)
+    return (
+      <Text size="sm" fw={600}>
+        Račun je deaktivirao administrator
+      </Text>
+    )
   const Icon = employee.is_active ? IconCircleCheck : IconCircleMinus
   return (
     <Badge
@@ -66,7 +72,7 @@ function Status({ employee }: { employee: Employee }) {
       tt="none"
       miw="max-content"
     >
-      {employee.is_active ? 'Aktivan' : 'Neaktivan'}
+      {employee.is_active ? 'Aktivan' : 'Neaktivan · bez pristupa'}
     </Badge>
   )
 }
@@ -82,6 +88,9 @@ function Staff({
 }) {
   const client = useQueryClient()
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [params] = useSearchParams()
+  const [emailDraft, setEmailDraft] = useState('')
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const [notice, setNotice] = useState('')
   const [emailError, setEmailError] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
@@ -103,9 +112,16 @@ function Staff({
             ? 'Podaci su spremljeni'
             : result.is_active
               ? 'Djelatnik je aktiviran'
-              : 'Djelatnik je deaktiviran'
-      setNotice(`${message} (${result.email}).`)
+              : 'Pristup tvrtki je uklonjen'
+      setNotice(message + ' · ' + nameOf(result) + ' (' + result.email + ').')
       await client.invalidateQueries({ queryKey: companyKeys.employees() })
+    },
+    onError: (err) => {
+      if (!(err instanceof ApiError) || err.status >= 500) {
+        setDialog(null)
+        setUnconfirmed(true)
+        void client.resetQueries({ queryKey: companyKeys.employees() })
+      }
     },
   })
   const error = change.error
@@ -125,6 +141,8 @@ function Staff({
     change.reset()
     setNotice('')
     setEmailError('')
+    setEmailDraft('')
+    setUnconfirmed(false)
     setDialog(next)
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -160,7 +178,7 @@ function Staff({
             disabled={busy}
             onClick={() => open({ kind: 'edit', employee })}
           >
-            Uredi
+            Uredi ime i prezime
           </Button>
           <Button
             size="sm"
@@ -174,7 +192,7 @@ function Staff({
               'id' in change.variables &&
               change.variables.id === employee.id
             }
-            disabled={busy}
+            disabled={busy || employee.deactivated_by_admin}
             onClick={() => {
               if (active) open({ kind: 'deactivate', employee })
               else {
@@ -183,7 +201,7 @@ function Staff({
               }
             }}
           >
-            {active ? 'Deaktiviraj' : 'Aktiviraj'}
+            {active ? 'Ukloni pristup tvrtki' : 'Aktiviraj'}
           </Button>
         </Group>
         {!dialog &&
@@ -209,14 +227,29 @@ function Staff({
   )
   return (
     <>
+      <Text c="dimmed" style={wrap}>
+        {company}
+      </Text>
       <Group justify="space-between">
         <Title order={1} style={wrap}>
-          Djelatnici tvrtke {company}
+          Djelatnici
         </Title>
         {employees.length > 0 && addButton}
       </Group>
+      {unconfirmed && (
+        <Alert color="orange">Odgovor nije potvrđen. Provjerite osvježeni popis djelatnika.</Alert>
+      )}
       {notice && (
-        <Alert ref={confirmation} tabIndex={-1} color="green" role="status" style={wrap}>
+        <Alert
+          ref={confirmation}
+          tabIndex={-1}
+          color="green"
+          role="status"
+          withCloseButton
+          closeButtonLabel="Zatvori potvrdu"
+          onClose={() => setNotice('')}
+          style={wrap}
+        >
           {notice}
         </Alert>
       )}
@@ -224,14 +257,18 @@ function Staff({
       {!employees.length ? (
         <EmptyState
           icon={<IconUsers aria-hidden />}
-          title="Još nemate djelatnika"
-          description="Dodajte prvog djelatnika svoje tvrtke."
+          title={params.get('search') ? 'Nema djelatnika za tu pretragu' : 'Još nemate djelatnika'}
+          description={
+            params.get('search')
+              ? 'Provjerite ime, prezime ili e-poštu.'
+              : 'Dodajte prvog djelatnika svoje tvrtke.'
+          }
         >
           {addButton}
         </EmptyState>
       ) : (
         <>
-          <Card p={0} visibleFrom="md">
+          <Card p={0} visibleFrom="lg">
             <Table aria-label="Djelatnici" highlightOnHover highlightOnHoverColor="blue.0">
               <Table.Thead bg="blue.0">
                 <Table.Tr>
@@ -259,7 +296,7 @@ function Staff({
               </Table.Tbody>
             </Table>
           </Card>
-          <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
+          <SimpleGrid hiddenFrom="lg" cols={{ base: 1, sm: 2 }}>
             {employees.map((employee) => (
               <Card
                 component="article"
@@ -305,11 +342,13 @@ function Staff({
               {refreshWarning}
               {dialog.kind === 'add' ? (
                 <>
-                  <Text size="sm">
+                  <Text size="sm" style={wrap}>
                     Osoba se najprije mora prijaviti Google računom. Dodavanjem dobiva ulogu
-                    djelatnika vaše tvrtke.
+                    Djelatnik u tvrtki {company}.
                   </Text>
                   <TextInput
+                    value={emailDraft}
+                    onChange={(event) => setEmailDraft(event.currentTarget.value)}
                     name="email"
                     label="E-pošta"
                     type="email"
@@ -319,6 +358,11 @@ function Staff({
                     error={emailError || fields?.email?.[0]}
                     disabled={busy}
                   />
+                  {emailDraft.trim() && (
+                    <Text style={wrap}>
+                      {emailDraft.trim()} · Djelatnik · {company}
+                    </Text>
+                  )}
                 </>
               ) : dialog.kind === 'edit' ? (
                 <>
@@ -354,7 +398,11 @@ function Staff({
                       {dialog.employee.email}
                     </Text>
                   </div>
-                  <Text>Djelatnik gubi pristup panelu. Povijest njegova rada ostaje dostupna.</Text>
+                  <Text style={wrap}>Tvrtka: {company}</Text>
+                  <Text>
+                    Djelatnik gubi pristup panelu i više se ne može prijaviti. Ostaje na popisu
+                    tvrtke, a povijest rada ostaje dostupna.
+                  </Text>
                 </>
               )}
               {error && !fields?.email && !fields?.first_name && !fields?.last_name && (
@@ -381,7 +429,7 @@ function Staff({
                     ? 'Dodaj'
                     : dialog.kind === 'edit'
                       ? 'Spremi'
-                      : 'Deaktiviraj'}
+                      : 'Ukloni pristup tvrtki'}
                 </Button>
               </Group>
             </Stack>
@@ -395,6 +443,7 @@ function Staff({
 export default function EmployeesPage() {
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
+  const search = params.get('search') ?? ''
   const requested = Number(params.get('page'))
   const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1
   const profile = useQuery({
@@ -402,12 +451,31 @@ export default function EmployeesPage() {
     queryFn: ({ signal }) => getCompanyProfile(signal),
   })
   const list = useQuery({
-    queryKey: companyKeys.employeePage(page),
-    queryFn: ({ signal }) => getEmployees(page, signal),
+    queryKey: companyKeys.employeePage(page, search.trim()),
+    queryFn: ({ signal }) => getEmployees(page, signal, search),
     retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500),
   })
   if (page > 1 && list.error instanceof ApiError && list.error.status === 404)
-    return <Navigate to="/tvrtka/djelatnici" replace />
+    return (
+      <Navigate
+        to={{
+          pathname: '/tvrtka/djelatnici',
+          search: search ? new URLSearchParams({ search }).toString() : '',
+        }}
+        replace
+      />
+    )
+  const searchBox = (
+    <TextInput
+      label="Pretraga djelatnika"
+      placeholder="Ime, prezime ili e-pošta"
+      value={search}
+      onChange={(event) => {
+        const value = event.currentTarget.value
+        setParams(value ? { search: value } : {}, { replace: true, flushSync: true })
+      }}
+    />
+  )
   const failed = profile.isError || list.isError
   const paused = profile.isPaused || list.isPaused
   const warning = paused ? (
@@ -434,9 +502,16 @@ export default function EmployeesPage() {
       (error) => error instanceof ApiError && [401, 403].includes(error.status),
     )
   )
-    return warning ?? <PageLoader />
+    return (
+      <Stack>
+        {searchBox}
+        {(paused || failed) && <Text>Status djelatnika nije potvrđen.</Text>}
+        {warning ?? <PageLoader />}
+      </Stack>
+    )
   return (
     <Stack>
+      {searchBox}
       <Staff
         key={user?.id}
         refreshWarning={warning}
@@ -450,7 +525,10 @@ export default function EmployeesPage() {
         value={page}
         hideWithOnePage
         onChange={(next) => {
-          setParams(next === 1 ? {} : { page: String(next) })
+          const updated = new URLSearchParams(params)
+          if (next === 1) updated.delete('page')
+          else updated.set('page', String(next))
+          setParams(updated)
           window.scrollTo({ top: 0 })
         }}
       />

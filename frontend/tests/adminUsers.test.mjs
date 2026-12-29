@@ -5,6 +5,8 @@ import { setup } from './vesselBrowser.mjs'
 const path = '/administracija/korisnici'
 const usersApi = '/api/platform/users/'
 const admin = {
+  '/api/platform/companies/': (send) =>
+    send(paginated([{ id: 1, name: 'Adria Charter d.o.o.', oib: '12345678903' }])),
   '/api/auth/me/': (send) =>
     send({
       id: 109,
@@ -192,7 +194,11 @@ test('Own admin row has no actions; role change handles #229 validation errors w
     .filter({ hasText: 'Uloga korisnika je spremljena (ana@example.com).' })
     .waitFor()
   await anaRow.getByText('Administrator').waitFor()
-  assert.deepEqual(patches, [{ role: 'ADMINISTRATOR' }, { role: 'ADMINISTRATOR' }])
+  await anaRow.getByRole('button', { name: 'Uredi' }).and(page.locator(':focus')).waitFor()
+  assert.deepEqual(patches, [
+    { role: 'ADMINISTRATOR', expected_role: 'KORISNIK' },
+    { role: 'ADMINISTRATOR', expected_role: 'KORISNIK' },
+  ])
 })
 
 test('Owner and employee show read-only role/company; D-02 deactivation focuses Odustani and handles last admin error; activation skips confirm', async (t) => {
@@ -237,9 +243,12 @@ test('Owner and employee show read-only role/company; D-02 deactivation focuses 
   await ownerRow.getByRole('button', { name: 'Uredi' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('Deaktivirani korisnik ne može se prijaviti.', { exact: true }).waitFor()
-  assert.equal(await dialog.getByLabel('Uloga').isEditable(), false)
-  assert.equal(await dialog.getByLabel('Tvrtka').isEditable(), false)
-  assert.equal(await dialog.getByLabel('Tvrtka').inputValue(), 'Adria Charter d.o.o.')
+  assert.equal(await dialog.getByRole('combobox').count(), 0)
+  await dialog.getByText('Uloga: Vlasnik').waitFor()
+  assert.equal(
+    await dialog.getByRole('link', { name: 'Adria Charter d.o.o.' }).getAttribute('href'),
+    '/administracija/tvrtke/1',
+  )
   await dialog
     .getByText(
       /Vlasnik se dodjeljuje u obrascu tvrtke, a djelatnike dodaje vlasnik u panelu tvrtke/,
@@ -252,6 +261,14 @@ test('Owner and employee show read-only role/company; D-02 deactivation focuses 
   await dialog.getByText('Deaktivirati račun?').waitFor()
   await dialog.getByText('Pripadnost tvrtki ostaje sačuvana.').waitFor()
   await dialog.getByRole('button', { name: 'Odustani' }).and(page.locator(':focus')).waitFor()
+
+  await dialog.getByText(/ostaje bez aktivnog vlasnika/).waitFor()
+  await dialog.getByRole('button', { name: 'Odustani' }).click()
+  await dialog
+    .getByRole('button', { name: 'Deaktiviraj račun' })
+    .and(page.locator(':focus'))
+    .waitFor()
+  await dialog.getByRole('button', { name: 'Deaktiviraj račun' }).click()
 
   // First attempt fails with is_active error inside dialog.
   await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
@@ -277,9 +294,9 @@ test('Owner and employee show read-only role/company; D-02 deactivation focuses 
   await inactiveRow.getByText('Aktivan').waitFor()
 
   assert.deepEqual(patches, [
-    { id: 2, body: { is_active: false } },
-    { id: 2, body: { is_active: false } },
-    { id: 5, body: { is_active: true } },
+    { id: 2, body: { is_active: false, expected_role: 'VLASNIK' } },
+    { id: 2, body: { is_active: false, expected_role: 'VLASNIK' } },
+    { id: 5, body: { is_active: true, expected_role: 'KORISNIK' } },
   ])
 })
 
@@ -325,12 +342,55 @@ test('U-01 loading, G-02 retry, background refresh inside modal and responsive w
   await dialog.getByRole('button', { name: 'Pokušaj ponovno' }).waitFor({ state: 'hidden' })
   await page.keyboard.press('Escape')
 
-  for (const width of [320, 375, 767, 768, 820, 991, 992, 1280]) {
+  for (const width of [320, 375, 767, 768, 820, 991, 992, 1024, 1280]) {
     await page.setViewportSize({ width, height: 720 })
-    await page.getByRole(width < 992 ? 'article' : 'table').waitFor()
+    await page.getByRole(width < 1200 ? 'article' : 'table').waitFor()
     assert.ok(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       `overflow at ${width}`,
     )
   }
+})
+
+test('An inactive admin cannot be activated with an unsaved role. A lost PATCH response refreshes the role', async (t) => {
+  let user = { ...sampleUsers[4], role: 'ADMINISTRATOR' }
+  const changes = []
+  const page = await setup(t, {
+    ...admin,
+    [usersApi]: (send) => send(paginated([user])),
+    [usersApi + '5/']: (_send, _, route) => {
+      const change = route.request().postDataJSON()
+      changes.push(change)
+      user = { ...user, ...change }
+      return route.abort()
+    },
+  })
+  await page.goto(path)
+  await page.getByRole('button', { name: 'Uredi' }).click()
+  const dialog = page.getByRole('dialog')
+  assert.equal(await dialog.getByRole('button', { name: 'Spremi ulogu' }).isDisabled(), true)
+  await dialog.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'Korisnik', exact: true }).click()
+  assert.equal(await dialog.getByRole('button', { name: /Aktiviraj račun/ }).isDisabled(), true)
+  await dialog.getByRole('button', { name: 'Spremi ulogu' }).click()
+  await page.getByRole('cell', { name: 'Korisnik', exact: true }).waitFor()
+  await page.getByRole('table').getByText('Neaktivan', { exact: true }).waitFor()
+  assert.deepEqual(changes, [{ role: 'KORISNIK', expected_role: 'ADMINISTRATOR' }])
+})
+
+test('A slow new filter has no actions from the previous page', async (t) => {
+  const pending = Promise.withResolvers()
+  const page = await setup(t, {
+    ...admin,
+    [usersApi]: async (send, params) => {
+      if (params.get('search')) await pending.promise
+      return send(paginated([params.get('search') ? sampleUsers[1] : sampleUsers[0]]))
+    },
+  })
+  await page.goto(path)
+  await page.getByRole('cell', { name: 'Ana Kovač' }).waitFor()
+  await page.getByLabel('Pretraga', { exact: true }).fill('Marko')
+  await page.getByRole('button', { name: 'Uredi' }).waitFor({ state: 'hidden' })
+  pending.resolve()
+  await page.getByRole('cell', { name: 'Marko Ivić' }).waitFor()
 })

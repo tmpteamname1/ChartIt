@@ -1,6 +1,6 @@
-import { Button, EmptyState } from '@mantine/core'
+import { EmptyState } from '@mantine/core'
 import { IconMapQuestion } from '@tabler/icons-react'
-import { Link } from 'react-router'
+import RecoveryLink from './RecoveryLink'
 import PageTitle from '../../layouts/PageTitle'
 
 function NotFoundPage() {
@@ -10,11 +10,9 @@ function NotFoundPage() {
       <EmptyState mt="xl" icon={<IconMapQuestion aria-hidden />}>
         <EmptyState.Title order={1}>Stranica ne postoji</EmptyState.Title>
         <EmptyState.Description>
-          Provjerite adresu ili se vratite na početnu stranicu.
+          Na ovoj adresi nema stranice. Provjerite adresu ili nastavite na dostupnom popisu.
         </EmptyState.Description>
-        <Button component={Link} to="/">
-          Na početnu
-        </Button>
+        <RecoveryLink />
       </EmptyState>
     </>
   )

@@ -31,6 +31,7 @@ const savedCompany = {
   is_active: true,
   owner: null,
   future_confirmed_count: 0,
+  pending_requests_count: 0,
 }
 
 function openPage(t, routes) {
@@ -83,7 +84,7 @@ test('Company list supports pagination, search by name and OIB, status filter, U
   const table = page.getByRole('table', { name: 'Tvrtke' })
   await table.waitFor()
   assert.equal(await table.getByRole('rowgroup').last().getByRole('row').count(), 20)
-  await table.getByText('Nije dodijeljen').first().waitFor()
+  await table.getByText('Nema vlasnika').first().waitFor()
 
   // Pagination page 2 updates URL and shows remaining 4 companies.
   await page
@@ -171,6 +172,8 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
   let company
   const page = await openPage(t, {
     '/api/platform/companies/': (send, _, route) => {
+      if (route.request().method() === 'GET')
+        return send(list([{ ...savedCompany, id: 1, oib: oibWithCheckDigit('1000000001') }]))
       const data = route.request().postDataJSON()
       if (data.oib === oibWithCheckDigit('1000000001')) {
         return send(
@@ -188,7 +191,7 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
     '/api/platform/companies/8/': (send, _, route) => {
       if (route.request().method() === 'PATCH') {
         const changes = route.request().postDataJSON()
-        assert.deepEqual(changes, { phone: '+385 21 999 999' })
+        assert.deepEqual(changes, { original: { phone: company.phone }, phone: '+385 21 999 999' })
         company = { ...company, ...changes }
       }
       return send(company)
@@ -245,7 +248,10 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
   assert.equal(await page.getByLabel('Adresa').inputValue(), 'Obala 10, 21000 Split')
 
   // Fix OIB and create.
-  await page.getByLabel('OIB').fill(oibWithCheckDigit('3000000001'))
+  await page.getByRole('link', { name: /Otvori tvrtku/ }).waitFor()
+  const oib = oibWithCheckDigit('3000000001')
+  await page.getByLabel('OIB').fill(' ' + oib.slice(0, 5) + ' ' + oib.slice(5))
+  assert.equal(await page.getByLabel('OIB').inputValue(), oib)
   await page.getByRole('button', { name: 'Spremi tvrtku' }).click()
   await page.waitForURL(/\/administracija\/tvrtke\/\d+$/)
   await page
@@ -253,13 +259,10 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
     .filter({ hasText: 'Tvrtka je spremljena. Sada možete dodijeliti vlasnika.' })
     .waitFor()
 
-  // No-op submit shows info notice.
-  await page.getByRole('button', { name: 'Spremi promjene' }).click()
-  await page.getByRole('status').filter({ hasText: 'Nema izmjena za spremanje.' }).waitFor()
-
+  assert.equal(await page.getByRole('button', { name: 'Spremi podatke tvrtke' }).isDisabled(), true)
   await page.getByLabel('Telefon').fill('+385 21 999 999')
-  await page.getByRole('button', { name: 'Spremi promjene' }).click()
-  await page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' }).waitFor()
+  await page.getByRole('button', { name: 'Spremi podatke tvrtke' }).click()
+  await page.getByRole('status').filter({ hasText: 'Podaci tvrtke su spremljeni.' }).waitFor()
   await page.reload()
   await page.getByRole('heading', { name: 'Test Nautika d.o.o.' }).waitFor()
   assert.equal(await page.getByLabel('Telefon').inputValue(), '+385 21 999 999')
@@ -270,12 +273,12 @@ test('Company form handles duplicate OIB, creation, edits and owner assignment/r
 
   await ownerEmail.fill('nepostojeci@example.com')
   await searchBtn.click()
-  await page.getByText('Nema korisnika s tom adresom e-pošte.').waitFor()
+  await page.getByText('Nije pronađen aktivan korisnik s tom adresom.').waitFor()
   await ownerEmail.and(page.locator(':focus')).waitFor()
 
   await ownerEmail.fill('neaktivni.korisnik@example.com')
   await searchBtn.click()
-  await page.getByText('Nema korisnika s tom adresom e-pošte.').waitFor()
+  await page.getByText('Nije pronađen aktivan korisnik s tom adresom.').waitFor()
 
   await ownerEmail.fill('admin@chartit.example')
   await searchBtn.click()
@@ -339,6 +342,7 @@ test('Company deactivation D-02 shows future confirmed count, focuses Odustani a
     id: 1,
     name: 'Adria Charter d.o.o.',
     future_confirmed_count: 5,
+    pending_requests_count: 3,
   }
   const page = await openPage(t, {
     '/api/platform/companies/1/': (send) => send(company),
@@ -357,11 +361,13 @@ test('Company deactivation D-02 shows future confirmed count, focuses Odustani a
   const deactivateTrigger = page.getByRole('button', { name: 'Deaktiviraj tvrtku' })
   await deactivateTrigger.click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByText('Deaktivirati tvrtku Adria Charter d.o.o.?').waitFor()
+  await dialog.getByText('Deaktivirati tvrtku?').waitFor()
+  await dialog.getByText('Adria Charter d.o.o.').waitFor()
+  await dialog.getByText('Zahtjevi na čekanju: 3').waitFor()
   await dialog.getByText('Buduće potvrđene rezervacije: 5').waitFor()
   await dialog.getByText('Tvrtka i njezina plovila nestaju iz javne pretrage.').waitFor()
   await dialog
-    .getByText('Potvrđene rezervacije ostaju važeće, a zahtjevi na čekanju se odbijaju.')
+    .getByText('Svi zahtjevi na čekanju bit će odbijeni. Ponovna aktivacija neće ih vratiti.')
     .waitFor()
   await dialog.getByText('Postojeće rezervacije i povijest ostaju sačuvani.').waitFor()
   await dialog.getByRole('button', { name: 'Odustani' }).and(page.locator(':focus')).waitFor()
@@ -385,7 +391,7 @@ test('Company deactivation D-02 shows future confirmed count, focuses Odustani a
 })
 
 test('Responsive layout fits long company names from 320 px to 1280 px without horizontal overflow', async (t) => {
-  const long = 'X'.repeat(80)
+  const long = 'X'.repeat(247)
   const company = {
     id: 1,
     name: `Charter ${long}`,
@@ -396,6 +402,7 @@ test('Responsive layout fits long company names from 320 px to 1280 px without h
     is_active: true,
     owner: { id: 1, first_name: 'Marko', last_name: long, email: 'marko@example.com' },
     future_confirmed_count: 2,
+    pending_requests_count: 1,
   }
   const page = await openPage(t, {
     '/api/platform/companies/': (send) =>
@@ -422,6 +429,13 @@ test('Responsive layout fits long company names from 320 px to 1280 px without h
       `form overflow at ${width}`,
     )
   }
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByText(company.name).waitFor()
+  assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const close = await modal.getByRole('button', { name: 'Zatvori dijalog' }).boundingBox()
+  assert.ok(close.x + close.width <= 320)
 })
 
 test('Company creation announces success once, even after reloading the edit page', async (t) => {
@@ -530,6 +544,12 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
       const body = route.request().postDataJSON()
       replacePayloads.push(body)
       if (!body.replace) {
+        sample.owner = {
+          id: 61,
+          first_name: 'Luka',
+          last_name: 'Krstić',
+          email: 'luka@example.com',
+        }
         return send({ detail: 'Tvrtka već ima vlasnika.', code: 'owner_exists', errors: null }, 409)
       }
       return send(
@@ -567,7 +587,7 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
   await page.goto('/administracija/tvrtke/7')
   await page.getByRole('heading', { name: 'Jugo Sails' }).waitFor()
   await page.getByLabel('Telefon').fill('+385 21 999 999')
-  await page.getByRole('button', { name: 'Spremi promjene' }).click()
+  await page.getByRole('button', { name: 'Spremi podatke tvrtke' }).click()
   await page
     .getByRole('alert')
     .filter({ hasText: 'Ne možemo potvrditi jesu li promjene spremljene.' })
@@ -579,11 +599,14 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
   await page.getByRole('button', { name: 'Traži' }).click()
   await page.getByRole('button', { name: 'Dodijeli kao vlasnika' }).click()
   const dialog = page.getByRole('dialog')
+  await page.getByText('Luka Krstić', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Promijeni vlasnika' }).click()
+  await dialog.getByText(/Luka Krstić/).waitFor()
   await dialog.getByText('Promijeniti vlasnika tvrtke?').waitFor()
   await dialog.getByRole('button', { name: 'Promijeni vlasnika' }).click()
   await page.getByRole('status').filter({ hasText: 'Vlasnik tvrtke je promijenjen.' }).waitFor()
   assert.deepEqual(replacePayloads, [
     { email: 'nika@example.com', replace: false },
-    { email: 'nika@example.com', replace: true },
+    { email: 'nika@example.com', replace: true, expected_owner_id: 61 },
   ])
 })

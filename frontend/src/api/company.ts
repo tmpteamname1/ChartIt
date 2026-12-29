@@ -106,7 +106,7 @@ export const companyKeys = {
   all: ['company'] as const,
   // Add or update can change the order on every page. Profile changes also affect catalogKeys.all.
   employees: () => [...companyKeys.all, 'employees'] as const,
-  employeePage: (page: number) => [...companyKeys.employees(), page] as const,
+  employeePage: (page: number, search = '') => [...companyKeys.employees(), page, search] as const,
   profile: () => [...companyKeys.all, 'profile'] as const,
   vesselLists: () => [...companyKeys.all, 'vessels'] as const,
   vessels: (page: number) => [...companyKeys.vesselLists(), page] as const,
@@ -214,6 +214,7 @@ export function createUnavailability(
 }
 
 export interface Employee {
+  deactivated_by_admin: boolean
   id: number
   first_name: string
   last_name: string
@@ -226,8 +227,16 @@ export type CompanyProfile = Company & { oib: string }
 export type CompanyProfileUpdate = Partial<Pick<CompanyProfile, 'address' | 'email' | 'phone'>>
 
 // GET /api/company/employees/?page=N
-export function getEmployees(page = 1, signal?: AbortSignal): Promise<Paginated<Employee>> {
-  return apiGet('/api/company/employees/' + pageQuery(page), signal)
+export function getEmployees(
+  page = 1,
+  signal?: AbortSignal,
+  search = '',
+): Promise<Paginated<Employee>> {
+  return apiGet(
+    '/api/company/employees/' +
+      toQueryString({ page: page === 1 ? undefined : page, search: search.trim() }),
+    signal,
+  )
 }
 
 // POST /api/company/employees/
@@ -246,6 +255,12 @@ export function getCompanyProfile(signal?: AbortSignal): Promise<CompanyProfile>
 }
 
 // PATCH /api/company/profile/
-export function updateCompanyProfile(data: CompanyProfileUpdate): Promise<CompanyProfile> {
-  return apiPatch('/api/company/profile/', data)
+export function updateCompanyProfile({
+  data,
+  original,
+}: {
+  data: CompanyProfileUpdate
+  original: CompanyProfileUpdate
+}): Promise<CompanyProfile> {
+  return apiPatch('/api/company/profile/', { ...data, original })
 }

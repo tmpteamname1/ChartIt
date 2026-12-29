@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   EmptyState,
+  Divider,
   Group,
   Modal,
   Pagination,
@@ -16,14 +17,15 @@ import {
   Title,
 } from '@mantine/core'
 import { useFocusReturn } from '@mantine/hooks'
-import { IconCircleCheck, IconCircleMinus, IconLock, IconUserCog } from '@tabler/icons-react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { IconCircleCheck, IconCircleMinus, IconUserCog } from '@tabler/icons-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Navigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import { PAGE_SIZE } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
   getPlatformUsers,
+  getCompanyOptions,
   platformKeys,
   updatePlatformUser,
   type PlatformAssignableRole,
@@ -98,11 +100,13 @@ function UserDialog({
   refreshWarning,
   onClose,
   onSuccess,
+  onUnconfirmed,
 }: {
   user: PlatformUser
   refreshWarning: ReactNode
   onClose: () => void
   onSuccess: (message: string) => void
+  onUnconfirmed: () => void
 }) {
   const queryClient = useQueryClient()
   const roleInputRef = useRef<HTMLInputElement>(null)
@@ -118,6 +122,8 @@ function UserDialog({
   const [roleErrorSeq, setRoleErrorSeq] = useState(0)
   const handledRoleErrorSeqRef = useRef(0)
 
+  const roleChanged = assignable && roleDraft !== user.role
+  const deactivateRef = useRef<HTMLButtonElement>(null)
   const name = fullNameOf(user)
 
   useEffect(() => {
@@ -135,7 +141,8 @@ function UserDialog({
   const updateMutation = useMutation({
     networkMode: 'always',
     retry: false,
-    mutationFn: (data: UserUpdate) => updatePlatformUser(user.id, data),
+    mutationFn: (data: UserUpdate) =>
+      updatePlatformUser(user.id, { ...data, expected_role: user.role }),
     onSuccess: (updated, variables) => {
       void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
       if (updated.company !== null) {
@@ -154,6 +161,15 @@ function UserDialog({
       }
     },
     onError: (error) => {
+      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 409) {
+        onUnconfirmed()
+        void queryClient.resetQueries({ queryKey: platformKeys.userLists() })
+        if (user.company) {
+          void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
+          void queryClient.invalidateQueries({ queryKey: platformKeys.company(user.company.id) })
+        }
+        return
+      }
       if (error instanceof ApiError && error.status === 400) {
         const nextFields: FieldErrors = {}
         const generalMessages: string[] = []
@@ -193,10 +209,7 @@ function UserDialog({
     if (busy || !assignable) return
     setFieldErrors({})
     setGeneralError(null)
-    if (roleDraft === user.role) {
-      onClose()
-      return
-    }
+    if (!roleChanged) return
     if (!navigator.onLine) {
       setGeneralError('Mrežna veza je prekinuta. Promjena nije poslana.')
       return
@@ -205,7 +218,7 @@ function UserDialog({
   }
 
   function handleActivate() {
-    if (busy) return
+    if (busy || roleChanged) return
     setFieldErrors({})
     setGeneralError(null)
     if (!navigator.onLine) {
@@ -216,7 +229,7 @@ function UserDialog({
   }
 
   function handleDeactivateConfirm() {
-    if (busy) return
+    if (busy || roleChanged) return
     setFieldErrors({})
     setGeneralError(null)
     if (!navigator.onLine) {
@@ -277,20 +290,17 @@ function UserDialog({
                 </>
               ) : (
                 <>
-                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                    <TextInput
-                      label="Uloga"
-                      readOnly
-                      value={ROLE_LABELS[user.role]}
-                      rightSection={<IconLock size={16} aria-hidden />}
-                    />
-                    <TextInput
-                      label="Tvrtka"
-                      readOnly
-                      value={user.company?.name ?? '–'}
-                      rightSection={<IconLock size={16} aria-hidden />}
-                    />
-                  </SimpleGrid>
+                  <div className={styles.wrap}>
+                    <Text fw={600}>Uloga: {ROLE_LABELS[user.role]}</Text>
+                    {user.company && (
+                      <Text>
+                        Tvrtka:{' '}
+                        <Link to={'/administracija/tvrtke/' + user.company.id}>
+                          {user.company.name}
+                        </Link>
+                      </Text>
+                    )}
+                  </div>
                   <Text size="sm" c="dimmed">
                     Vlasnik se dodjeljuje u obrascu tvrtke, a djelatnike dodaje vlasnik u panelu
                     tvrtke, pa se te dvije uloge i tvrtka ovdje samo prikazuju.
@@ -298,9 +308,39 @@ function UserDialog({
                 </>
               )}
 
-              <Text size="sm" c="dimmed">
-                Deaktivirani korisnik ne može se prijaviti.
-              </Text>
+              {roleChanged && (
+                <Alert color="orange" className={styles.wrap}>
+                  {user.email} · {ROLE_LABELS[user.role]} → {ROLE_LABELS[roleDraft]}.{' '}
+                  {roleDraft === 'ADMINISTRATOR'
+                    ? 'Aktivan račun dobiva ovlasti upravljanja cijelom platformom.'
+                    : 'Račun gubi administratorske ovlasti.'}{' '}
+                  Prvo spremite ulogu.
+                </Alert>
+              )}
+              <Group gap="xs">
+                <Button type="button" variant="default" disabled={busy} onClick={onClose}>
+                  {assignable ? 'Odustani' : 'Zatvori'}
+                </Button>
+                {assignable && (
+                  <Button
+                    type="button"
+                    loading={busy && updateMutation.variables?.role !== undefined}
+                    disabled={busy || !roleChanged}
+                    onClick={handleSaveRole}
+                  >
+                    Spremi ulogu
+                  </Button>
+                )}
+              </Group>
+
+              <Divider label="Aktivnost računa" />
+              {user.is_active ? (
+                <Text size="sm" c="dimmed">
+                  Deaktivirani korisnik ne može se prijaviti.
+                </Text>
+              ) : (
+                <Text size="sm">Spremljena uloga pri aktivaciji: {ROLE_LABELS[user.role]}</Text>
+              )}
 
               {fieldErrors.is_active && (
                 <Alert color="red" role="alert">
@@ -319,8 +359,9 @@ function UserDialog({
                     type="button"
                     color="red"
                     variant="light"
+                    ref={deactivateRef}
                     className={styles.deactivate}
-                    disabled={busy}
+                    disabled={busy || roleChanged}
                     onClick={() => {
                       setFieldErrors({})
                       setGeneralError(null)
@@ -336,28 +377,12 @@ function UserDialog({
                     variant="light"
                     className={styles.active}
                     loading={busy && updateMutation.variables?.is_active === true}
-                    disabled={busy}
+                    disabled={busy || roleChanged}
                     onClick={handleActivate}
                   >
                     Aktiviraj račun
                   </Button>
                 )}
-
-                <Group gap="xs">
-                  <Button type="button" variant="default" disabled={busy} onClick={onClose}>
-                    {assignable ? 'Odustani' : 'Zatvori'}
-                  </Button>
-                  {assignable && (
-                    <Button
-                      type="button"
-                      loading={busy && updateMutation.variables?.role !== undefined}
-                      disabled={busy}
-                      onClick={handleSaveRole}
-                    >
-                      Spremi
-                    </Button>
-                  )}
-                </Group>
               </Group>
             </>
           ) : (
@@ -373,6 +398,14 @@ function UserDialog({
                   Deaktivirani korisnik ne može se prijaviti u sustav. Postojeće rezervacije i
                   povijest ostaju sačuvani.
                 </Text>
+                {user.role === 'VLASNIK' && user.company && (
+                  <Alert color="orange" className={styles.wrap}>
+                    Tvrtka {user.company.name} ostaje bez aktivnog vlasnika.{' '}
+                    <Link to={'/administracija/tvrtke/' + user.company.id}>
+                      Dodijeli drugog vlasnika
+                    </Link>
+                  </Alert>
+                )}
                 {user.company !== null && <Text>Pripadnost tvrtki ostaje sačuvana.</Text>}
               </Stack>
               {fieldErrors.is_active && (
@@ -396,6 +429,7 @@ function UserDialog({
                     setFieldErrors({})
                     setGeneralError(null)
                     setMode('edit')
+                    requestAnimationFrame(() => deactivateRef.current?.focus())
                   }}
                 >
                   Odustani
@@ -422,10 +456,18 @@ function UsersPage() {
   const { user: currentUser } = useAuth()
   const [params, setParams] = useSearchParams()
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const editTrigger = useRef<HTMLButtonElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const [returnFocus, setReturnFocus] = useState(true)
 
   const [selectedUser, setSelectedUser] = useState<PlatformUser | null>(null)
+  const [loadOptions, setLoadOptions] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  const companies = useQuery({
+    queryKey: [...platformKeys.companyLists(), 'options'],
+    queryFn: ({ signal }) => getCompanyOptions(signal),
+    enabled: loadOptions || params.has('company'),
+  })
   const [notice, setNotice] = useState('')
 
   useFocusReturn({
@@ -435,7 +477,9 @@ function UsersPage() {
 
   useEffect(() => {
     if (notice) {
-      noticeRef.current?.focus({ preventScroll: true })
+      const target = editTrigger.current?.isConnected ? editTrigger.current : noticeRef.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'nearest' })
     }
   }, [notice])
 
@@ -447,24 +491,25 @@ function UsersPage() {
   const statusParam = rawStatus === 'true' || rawStatus === 'false' ? rawStatus : ''
   const page = parsePage(params.get('page'))
 
+  const companyParam = params.get('company') ?? ''
   const filters: PlatformUserFilters = {}
+  if (Number(companyParam) > 0) filters.company = Number(companyParam)
   if (trimmedSearch) filters.search = trimmedSearch
   if (roleParam) filters.role = roleParam
   if (statusParam === 'true') filters.is_active = true
   else if (statusParam === 'false') filters.is_active = false
   if (page > 1) filters.page = page
 
-  const hasFilters = Boolean(trimmedSearch || roleParam || statusParam)
+  const hasFilters = Boolean(trimmedSearch || roleParam || statusParam || companyParam)
 
   const query = useQuery({
     queryKey: platformKeys.users(filters),
     queryFn: ({ signal }) => getPlatformUsers(filters, signal),
-    placeholderData: keepPreviousData,
     retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500),
   })
 
   function updateParams(
-    next: { search?: string; role?: string; is_active?: string; page?: number },
+    next: { company?: string; search?: string; role?: string; is_active?: string; page?: number },
     replace = false,
   ) {
     setParams(
@@ -482,6 +527,8 @@ function UsersPage() {
               ? prevStatus
               : ''
         const nextPage = next.page !== undefined ? next.page : 1
+        const company = next.company ?? prev.get('company')
+        if (company) updated.set('company', company)
         if (nextSearch) updated.set('search', nextSearch)
         if (isRole(nextRole)) updated.set('role', nextRole)
         if (nextStatus === 'true' || nextStatus === 'false') updated.set('is_active', nextStatus)
@@ -499,6 +546,7 @@ function UsersPage() {
 
   if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {
     const fallback = new URLSearchParams()
+    if (companyParam) fallback.set('company', companyParam)
     if (trimmedSearch) fallback.set('search', trimmedSearch)
     if (roleParam) fallback.set('role', roleParam)
     if (statusParam) fallback.set('is_active', statusParam)
@@ -526,9 +574,11 @@ function UsersPage() {
       />
     ) : null
 
-  function openEdit(user: PlatformUser) {
+  function openEdit(user: PlatformUser, trigger: HTMLButtonElement) {
+    editTrigger.current = trigger
     setReturnFocus(true)
     setNotice('')
+    setUnconfirmed(false)
     setSelectedUser(user)
   }
 
@@ -574,11 +624,15 @@ function UsersPage() {
           )
         ) : (
           <>
-            <Card p={0} visibleFrom="md">
+            <Text size="sm">
+              Prikaz {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + users.length} od{' '}
+              {query.data.count} · Stranica {page} od {totalPages}
+            </Text>
+            <Card p={0} visibleFrom="lg">
               <Table aria-label="Korisnici" highlightOnHover highlightOnHoverColor="blue.0">
                 <Table.Thead bg="blue.0">
                   <Table.Tr>
-                    <Table.Th>Ime</Table.Th>
+                    <Table.Th>Ime i prezime</Table.Th>
                     <Table.Th>E-pošta</Table.Th>
                     <Table.Th>Uloga</Table.Th>
                     <Table.Th>Tvrtka</Table.Th>
@@ -597,7 +651,13 @@ function UsersPage() {
                         <Table.Td className={styles.wrap} c="gray.7">
                           {user.email}
                         </Table.Td>
-                        <Table.Td>{ROLE_LABELS[user.role]}</Table.Td>
+                        <Table.Td>
+                          {user.role === 'ADMINISTRATOR' ? (
+                            <Badge tt="none">Administrator</Badge>
+                          ) : (
+                            ROLE_LABELS[user.role]
+                          )}
+                        </Table.Td>
                         <Table.Td className={styles.wrap} c={user.company ? undefined : 'dimmed'}>
                           {user.company?.name ?? '–'}
                         </Table.Td>
@@ -614,7 +674,7 @@ function UsersPage() {
                               type="button"
                               size="sm"
                               variant="light"
-                              onClick={() => openEdit(user)}
+                              onClick={(event) => openEdit(user, event.currentTarget)}
                             >
                               Uredi
                             </Button>
@@ -626,7 +686,7 @@ function UsersPage() {
                 </Table.Tbody>
               </Table>
             </Card>
-            <SimpleGrid hiddenFrom="md" cols={{ base: 1, sm: 2 }}>
+            <SimpleGrid hiddenFrom="lg" cols={{ base: 1, sm: 2 }}>
               {users.map((user) => {
                 const isSelf = currentUser?.id === user.id
                 const name = fullNameOf(user)
@@ -642,12 +702,16 @@ function UsersPage() {
                       <Text size="sm" c="gray.7" className={styles.wrap}>
                         {user.email}
                       </Text>
-                      <Text size="sm" c="gray.7">
-                        Uloga: {ROLE_LABELS[user.role]}
-                      </Text>
-                      <Text size="sm" c={user.company ? 'gray.7' : 'dimmed'} mb="auto">
-                        Tvrtka: {user.company?.name ?? '–'}
-                      </Text>
+                      {user.role === 'ADMINISTRATOR' ? (
+                        <Badge tt="none">Administrator</Badge>
+                      ) : (
+                        <Text size="sm">Uloga: {ROLE_LABELS[user.role]}</Text>
+                      )}
+                      {user.company && (
+                        <Text size="sm" c="gray.7">
+                          Tvrtka: {user.company.name}
+                        </Text>
+                      )}
                       <Group justify="flex-end">
                         {isSelf ? (
                           <Text size="sm" c="dimmed">
@@ -658,7 +722,7 @@ function UsersPage() {
                             type="button"
                             size="sm"
                             variant="light"
-                            onClick={() => openEdit(user)}
+                            onClick={(event) => openEdit(user, event.currentTarget)}
                           >
                             Uredi
                           </Button>
@@ -696,17 +760,20 @@ function UsersPage() {
           role="status"
           color="green"
           className={styles.success}
-          style={{ overflowWrap: 'anywhere' }}
+          style={{ overflowWrap: 'anywhere', position: 'sticky', top: 72, zIndex: 2 }}
+          withCloseButton
+          closeButtonLabel="Zatvori potvrdu"
+          onClose={() => setNotice('')}
         >
           {notice}
         </Alert>
       )}
       <Card>
-        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+        <SimpleGrid cols={{ base: 1, sm: 2, xl: 4 }} spacing="md">
           <TextInput
             ref={searchInputRef}
             label="Pretraga"
-            placeholder="Ime ili e-pošta"
+            placeholder="Ime, prezime ili e-pošta"
             value={rawSearch}
             rightSectionPointerEvents="auto"
             onChange={(event) => updateParams({ search: event.currentTarget.value, page: 1 }, true)}
@@ -744,8 +811,33 @@ function UsersPage() {
             allowDeselect={false}
             onChange={(value) => updateParams({ is_active: value ?? '', page: 1 })}
           />
+          <Select
+            label="Tvrtka"
+            placeholder="Sve tvrtke"
+            onDropdownOpen={() => setLoadOptions(true)}
+            nothingFoundMessage={companies.isFetching ? 'Učitavanje tvrtki…' : 'Nema rezultata'}
+            clearButtonProps={{ 'aria-label': 'Poništi tvrtku' }}
+            clearable
+            searchable
+            data={companies.data ?? []}
+            error={companies.isError ? 'Popis tvrtki nije dostupan.' : undefined}
+            value={companyParam || null}
+            onChange={(value) => updateParams({ company: value ?? '' })}
+          />
         </SimpleGrid>
+        {hasFilters && users.length > 0 && (
+          <Button variant="subtle" mt="xs" onClick={clearFilters}>
+            Ukloni filtre
+          </Button>
+        )}
       </Card>
+      {unconfirmed && (
+        <Alert color="orange" role="alert">
+          {query.data
+            ? 'Odgovor nije potvrđen. Provjerite osvježeni popis računa.'
+            : 'Uloga i status nisu potvrđeni. Potrebno je učitati popis računa.'}
+        </Alert>
+      )}
       {content}
       {selectedUser && (
         <UserDialog
@@ -755,6 +847,11 @@ function UsersPage() {
           onClose={() => {
             setReturnFocus(true)
             setSelectedUser(null)
+          }}
+          onUnconfirmed={() => {
+            setReturnFocus(false)
+            setSelectedUser(null)
+            setUnconfirmed(true)
           }}
           onSuccess={(message) => {
             setReturnFocus(false)

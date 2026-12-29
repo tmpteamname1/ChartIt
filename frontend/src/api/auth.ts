@@ -6,6 +6,8 @@ import { ApiError, apiGet, apiPost, readCookie } from './client'
 // GET /api/auth/me/
 export interface CurrentUser {
   id: number
+  company_id: number | null
+  company_name: string | null
   first_name: string
   last_name: string
   email: string

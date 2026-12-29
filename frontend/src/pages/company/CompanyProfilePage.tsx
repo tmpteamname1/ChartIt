@@ -1,3 +1,5 @@
+import { useCompanyDraft } from '../../components/CompanyConflict'
+import { phoneHref } from '../../utils/phone'
 import {
   Alert,
   Box,
@@ -57,6 +59,8 @@ function validateValues(values: Record<EditableField, string>): FieldErrors {
       errors[field] = 'Ovo polje ne smije biti prazno.'
     } else if (value.length > fieldLimits[field]) {
       errors[field] = `Unesite najviše ${fieldLimits[field]} znakova.`
+    } else if (field === 'phone' && !phoneHref(value)) {
+      errors.phone = 'Unesite telefonski broj, npr. +385 52 123 456.'
     } else if (field === 'email' && !emailPattern.test(value)) {
       errors.email = 'Unesite valjanu adresu e-pošte.'
     }
@@ -101,7 +105,8 @@ function CompanyProfileForm({
   const handledErrorSeqRef = useRef(0)
   const handledNoticeSeqRef = useRef(0)
 
-  const [draft, setDraft] = useState<Partial<Record<EditableField, string>>>({})
+  const { draft, original, reset, change, dirty, conflict, handleConflict } =
+    useCompanyDraft<EditableField>(profile)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [formErrorIsOffline, setFormErrorIsOffline] = useState(false)
@@ -137,7 +142,7 @@ function CompanyProfileForm({
 
       void queryClient.cancelQueries({ queryKey: companyKeys.profile() })
       queryClient.setQueryData(companyKeys.profile(), updated)
-      setDraft({})
+      reset()
       setNotice({ kind: 'success', message: 'Promjene su spremljene.' })
       setNoticeSeq((n) => n + 1)
     },
@@ -179,7 +184,7 @@ function CompanyProfileForm({
   const phone = draft.phone ?? profile.phone
 
   function handleChange(field: EditableField, value: string) {
-    setDraft((prev) => ({ ...prev, [field]: value }))
+    change(field, value)
     setNotice(null)
     if (fieldErrors[field]) {
       setFieldErrors((prev) => {
@@ -192,7 +197,7 @@ function CompanyProfileForm({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isPending) return
+    if (isPending || conflict) return
 
     const values: Record<EditableField, string> = {
       address: address.trim(),
@@ -213,13 +218,13 @@ function CompanyProfileForm({
 
     const patch: CompanyProfileUpdate = {}
     for (const field of editableFields) {
-      if (values[field] !== profile[field]) {
+      if (values[field] !== original[field] && draft[field] !== undefined) {
         patch[field] = values[field]
       }
     }
 
     if (Object.keys(patch).length === 0) {
-      setDraft({})
+      reset()
       setNotice({ kind: 'info', message: 'Nema izmjena za spremanje.' })
       setNoticeSeq((n) => n + 1)
       return
@@ -234,38 +239,48 @@ function CompanyProfileForm({
       return
     }
 
-    mutate(patch, {
-      onError: (error) => {
-        if (error instanceof ApiError && error.status === 400) {
-          const mapped = mapServerErrors(error)
-          setFieldErrors(mapped.fieldErrors)
-          setFormError(mapped.generalError)
-        } else if (error instanceof ApiError && error.status === 403) {
-          setFieldErrors({})
-          setFormError(
-            error.code !== 'error' && error.message
-              ? error.message
-              : 'Nemate dopuštenje za izmjenu podataka tvrtke.',
-          )
-        } else if (isUncertainOutcome(error)) {
-          setFieldErrors({})
-          setFormError(
-            'Ne možemo potvrditi jesu li promjene spremljene. Unos je sačuvan u obrascu. Osvježite stranicu ili pokušajte ponovno.',
-          )
-        } else {
-          setFieldErrors({})
-          setFormError('Promjene nije moguće spremiti. Pokušajte ponovno.')
-        }
-        setFormErrorIsOffline(false)
-        setErrorSeq((n) => n + 1)
+    mutate(
+      { data: patch, original },
+      {
+        onError: (error) => {
+          if (handleConflict(error)) {
+            void queryClient.invalidateQueries({ queryKey: companyKeys.profile() })
+            return
+          }
+          if (error instanceof ApiError && error.status === 400) {
+            const mapped = mapServerErrors(error)
+            setFieldErrors(mapped.fieldErrors)
+            setFormError(mapped.generalError)
+          } else if (error instanceof ApiError && error.status === 403) {
+            setFieldErrors({})
+            setFormError(
+              error.code !== 'error' && error.message
+                ? error.message
+                : 'Nemate dopuštenje za izmjenu podataka tvrtke.',
+            )
+          } else if (isUncertainOutcome(error)) {
+            setFieldErrors({})
+            setFormError(
+              'Ne možemo potvrditi jesu li promjene spremljene. Unos je sačuvan u obrascu. Osvježite stranicu ili pokušajte ponovno.',
+            )
+          } else {
+            setFieldErrors({})
+            setFormError('Promjene nije moguće spremiti. Pokušajte ponovno.')
+          }
+          setFormErrorIsOffline(false)
+          setErrorSeq((n) => n + 1)
+        },
       },
-    })
+    )
   }
 
   return (
     <Stack gap="md">
       <Text size="sm" c="dimmed">
-        Polja označena zvjezdicom (*) obvezna su.
+        <a href={'/tvrtke/' + profile.id} target="_blank" rel="noopener noreferrer">
+          Pogledaj javni profil u novoj kartici
+        </a>{' '}
+        · Polja označena zvjezdicom (*) obvezna su.
       </Text>
       {isBackgroundPaused && !formErrorIsOffline && <PausedLoad previousResults />}
       {!isBackgroundPaused && refreshError}
@@ -280,6 +295,7 @@ function CompanyProfileForm({
           {notice.message}
         </Alert>
       )}
+      {conflict}
       {formError && (
         <Alert ref={formErrorRef} tabIndex={-1} color="red" role="alert">
           {formError}
@@ -297,7 +313,13 @@ function CompanyProfileForm({
             <Card>
               <Stack gap="md">
                 <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                  <TextInput label="Naziv tvrtke" value={profile.name} readOnly />
+                  <TextInput
+                    label="Naziv tvrtke"
+                    description="Naziv ažurira administrator."
+                    inputWrapperOrder={['label', 'input', 'description', 'error']}
+                    value={profile.name}
+                    readOnly
+                  />
                   <TextInput
                     label="OIB"
                     value={profile.oib}
@@ -343,7 +365,21 @@ function CompanyProfileForm({
             </Card>
             <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end">
               <Button
+                variant="default"
+                type="button"
+                disabled={!dirty && !conflict}
+                onClick={() => {
+                  reset()
+                  setFieldErrors({})
+                  setFormError(null)
+                  setNotice(null)
+                }}
+              >
+                Odustani
+              </Button>
+              <Button
                 type="submit"
+                disabled={Boolean(conflict) || !dirty}
                 leftSection={isPending && <Loader size="xs" color="currentColor" />}
                 aria-busy={isPending}
               >
