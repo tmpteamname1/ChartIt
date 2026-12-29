@@ -81,10 +81,12 @@ function Staff({
   employees,
   company,
   refreshWarning,
+  onClearSearch,
 }: {
   employees: Employee[]
   company: string
   refreshWarning: ReactNode
+  onClearSearch: () => void
 }) {
   const client = useQueryClient()
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -95,10 +97,17 @@ function Staff({
   const [emailError, setEmailError] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
   const confirmation = useRef<HTMLDivElement>(null)
+  const unconfirmedRef = useRef<HTMLDivElement>(null)
   useFocusReturn({ opened: dialog !== null, shouldReturnFocus: !notice })
   useEffect(() => {
     if (notice) confirmation.current?.focus()
   }, [notice])
+  useEffect(() => {
+    if (unconfirmed) {
+      unconfirmedRef.current?.focus({ preventScroll: true })
+      unconfirmedRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [unconfirmed])
   const change = useMutation({
     networkMode: 'always',
     mutationFn: (input: Change) =>
@@ -197,6 +206,7 @@ function Staff({
               if (active) open({ kind: 'deactivate', employee })
               else {
                 setNotice('')
+                setUnconfirmed(false)
                 change.mutate({ id: employee.id, data: { is_active: true } })
               }
             }}
@@ -225,19 +235,22 @@ function Staff({
       Dodaj djelatnika
     </Button>
   )
+  const hasSearch = Boolean(params.get('search')?.trim())
   return (
     <>
-      <Text c="dimmed" style={wrap}>
-        {company}
-      </Text>
-      <Group justify="space-between">
-        <Title order={1} style={wrap}>
-          Djelatnici
-        </Title>
-        {employees.length > 0 && addButton}
-      </Group>
+      {employees.length > 0 && <Group justify="flex-end">{addButton}</Group>}
       {unconfirmed && (
-        <Alert color="orange">Odgovor nije potvrđen. Provjerite osvježeni popis djelatnika.</Alert>
+        <Alert
+          ref={unconfirmedRef}
+          tabIndex={-1}
+          role="alert"
+          color="orange"
+          withCloseButton
+          closeButtonLabel="Zatvori upozorenje"
+          onClose={() => setUnconfirmed(false)}
+        >
+          Odgovor nije potvrđen. Provjerite osvježeni popis djelatnika.
+        </Alert>
       )}
       {notice && (
         <Alert
@@ -257,14 +270,23 @@ function Staff({
       {!employees.length ? (
         <EmptyState
           icon={<IconUsers aria-hidden />}
-          title={params.get('search') ? 'Nema djelatnika za tu pretragu' : 'Još nemate djelatnika'}
+          title={hasSearch ? 'Nema djelatnika za tu pretragu' : 'Još nemate djelatnika'}
           description={
-            params.get('search')
+            hasSearch
               ? 'Provjerite ime, prezime ili e-poštu.'
               : 'Dodajte prvog djelatnika svoje tvrtke.'
           }
         >
-          {addButton}
+          {hasSearch ? (
+            <Group justify="center" gap="xs">
+              <Button variant="default" onClick={onClearSearch}>
+                Poništi pretragu
+              </Button>
+              {addButton}
+            </Group>
+          ) : (
+            addButton
+          )}
         </EmptyState>
       ) : (
         <>
@@ -443,6 +465,7 @@ function Staff({
 export default function EmployeesPage() {
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const search = params.get('search') ?? ''
   const requested = Number(params.get('page'))
   const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1
@@ -465,19 +488,61 @@ export default function EmployeesPage() {
         replace
       />
     )
+  const clearSearch = () => {
+    setParams({}, { replace: true, flushSync: true })
+    searchInputRef.current?.focus()
+  }
+  const heading = (
+    <Stack gap={2}>
+      {profile.data?.name && (
+        <Text c="dimmed" style={wrap}>
+          {profile.data.name}
+        </Text>
+      )}
+      <Title order={1} style={wrap}>
+        Djelatnici
+      </Title>
+    </Stack>
+  )
   const searchBox = (
-    <TextInput
-      label="Pretraga djelatnika"
-      placeholder="Ime, prezime ili e-pošta"
-      value={search}
-      onChange={(event) => {
-        const value = event.currentTarget.value
-        setParams(value ? { search: value } : {}, { replace: true, flushSync: true })
-      }}
-    />
+    <Card>
+      <TextInput
+        ref={searchInputRef}
+        label="Pretraga djelatnika"
+        placeholder="Ime, prezime ili e-pošta"
+        value={search}
+        rightSectionPointerEvents="auto"
+        onChange={(event) => {
+          const value = event.currentTarget.value
+          setParams(value ? { search: value } : {}, { replace: true, flushSync: true })
+        }}
+        rightSection={
+          search ? (
+            <Button
+              type="button"
+              variant="subtle"
+              color="gray"
+              size="xs"
+              px="xs"
+              mih={36}
+              aria-label="Poništi pretragu"
+              onClick={(event) => {
+                setParams({}, { replace: true, flushSync: true })
+                if (event.detail === 0) searchInputRef.current?.focus()
+              }}
+            >
+              ×
+            </Button>
+          ) : undefined
+        }
+      />
+    </Card>
   )
   const failed = profile.isError || list.isError
   const paused = profile.isPaused || list.isPaused
+  const denied = [profile.error, list.error].some(
+    (error) => error instanceof ApiError && [401, 403].includes(error.status),
+  )
   const warning = paused ? (
     <PausedLoad previousResults={Boolean(list.data && profile.data)} />
   ) : failed ? (
@@ -495,28 +560,25 @@ export default function EmployeesPage() {
       }}
     />
   ) : null
-  if (
-    !profile.data ||
-    !list.data ||
-    [profile.error, list.error].some(
-      (error) => error instanceof ApiError && [401, 403].includes(error.status),
-    )
-  )
+  if (!profile.data || !list.data || denied)
     return (
       <Stack>
-        {searchBox}
-        {(paused || failed) && <Text>Status djelatnika nije potvrđen.</Text>}
+        {heading}
+        {!denied && searchBox}
+        {(paused || failed) && !denied && <Text>Status djelatnika nije potvrđen.</Text>}
         {warning ?? <PageLoader />}
       </Stack>
     )
   return (
     <Stack>
+      {heading}
       {searchBox}
       <Staff
         key={user?.id}
         refreshWarning={warning}
         company={profile.data.name}
         employees={list.data.results}
+        onClearSearch={clearSearch}
       />
       <Pagination
         role="navigation"

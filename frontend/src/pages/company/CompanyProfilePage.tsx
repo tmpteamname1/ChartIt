@@ -363,7 +363,7 @@ function CompanyProfileForm({
                 </SimpleGrid>
               </Stack>
             </Card>
-            <Flex direction={{ base: 'column', sm: 'row' }} justify="flex-end">
+            <Flex direction={{ base: 'column-reverse', sm: 'row' }} justify="flex-end" gap="sm">
               <Button
                 variant="default"
                 type="button"

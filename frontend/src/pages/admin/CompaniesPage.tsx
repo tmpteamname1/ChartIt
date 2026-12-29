@@ -358,7 +358,7 @@ function CompaniesPage() {
             onChange={(value) => updateParams({ is_active: value ?? '', page: 1 })}
           />
           <Checkbox
-            mt="xl"
+            mt={{ base: 0, sm: 'xl' }}
             label="Bez vlasnika"
             checked={withoutOwner}
             onChange={(event) => updateParams({ without_owner: event.currentTarget.checked })}

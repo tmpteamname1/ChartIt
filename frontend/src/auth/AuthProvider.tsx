@@ -100,7 +100,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         <Alert color="orange" role="alert" title="Prijavljeni račun ili ovlasti su se promijenili.">
           Prije nastavka ponovno učitajte podatke za trenutačni račun.
           <div>
-            <Button mt="md" onClick={() => window.location.reload()}>
+            <Button mt="md" autoFocus onClick={() => window.location.reload()}>
               Učitaj ponovno
             </Button>
           </div>

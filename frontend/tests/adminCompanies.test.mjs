@@ -610,3 +610,164 @@ test('Simulated HTTP handles U-01, G-02 retry, 404 recovery, 409 owner_exists, a
     { email: 'nika@example.com', replace: true, expected_owner_id: 61 },
   ])
 })
+
+test('Deactivation handles pending_changed 409 and lost response by closing modal and refreshing company', async (t) => {
+  let company = {
+    ...savedCompany,
+    id: 1,
+    name: 'Adria Charter d.o.o.',
+    future_confirmed_count: 0,
+    pending_requests_count: 1,
+  }
+  let attempt = 0
+  const page = await openPage(t, {
+    '/api/platform/companies/1/': (send) => send(company),
+    '/api/platform/companies/1/deactivate/': (send, _, route) => {
+      attempt++
+      if (attempt === 1) {
+        company = { ...company, pending_requests_count: 2 }
+        return send(
+          {
+            detail: 'Broj zahtjeva se promijenio. Ponovno provjerite tvrtku.',
+            code: 'pending_changed',
+            errors: null,
+          },
+          409,
+        )
+      }
+      company = { ...company, is_active: false, pending_requests_count: 0 }
+      return route.abort()
+    },
+  })
+  await page.goto('/administracija/tvrtke/1')
+  await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Broj zahtjeva se promijenio. Ponovno provjerite tvrtku.' })
+    .waitFor()
+  await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).click()
+  await dialog.getByText('Zahtjevi na čekanju: 2').waitFor()
+  await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('alert').filter({ hasText: 'Ishod deaktivacije nije potvrđen.' }).waitFor()
+  await page.getByRole('button', { name: 'Aktiviraj tvrtku' }).waitFor()
+})
+
+test('Lost deactivation and activation responses lock status actions until verification succeeds', async (t) => {
+  let company = {
+    ...savedCompany,
+    id: 1,
+    name: 'Adria Charter d.o.o.',
+    future_confirmed_count: 0,
+    pending_requests_count: 3,
+  }
+  let failGet = false
+  let deactivateCalls = 0
+  let activateCalls = 0
+  const page = await openPage(t, {
+    '/api/platform/companies/1/': (send) => (failGet ? send({}, 500) : send(company)),
+    '/api/platform/companies/1/deactivate/': (_send, _, route) => {
+      deactivateCalls++
+      failGet = true
+      company = { ...company, is_active: false, pending_requests_count: 0 }
+      return route.abort()
+    },
+    '/api/platform/companies/1/activate/': (_send, _, route) => {
+      activateCalls++
+      failGet = true
+      company = { ...company, is_active: true, pending_requests_count: 0 }
+      return route.abort()
+    },
+  })
+  await page.goto('/administracija/tvrtke/1')
+  await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Deaktiviraj' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Status tvrtke nije moguće provjeriti.' })
+    .waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).isDisabled(), true)
+  failGet = false
+  await page.getByRole('button', { name: 'Provjeri status' }).click()
+  await page.getByRole('button', { name: 'Aktiviraj tvrtku' }).waitFor()
+  await page.getByRole('alert').filter({ hasText: 'Ishod deaktivacije nije potvrđen.' }).waitFor()
+  assert.equal(deactivateCalls, 1)
+
+  await page.getByRole('button', { name: 'Aktiviraj tvrtku' }).click()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Status tvrtke nije moguće provjeriti.' })
+    .waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Aktiviraj tvrtku' }).isDisabled(), true)
+  failGet = false
+  await page.getByRole('button', { name: 'Provjeri status' }).click()
+  await page.getByRole('button', { name: 'Deaktiviraj tvrtku' }).waitFor()
+  await page.getByRole('alert').filter({ hasText: 'Ishod aktivacije nije potvrđen.' }).waitFor()
+  assert.equal(activateCalls, 1)
+})
+
+test('Lost first-owner assignment blocks retries until verification shows the saved owner', async (t) => {
+  const candidate = {
+    id: 77,
+    first_name: 'Nika',
+    last_name: 'Lovrić',
+    email: 'nika.lovric@example.com',
+    role: 'KORISNIK',
+    company: null,
+    is_active: true,
+  }
+  let company = {
+    ...savedCompany,
+    id: 1,
+    name: 'Adria Charter d.o.o.',
+    owner: null,
+    future_confirmed_count: 0,
+    pending_requests_count: 0,
+  }
+  let failGet = false
+  let ownerCalls = 0
+  const page = await openPage(t, {
+    '/api/platform/companies/1/': (send) => (failGet ? send({}, 500) : send(company)),
+    '/api/platform/users/': (send, params) =>
+      send({
+        count: params.get('search') === candidate.email ? 1 : 0,
+        next: null,
+        previous: null,
+        results: params.get('search') === candidate.email ? [candidate] : [],
+      }),
+    '/api/platform/companies/1/owner/': (_send, _, route) => {
+      ownerCalls++
+      failGet = true
+      company = {
+        ...company,
+        owner: {
+          id: candidate.id,
+          first_name: candidate.first_name,
+          last_name: candidate.last_name,
+          email: candidate.email,
+        },
+      }
+      return route.abort()
+    },
+  })
+  await page.goto('/administracija/tvrtke/1')
+  await page.getByLabel('E-pošta korisnika').fill(candidate.email)
+  await page.getByRole('button', { name: 'Traži' }).click()
+  await page.getByRole('button', { name: 'Dodijeli kao vlasnika' }).click()
+  await page.getByRole('alert').filter({ hasText: 'Vlasnika nije moguće provjeriti.' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Dodijeli kao vlasnika' }).count(), 0)
+  failGet = false
+  await page.getByRole('button', { name: 'Učitaj ponovno' }).click()
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'Provjera potvrđuje da je vlasnik tvrtke spremljen:' })
+    .waitFor()
+  await page.getByText('Nika Lovrić').waitFor()
+  assert.equal(await page.getByText('Vlasnik nije dodijeljen.').count(), 0)
+  assert.equal(ownerCalls, 1)
+})

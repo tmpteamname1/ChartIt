@@ -639,3 +639,120 @@ test('A lost category response triggers a read without repeating the write', asy
   await page.getByText(/nalazi se na popisu/).waitFor()
   assert.equal(rows.length, 1)
 })
+
+test('Category manual check after lost POST and failed auto-check reports missing category on page', async (t) => {
+  let posted = false
+  let failNextGet = false
+  const page = await setup(t, {
+    ...adminMe,
+    [categoriesApi]: (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        posted = true
+        failNextGet = true
+        return route.abort()
+      }
+      if (posted && failNextGet) {
+        failNextGet = false
+        return send({}, 500)
+      }
+      return send([])
+    },
+  })
+  await page.goto('/administracija/kategorije')
+  await btn(page, 'Nova kategorija').click()
+  await page.getByLabel('Naziv').fill('Nepostojeća')
+  await btn(page, 'Dodaj kategoriju').click()
+  await page.getByRole('dialog').getByText('Ishod spremanja nije poznat.').waitFor()
+  await btn(page.getByRole('dialog'), 'Odustani').click()
+  await btn(page, 'Provjeri popis').click()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: 'Kategorija „Nepostojeća” nije pronađena na osvježenom popisu.' })
+    .waitFor()
+})
+
+test('Port no-op save clears dirty prompt, location reset stays disabled on name edit, and missing port recovers cleanly', async (t) => {
+  const original = {
+    id: 7,
+    name: 'Split',
+    latitude: '43.500000',
+    longitude: '16.450000',
+    vessel_count: 2,
+  }
+  const other = {
+    id: 8,
+    name: 'Dubrovnik',
+    latitude: '42.640000',
+    longitude: '18.100000',
+    vessel_count: 0,
+  }
+  let ports = [original, other]
+  const page = await setup(t, {
+    ...adminMe,
+    [portsApi]: (send) => send(ports),
+  })
+  await page.goto('/administracija/luke')
+  const name = page.getByLabel('Naziv')
+  await name.fill('Split 2')
+  assert.equal(await btn(page, 'Vrati početnu lokaciju').isDisabled(), true)
+  await name.fill('Split')
+  await btn(page, 'Spremi luku').click()
+  await page.getByText('Nema izmjena za spremanje.').waitFor()
+  await btn(page.getByRole('row').filter({ hasText: 'Dubrovnik' }), 'Uredi').click()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await name.fill('Dubrovnik 2')
+  ports = [original]
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.getByText('Odabrana luka više nije dostupna.').waitFor()
+  await btn(page, 'Vrati se na popis').click()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  assert.equal(await name.inputValue(), 'Split')
+})
+
+test('Delayed manual category check disables opening another edit dialog and keeps existing category intact', async (t) => {
+  const categoryA = { id: 1, name: 'Jedrilica', vessel_count: 1 }
+  let rows = [categoryA]
+  let failAutoGet = false
+  const manualGet = Promise.withResolvers()
+  let waitManual = false
+  const page = await setup(t, {
+    ...adminMe,
+    [categoriesApi]: async (send, _, route) => {
+      if (route.request().method() === 'POST') {
+        rows = [categoryA, { id: 2, name: 'Katamaran B', vessel_count: 0 }]
+        failAutoGet = true
+        return route.abort()
+      }
+      if (failAutoGet) {
+        failAutoGet = false
+        return send({}, 500)
+      }
+      if (waitManual) {
+        waitManual = false
+        await manualGet.promise
+      }
+      return send(rows)
+    },
+  })
+  await page.goto('/administracija/kategorije')
+  await page.getByRole('row').filter({ hasText: 'Jedrilica' }).waitFor()
+  await btn(page, 'Nova kategorija').click()
+  await page.getByLabel('Naziv').fill('Katamaran B')
+  await btn(page, 'Dodaj kategoriju').click()
+  await page.getByRole('dialog').getByText('Ishod spremanja nije poznat.').waitFor()
+  await btn(page.getByRole('dialog'), 'Odustani').click()
+  waitManual = true
+  await btn(page, 'Provjeri popis').click()
+  assert.equal(
+    await btn(page.getByRole('row').filter({ hasText: 'Jedrilica' }), 'Uredi').isDisabled(),
+    true,
+  )
+  assert.equal(await btn(page, 'Nova kategorija').isDisabled(), true)
+  manualGet.resolve()
+  await page.getByText('Kategorija „Katamaran B” nalazi se na popisu.').waitFor()
+  await page.getByRole('row').filter({ hasText: 'Jedrilica' }).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+})

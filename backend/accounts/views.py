@@ -2,7 +2,12 @@ from django.contrib.auth import login, logout
 from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
+from drf_spectacular.utils import (
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+)
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied
@@ -112,7 +117,10 @@ def logout_view(request):
             'ni ostaviti platformu bez barem jednog aktivnog administratora. '
             'Promjene vrijede od sljedećeg zahtjeva.'
         ),
-        responses={200: PlatformUserSerializer},
+        responses={
+            200: PlatformUserSerializer,
+            409: OpenApiResponse(description='Uloga računa u međuvremenu se promijenila.'),
+        },
     ),
 )
 class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):

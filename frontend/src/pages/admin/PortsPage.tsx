@@ -319,6 +319,10 @@ function PortsContent({
     latitude: hasValidCoords ? latValid.value! : DEFAULT_CENTER.latitude,
     longitude: hasValidCoords ? lngValid.value! : DEFAULT_CENTER.longitude,
   }
+  const baseLat = edit?.base?.latitude ?? ''
+  const baseLng = edit?.base?.longitude ?? ''
+  const locationChanged =
+    edit !== null && (values.latitude !== baseLat || values.longitude !== baseLng)
   const mapKey = selectedPort ? `edit-${selectedPort.id}` : 'create'
 
   function selectMode(next: 'create' | number) {
@@ -402,6 +406,7 @@ function PortsContent({
       patch.longitude = normalized.longitude
     }
     if (Object.keys(patch).length === 0) {
+      setEdit(null)
       showNotice('Nema izmjena za spremanje.')
       return
     }
@@ -450,22 +455,27 @@ function PortsContent({
         opened={pendingSelection !== null}
         onClose={() => setPendingSelection(null)}
         title="Odbaciti nespremljeni unos?"
+        closeButtonProps={{ 'aria-label': 'Zatvori dijalog', size: 44 }}
       >
-        <Group>
-          <Button data-autofocus onClick={() => setPendingSelection(null)}>
-            Zadrži unos
-          </Button>
-          <Button
-            color="red"
-            variant="light"
-            onClick={() => {
-              if (pendingSelection !== null) switchTo(pendingSelection)
-              setPendingSelection(null)
-            }}
-          >
-            Odbaci unos
-          </Button>
-        </Group>
+        <Stack gap="md">
+          <Text>Imate nespremljene izmjene na trenutačnoj luci.</Text>
+          <Group justify="flex-end">
+            <Button mih={44} data-autofocus onClick={() => setPendingSelection(null)}>
+              Zadrži unos
+            </Button>
+            <Button
+              mih={44}
+              color="red"
+              variant="light"
+              onClick={() => {
+                if (pendingSelection !== null) switchTo(pendingSelection)
+                setPendingSelection(null)
+              }}
+            >
+              Odbaci unos
+            </Button>
+          </Group>
+        </Stack>
       </Modal>
 
       {notice && (
@@ -569,10 +579,17 @@ function PortsContent({
         <Card>
           {missing && (
             <Alert color="orange" role="alert">
-              Odabrana luka više nije dostupna. Spremanje je zaustavljeno.{' '}
-              <Button onClick={() => selectMode(ports[0]?.id ?? 'create')}>
-                Vrati se na popis
-              </Button>
+              <Stack gap="xs">
+                <Text>Odabrana luka više nije dostupna. Spremanje je zaustavljeno.</Text>
+                <Button
+                  type="button"
+                  w="fit-content"
+                  mih={44}
+                  onClick={() => switchTo(ports[0]?.id ?? 'create')}
+                >
+                  Vrati se na popis
+                </Button>
+              </Stack>
             </Alert>
           )}
           <form onSubmit={handleSubmit} noValidate className={styles.form}>
@@ -617,7 +634,7 @@ function PortsContent({
                   <Button
                     variant="subtle"
                     type="button"
-                    disabled={!edit}
+                    disabled={!locationChanged || saveBusy || missing}
                     onClick={() => handleSelectLocation(edit?.base ?? emptyDraft())}
                   >
                     Vrati početnu lokaciju

@@ -21,7 +21,7 @@ import { IconCircleCheck, IconCircleMinus, IconUserCog } from '@tabler/icons-rea
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
-import { PAGE_SIZE } from '../../api/catalog'
+import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
   getPlatformUsers,
@@ -105,8 +105,8 @@ function UserDialog({
   user: PlatformUser
   refreshWarning: ReactNode
   onClose: () => void
-  onSuccess: (message: string) => void
-  onUnconfirmed: () => void
+  onSuccess: (message: string, updated: PlatformUser) => void
+  onUnconfirmed: (reason: 'lost' | 'role_changed') => void
 }) {
   const queryClient = useQueryClient()
   const roleInputRef = useRef<HTMLInputElement>(null)
@@ -144,7 +144,6 @@ function UserDialog({
     mutationFn: (data: UserUpdate) =>
       updatePlatformUser(user.id, { ...data, expected_role: user.role }),
     onSuccess: (updated, variables) => {
-      void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
       if (updated.company !== null) {
         void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
         void queryClient.invalidateQueries({ queryKey: platformKeys.company(updated.company.id) })
@@ -153,16 +152,18 @@ function UserDialog({
         void queryClient.invalidateQueries({ queryKey: platformKeys.company(user.company.id) })
       }
       if (variables.is_active === false) {
-        onSuccess(`Račun je deaktiviran (${updated.email}).`)
+        onSuccess(`Račun je deaktiviran (${updated.email}).`, updated)
       } else if (variables.is_active === true) {
-        onSuccess(`Račun je aktiviran (${updated.email}).`)
+        onSuccess(`Račun je aktiviran (${updated.email}).`, updated)
       } else {
-        onSuccess(`Uloga korisnika je spremljena (${updated.email}).`)
+        onSuccess(`Uloga korisnika je spremljena (${updated.email}).`, updated)
       }
     },
     onError: (error) => {
       if (!(error instanceof ApiError) || error.status >= 500 || error.status === 409) {
-        onUnconfirmed()
+        onUnconfirmed(
+          error instanceof ApiError && error.code === 'role_changed' ? 'role_changed' : 'lost',
+        )
         void queryClient.resetQueries({ queryKey: platformKeys.userLists() })
         if (user.company) {
           void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
@@ -453,16 +454,20 @@ function UserDialog({
 }
 
 function UsersPage() {
+  const queryClient = useQueryClient()
   const { user: currentUser } = useAuth()
   const [params, setParams] = useSearchParams()
   const searchInputRef = useRef<HTMLInputElement>(null)
   const editTrigger = useRef<HTMLButtonElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
+  const unconfirmedRef = useRef<HTMLDivElement>(null)
+  const pendingFocusUserId = useRef<number | null>(null)
   const [returnFocus, setReturnFocus] = useState(true)
 
   const [selectedUser, setSelectedUser] = useState<PlatformUser | null>(null)
+  const [syncingUserIds, setSyncingUserIds] = useState<number[]>([])
   const [loadOptions, setLoadOptions] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState<'lost' | 'role_changed' | null>(null)
   const companies = useQuery({
     queryKey: [...platformKeys.companyLists(), 'options'],
     queryFn: ({ signal }) => getCompanyOptions(signal),
@@ -477,11 +482,37 @@ function UsersPage() {
 
   useEffect(() => {
     if (notice) {
-      const target = editTrigger.current?.isConnected ? editTrigger.current : noticeRef.current
+      const target =
+        editTrigger.current?.isConnected && !editTrigger.current.disabled
+          ? editTrigger.current
+          : noticeRef.current
       target?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'nearest' })
     }
   }, [notice])
+
+  useEffect(() => {
+    const id = pendingFocusUserId.current
+    if (id === null || syncingUserIds.includes(id)) return
+    pendingFocusUserId.current = null
+    if (
+      notice &&
+      selectedUser === null &&
+      editTrigger.current?.isConnected &&
+      !editTrigger.current.disabled &&
+      (document.activeElement === noticeRef.current || document.activeElement === document.body)
+    ) {
+      editTrigger.current.focus({ preventScroll: true })
+      editTrigger.current.scrollIntoView({ block: 'nearest' })
+    }
+  }, [syncingUserIds, notice, selectedUser])
+
+  useEffect(() => {
+    if (unconfirmed) {
+      unconfirmedRef.current?.focus({ preventScroll: true })
+      unconfirmedRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [unconfirmed])
 
   const rawSearch = params.get('search') ?? ''
   const trimmedSearch = rawSearch.trim()
@@ -491,9 +522,12 @@ function UsersPage() {
   const statusParam = rawStatus === 'true' || rawStatus === 'false' ? rawStatus : ''
   const page = parsePage(params.get('page'))
 
-  const companyParam = params.get('company') ?? ''
+  const rawCompanyParam = params.get('company') ?? ''
+  const parsedCompany = /^\d+$/.test(rawCompanyParam) ? Number(rawCompanyParam) : NaN
+  const companyId = Number.isSafeInteger(parsedCompany) && parsedCompany > 0 ? parsedCompany : null
+  const companyParam = companyId !== null ? String(companyId) : ''
   const filters: PlatformUserFilters = {}
-  if (Number(companyParam) > 0) filters.company = Number(companyParam)
+  if (companyId !== null) filters.company = companyId
   if (trimmedSearch) filters.search = trimmedSearch
   if (roleParam) filters.role = roleParam
   if (statusParam === 'true') filters.is_active = true
@@ -575,10 +609,11 @@ function UsersPage() {
     ) : null
 
   function openEdit(user: PlatformUser, trigger: HTMLButtonElement) {
+    if (syncingUserIds.includes(user.id)) return
     editTrigger.current = trigger
     setReturnFocus(true)
     setNotice('')
-    setUnconfirmed(false)
+    setUnconfirmed(null)
     setSelectedUser(user)
   }
 
@@ -674,6 +709,7 @@ function UsersPage() {
                               type="button"
                               size="sm"
                               variant="light"
+                              disabled={syncingUserIds.includes(user.id)}
                               onClick={(event) => openEdit(user, event.currentTarget)}
                             >
                               Uredi
@@ -722,6 +758,7 @@ function UsersPage() {
                             type="button"
                             size="sm"
                             variant="light"
+                            disabled={syncingUserIds.includes(user.id)}
                             onClick={(event) => openEdit(user, event.currentTarget)}
                           >
                             Uredi
@@ -814,7 +851,10 @@ function UsersPage() {
           <Select
             label="Tvrtka"
             placeholder="Sve tvrtke"
-            onDropdownOpen={() => setLoadOptions(true)}
+            onDropdownOpen={() => {
+              setLoadOptions(true)
+              if (companies.isError) void companies.refetch()
+            }}
             nothingFoundMessage={companies.isFetching ? 'Učitavanje tvrtki…' : 'Nema rezultata'}
             clearButtonProps={{ 'aria-label': 'Poništi tvrtku' }}
             clearable
@@ -826,16 +866,26 @@ function UsersPage() {
           />
         </SimpleGrid>
         {hasFilters && users.length > 0 && (
-          <Button variant="subtle" mt="xs" onClick={clearFilters}>
+          <Button variant="subtle" mt="xs" w="fit-content" onClick={clearFilters}>
             Ukloni filtre
           </Button>
         )}
       </Card>
       {unconfirmed && (
-        <Alert color="orange" role="alert">
-          {query.data
-            ? 'Odgovor nije potvrđen. Provjerite osvježeni popis računa.'
-            : 'Uloga i status nisu potvrđeni. Potrebno je učitati popis računa.'}
+        <Alert
+          ref={unconfirmedRef}
+          tabIndex={-1}
+          color="orange"
+          role="alert"
+          withCloseButton
+          closeButtonLabel="Zatvori upozorenje"
+          onClose={() => setUnconfirmed(null)}
+        >
+          {unconfirmed === 'role_changed'
+            ? 'Uloga računa u međuvremenu se promijenila. Provjerite osvježeni popis prije nove izmjene.'
+            : query.data
+              ? 'Odgovor nije potvrđen. Provjerite osvježeni popis računa.'
+              : 'Uloga i status nisu potvrđeni. Potrebno je učitati popis računa.'}
         </Alert>
       )}
       {content}
@@ -848,15 +898,34 @@ function UsersPage() {
             setReturnFocus(true)
             setSelectedUser(null)
           }}
-          onUnconfirmed={() => {
+          onUnconfirmed={(reason) => {
             setReturnFocus(false)
             setSelectedUser(null)
-            setUnconfirmed(true)
+            setUnconfirmed(reason)
           }}
-          onSuccess={(message) => {
+          onSuccess={(message, updated) => {
+            queryClient.setQueriesData<Paginated<PlatformUser>>(
+              { queryKey: platformKeys.userLists() },
+              (prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      results: prev.results.map((item) =>
+                        item.id === updated.id ? updated : item,
+                      ),
+                    }
+                  : prev,
+            )
+            pendingFocusUserId.current = updated.id
+            setSyncingUserIds((prev) => (prev.includes(updated.id) ? prev : [...prev, updated.id]))
             setReturnFocus(false)
             setSelectedUser(null)
             setNotice(message)
+            void queryClient
+              .invalidateQueries({ queryKey: platformKeys.userLists() })
+              .finally(() => {
+                setSyncingUserIds((prev) => prev.filter((id) => id !== updated.id))
+              })
           }}
         />
       )}

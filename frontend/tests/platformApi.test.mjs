@@ -344,3 +344,36 @@ test('owner lookup follows pagination until it finds an exact case-insensitive a
     ],
   )
 })
+
+test('getCompanyOptions deduplicates overlapping paginated results', async (t) => {
+  const controller = new AbortController()
+  const calls = stubBrowser(t, (url) => {
+    if (url.includes('page=2')) {
+      return jsonResponse({
+        count: 3,
+        next: null,
+        previous: 'page=1',
+        results: [
+          { id: 2, name: 'Beta', oib: '12345678903' },
+          { id: 3, name: 'Gama', oib: '36088071057' },
+        ],
+      })
+    }
+    return jsonResponse({
+      count: 3,
+      next: '/api/platform/companies/?page=2',
+      previous: null,
+      results: [
+        { id: 1, name: 'Alfa', oib: '69435151530' },
+        { id: 2, name: 'Beta', oib: '12345678903' },
+      ],
+    })
+  })
+  const options = await api.getCompanyOptions(controller.signal)
+  assert.deepEqual(options, [
+    { value: '1', label: 'Alfa · 69435151530' },
+    { value: '2', label: 'Beta · 12345678903' },
+    { value: '3', label: 'Gama · 36088071057' },
+  ])
+  assert.equal(calls.length, 2)
+})

@@ -13,7 +13,7 @@ class SessionAuthentication(authentication.SessionAuthentication):
     def authenticate(self, request):
         result = super().authenticate(request)
         expected = request.headers.get('X-ChartIt-Context')
-        if result and expected is not None:
+        if result and expected is not None and not request.path.startswith('/api/auth/'):
             user, _ = result
             # A precondition only. The session remains the sole source of permissions.
             if expected != f'{user.pk}:{user.role}:{user.company_id or "-"}':

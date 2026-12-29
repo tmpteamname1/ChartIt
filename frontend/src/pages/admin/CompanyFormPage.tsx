@@ -170,6 +170,11 @@ function OwnerSection({
   const [candidateNotFound, setCandidateNotFound] = useState(false)
   const [ownerAtConfirmation, setOwnerAtConfirmation] = useState(company.owner)
   const [reloadRequired, setReloadRequired] = useState(false)
+  const [reloadContext, setReloadContext] = useState<{
+    mode: 'conflict' | 'lost'
+    email?: string
+  } | null>(null)
+  const [refreshingOwner, setRefreshingOwner] = useState(false)
   const [replaceModalOpen, setReplaceModalOpen] = useState(false)
   const [pendingReplaceEmail, setPendingReplaceEmail] = useState<string | null>(null)
   const [generalError, setGeneralError] = useState<string | null>(null)
@@ -205,6 +210,58 @@ function OwnerSection({
     void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
   }
 
+  async function verifyOwner(context: { mode: 'conflict' | 'lost'; email?: string }) {
+    if (refreshingOwner) return
+    setReloadContext(context)
+    setReloadRequired(true)
+    setRefreshingOwner(true)
+    try {
+      const key = platformKeys.company(company.id)
+      await queryClient.cancelQueries({ queryKey: key })
+      const fresh = await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getPlatformCompany(company.id, signal),
+        networkMode: 'always',
+        retry: false,
+      })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
+      setReloadRequired(false)
+      setReloadContext(null)
+      if (
+        context.mode === 'lost' &&
+        context.email &&
+        fresh.owner?.email.toLowerCase() === context.email.toLowerCase()
+      ) {
+        setCandidate(null)
+        setCandidateNotFound(false)
+        setSearchEmail('')
+        setEmailError(null)
+        setGeneralError(null)
+        setSearchOpen(false)
+        onNotice(
+          'Provjera potvrđuje da je vlasnik tvrtke spremljen: ' +
+            fresh.owner.email +
+            (fresh.is_active ? '' : ' · Pristup je moguć tek nakon aktivacije tvrtke.'),
+        )
+      } else if (context.mode === 'lost') {
+        setGeneralError(
+          'Ishod dodjele vlasnika nije potvrđen. Provjerite trenutačnog vlasnika prije novog pokušaja.',
+        )
+      } else if (
+        generalError === 'Vlasnika nije moguće provjeriti. Osvježite podatke prije nove dodjele.'
+      ) {
+        setGeneralError(null)
+      }
+    } catch {
+      setReloadRequired(true)
+      setReloadContext(context)
+      setGeneralError('Vlasnika nije moguće provjeriti. Osvježite podatke prije nove dodjele.')
+    } finally {
+      setRefreshingOwner(false)
+    }
+  }
+
   const assignMutation = useMutation({
     networkMode: 'always',
     retry: false,
@@ -231,25 +288,12 @@ function OwnerSection({
       if (error instanceof ApiError && ['owner_changed', 'owner_exists'].includes(error.code)) {
         setReplaceModalOpen(false)
         setPendingReplaceEmail(null)
-        setReloadRequired(true)
         setGeneralError(
           'Dodjela za ' +
             variables.email +
             ' nije spremljena. Provjerite trenutačnog vlasnika i ponovno potvrdite.',
         )
-        try {
-          const key = platformKeys.company(company.id)
-          await queryClient.cancelQueries({ queryKey: key })
-          await queryClient.fetchQuery({
-            queryKey: key,
-            queryFn: ({ signal }) => getPlatformCompany(company.id, signal),
-            networkMode: 'always',
-            retry: false,
-          })
-          setReloadRequired(false)
-        } catch {
-          setGeneralError('Vlasnika nije moguće provjeriti. Osvježite podatke prije nove dodjele.')
-        }
+        await verifyOwner({ mode: 'conflict', email: variables.email })
         return
       }
       if (error instanceof ApiError && error.status === 400) {
@@ -266,6 +310,18 @@ function OwnerSection({
         setCandidate(null)
         setSearchOpen(true)
         focusEmailError(variables.email + ' · ' + message)
+        return
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        if (replaceModalOpen) {
+          setReplaceReturnFocus(false)
+          setReplaceModalOpen(false)
+        }
+        setPendingReplaceEmail(null)
+        setGeneralError(
+          'Ishod dodjele vlasnika nije potvrđen. Provjerite trenutačnog vlasnika prije novog pokušaja.',
+        )
+        await verifyOwner({ mode: 'lost', email: variables.email })
         return
       }
       setGeneralError(
@@ -331,6 +387,7 @@ function OwnerSection({
     candidate.email.toLowerCase() === company.owner.email.toLowerCase()
   const candidateEligible =
     !reloadRequired &&
+    !refreshingOwner &&
     candidate !== null &&
     !candidateIsAdmin &&
     !candidateOtherCompany &&
@@ -363,6 +420,7 @@ function OwnerSection({
               <Button
                 type="button"
                 variant="light"
+                disabled={refreshingOwner || assignMutation.isPending}
                 onClick={() => {
                   setSearchOpen(true)
                   setEmailError(null)
@@ -377,6 +435,26 @@ function OwnerSection({
           </Group>
         ) : (
           <Text c="dimmed">Vlasnik nije dodijeljen.</Text>
+        )}
+
+        {!searchOpen && company.owner !== null && (
+          <>
+            {reloadRequired && !assignMutation.isPending && (
+              <Button
+                type="button"
+                w="fit-content"
+                loading={refreshingOwner}
+                onClick={() => void verifyOwner(reloadContext ?? { mode: 'lost' })}
+              >
+                Učitaj ponovno
+              </Button>
+            )}
+            {generalError && !replaceModalOpen && (
+              <Alert color="red" role="alert">
+                {generalError}
+              </Alert>
+            )}
+          </>
         )}
 
         {(searchOpen || company.owner === null) && (
@@ -412,7 +490,7 @@ function OwnerSection({
                     variant="light"
                     leftSection={<IconSearch size={16} aria-hidden />}
                     loading={searching}
-                    disabled={assignMutation.isPending}
+                    disabled={assignMutation.isPending || refreshingOwner}
                   >
                     Traži
                   </Button>
@@ -421,7 +499,7 @@ function OwnerSection({
                       type="button"
                       variant="subtle"
                       color="gray"
-                      disabled={searching || assignMutation.isPending}
+                      disabled={searching || assignMutation.isPending || refreshingOwner}
                       onClick={() => {
                         setSearchOpen(false)
                         setSearchEmail('')
@@ -438,7 +516,12 @@ function OwnerSection({
               </Flex>
 
               {reloadRequired && !assignMutation.isPending && (
-                <Button type="button" onClick={() => window.location.reload()}>
+                <Button
+                  type="button"
+                  w="fit-content"
+                  loading={refreshingOwner}
+                  onClick={() => void verifyOwner(reloadContext ?? { mode: 'lost' })}
+                >
                   Učitaj ponovno
                 </Button>
               )}
@@ -599,6 +682,10 @@ function StatusSection({
 }) {
   const queryClient = useQueryClient()
   const [pendingCount, setPendingCount] = useState(0)
+  const [refreshingStatus, setRefreshingStatus] = useState(false)
+  const [statusReloadReason, setStatusReloadReason] = useState<
+    'deactivate' | 'activate' | 'pending' | null
+  >(null)
   const [deactivateOpen, setDeactivateOpen] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [deactivateReturnFocus, setDeactivateReturnFocus] = useState(true)
@@ -608,15 +695,53 @@ function StatusSection({
     shouldReturnFocus: deactivateReturnFocus,
   })
 
-  function syncCompanyState(updated: PlatformCompany) {
+  function syncCompanyState(updated: PlatformCompany, resetPending = false) {
     queryClient.setQueryData<PlatformCompanyDetail>(platformKeys.company(company.id), (prev) =>
       prev
-        ? { ...prev, ...updated, future_confirmed_count: prev.future_confirmed_count }
-        : { ...company, ...updated },
+        ? {
+            ...prev,
+            ...updated,
+            future_confirmed_count: prev.future_confirmed_count,
+            ...(resetPending ? { pending_requests_count: 0 } : {}),
+          }
+        : { ...company, ...updated, ...(resetPending ? { pending_requests_count: 0 } : {}) },
     )
     void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
     void queryClient.invalidateQueries({ queryKey: platformKeys.company(company.id) })
     void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+  }
+
+  async function verifyStatus(reason: 'deactivate' | 'activate' | 'pending') {
+    if (refreshingStatus) return
+    setStatusReloadReason(reason)
+    setRefreshingStatus(true)
+    try {
+      const key = platformKeys.company(company.id)
+      await queryClient.cancelQueries({ queryKey: key })
+      await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getPlatformCompany(company.id, signal),
+        networkMode: 'always',
+        retry: false,
+      })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+      setStatusReloadReason(null)
+      if (reason === 'deactivate') {
+        setStatusError('Ishod deaktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+      } else if (reason === 'activate') {
+        setStatusError('Ishod aktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+      }
+    } catch {
+      setStatusReloadReason(reason)
+      setStatusError(
+        reason === 'pending'
+          ? 'Broj zahtjeva nije moguće provjeriti. Provjerite status prije ponavljanja radnje.'
+          : 'Status tvrtke nije moguće provjeriti. Provjerite status prije ponavljanja radnje.',
+      )
+    } finally {
+      setRefreshingStatus(false)
+    }
   }
 
   const deactivateMutation = useMutation({
@@ -627,18 +752,26 @@ function StatusSection({
       setDeactivateReturnFocus(false)
       setDeactivateOpen(false)
       setStatusError(null)
-      syncCompanyState(result)
+      setStatusReloadReason(null)
+      syncCompanyState(result, true)
       const extra =
         result.rejected_requests_count > 0
           ? ` Odbijeno zahtjeva na čekanju: ${result.rejected_requests_count}.`
           : ''
       onNotice(`Tvrtka je deaktivirana.${extra}`)
     },
-    onError: (error) => {
+    onError: async (error) => {
       if (error instanceof ApiError && error.code === 'pending_changed') {
         setDeactivateOpen(false)
         setStatusError(error.message)
-        void queryClient.invalidateQueries({ queryKey: platformKeys.company(company.id) })
+        await verifyStatus('pending')
+        return
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setDeactivateReturnFocus(false)
+        setDeactivateOpen(false)
+        setStatusError('Ishod deaktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+        await verifyStatus('deactivate')
         return
       }
       setStatusError(
@@ -655,10 +788,16 @@ function StatusSection({
     mutationFn: () => activateCompany(company.id),
     onSuccess: (result) => {
       setStatusError(null)
+      setStatusReloadReason(null)
       syncCompanyState(result)
       onNotice('Tvrtka je aktivirana.')
     },
-    onError: (error) => {
+    onError: async (error) => {
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setStatusError('Ishod aktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+        await verifyStatus('activate')
+        return
+      }
       setStatusError(
         error instanceof ApiError && error.status === 403
           ? 'Nemate dopuštenje za aktivaciju tvrtke.'
@@ -667,7 +806,11 @@ function StatusSection({
     },
   })
 
-  const busy = deactivateMutation.isPending || activateMutation.isPending
+  const busy =
+    deactivateMutation.isPending ||
+    activateMutation.isPending ||
+    refreshingStatus ||
+    statusReloadReason !== null
 
   return (
     <Card>
@@ -719,6 +862,19 @@ function StatusSection({
             {statusError}
           </Alert>
         )}
+        {statusReloadReason !== null &&
+          !deactivateOpen &&
+          !deactivateMutation.isPending &&
+          !activateMutation.isPending && (
+            <Button
+              type="button"
+              w="fit-content"
+              loading={refreshingStatus}
+              onClick={() => void verifyStatus(statusReloadReason)}
+            >
+              Provjeri status
+            </Button>
+          )}
       </Stack>
 
       <Modal

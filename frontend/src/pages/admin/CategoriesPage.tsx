@@ -62,6 +62,10 @@ function CategoriesContent({
   const online = useOnline()
 
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const dialogRef = useRef<Dialog | null>(null)
+  useEffect(() => {
+    dialogRef.current = dialog
+  }, [dialog])
   const [editName, setEditName] = useState('')
   const [editClientError, setEditClientError] = useState<string | null>(null)
   const [editErrorSeq, setEditErrorSeq] = useState(0)
@@ -71,6 +75,8 @@ function CategoriesContent({
   const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null)
   const handledNoticeSeq = useRef(0)
   const noticeRef = useRef<HTMLDivElement>(null)
+  const [checkNotFound, setCheckNotFound] = useState<string | null>(null)
+  const checkNotFoundRef = useRef<HTMLDivElement>(null)
 
   useFocusReturn({ opened: dialog !== null, shouldReturnFocus: !notice })
 
@@ -80,6 +86,12 @@ function CategoriesContent({
       noticeRef.current?.focus()
     }
   }, [notice])
+
+  useEffect(() => {
+    if (checkNotFound) {
+      checkNotFoundRef.current?.focus({ preventScroll: true })
+    }
+  }, [checkNotFound])
 
   useEffect(() => {
     if (editErrorSeq > 0 && editErrorSeq !== handledEditErrorSeq.current) {
@@ -93,7 +105,10 @@ function CategoriesContent({
   }
 
   const [uncertain, setUncertain] = useState('')
+  const [checking, setChecking] = useState(false)
   async function checkSaved(name: string) {
+    if (checking) return
+    setChecking(true)
     const key = platformKeys.categories()
     await queryClient.cancelQueries({ queryKey: key })
     try {
@@ -105,15 +120,23 @@ function CategoriesContent({
       })
       const found = rows.find((row) => row.name.toLowerCase() === name.toLowerCase())
       if (found) {
-        setDialog(null)
+        if (dialogRef.current?.kind === 'add') setDialog(null)
+        setCheckNotFound(null)
         showNotice('Kategorija „' + found.name + '” nalazi se na popisu.')
         void queryClient.invalidateQueries({ queryKey: catalogKeys.categories() })
+      } else if (dialogRef.current?.kind === 'add') {
+        setEditClientError(
+          'Kategorija nije pronađena na osvježenom popisu. Možete pokušati ponovno.',
+        )
+        setEditErrorSeq((seq) => seq + 1)
       } else {
-        setEditClientError('Kategorija nije pronađena na osvježenom popisu. Provjerite naziv.')
+        setCheckNotFound(name)
       }
       setUncertain('')
     } catch {
       setUncertain(name)
+    } finally {
+      setChecking(false)
     }
   }
 
@@ -163,7 +186,7 @@ function CategoriesContent({
     },
   })
 
-  const dialogBusy = updateMutation.isPending || deleteMutation.isPending
+  const dialogBusy = updateMutation.isPending || deleteMutation.isPending || checking
 
   const editServerFieldError =
     updateMutation.error instanceof ApiError
@@ -193,6 +216,7 @@ function CategoriesContent({
     setEditClientError(null)
     if (next !== null) {
       setNotice(null)
+      setCheckNotFound(null)
     }
     if (next?.kind === 'add') setEditName(uncertain)
     if (next?.kind === 'edit') {
@@ -207,6 +231,7 @@ function CategoriesContent({
       !dialog ||
       dialog.kind === 'delete' ||
       updateMutation.isPending ||
+      checking ||
       (dialog.kind === 'add' && uncertain)
     )
       return
@@ -259,13 +284,41 @@ function CategoriesContent({
         </Alert>
       )}
 
-      <Button w="fit-content" onClick={() => openDialog({ kind: 'add' })}>
+      <Button
+        w="fit-content"
+        mih={44}
+        disabled={checking}
+        onClick={() => openDialog({ kind: 'add' })}
+      >
         Nova kategorija
       </Button>
+      {checkNotFound && !dialog && (
+        <Alert
+          ref={checkNotFoundRef}
+          tabIndex={-1}
+          color="orange"
+          role="alert"
+          withCloseButton
+          closeButtonLabel="Zatvori obavijest"
+          onClose={() => setCheckNotFound(null)}
+        >
+          Kategorija „{checkNotFound}” nije pronađena na osvježenom popisu. Nije spremljena.
+        </Alert>
+      )}
       {uncertain && !dialog && (
         <Alert color="orange" role="alert">
-          Ishod spremanja nije poznat.{' '}
-          <Button onClick={() => void checkSaved(uncertain)}>Provjeri popis</Button>
+          <Stack gap="xs">
+            <Text>Ishod spremanja nije poznat.</Text>
+            <Button
+              type="button"
+              w="fit-content"
+              mih={44}
+              loading={checking}
+              onClick={() => void checkSaved(uncertain)}
+            >
+              Provjeri popis
+            </Button>
+          </Stack>
         </Alert>
       )}
 
@@ -308,6 +361,7 @@ function CategoriesContent({
                             type="button"
                             variant="light"
                             mih={44}
+                            disabled={checking}
                             onClick={() => openDialog({ kind: 'edit', category })}
                           >
                             Uredi
@@ -319,6 +373,7 @@ function CategoriesContent({
                               color="red"
                               mih={44}
                               className={styles.deleteButton}
+                              disabled={checking}
                               onClick={() => openDialog({ kind: 'delete', category })}
                             >
                               Obriši
@@ -355,6 +410,7 @@ function CategoriesContent({
                         type="button"
                         variant="light"
                         mih={44}
+                        disabled={checking}
                         onClick={() => openDialog({ kind: 'edit', category })}
                       >
                         Uredi
@@ -366,6 +422,7 @@ function CategoriesContent({
                           color="red"
                           mih={44}
                           className={styles.deleteButton}
+                          disabled={checking}
                           onClick={() => openDialog({ kind: 'delete', category })}
                         >
                           Obriši
@@ -403,10 +460,18 @@ function CategoriesContent({
                 )}
                 {dialog.kind === 'add' && uncertain && (
                   <Alert color="orange" role="alert">
-                    Ishod spremanja nije poznat.{' '}
-                    <Button type="button" onClick={() => void checkSaved(uncertain)}>
-                      Provjeri popis
-                    </Button>
+                    <Stack gap="xs">
+                      <Text>Ishod spremanja nije poznat.</Text>
+                      <Button
+                        type="button"
+                        w="fit-content"
+                        mih={44}
+                        loading={checking}
+                        onClick={() => void checkSaved(uncertain)}
+                      >
+                        Provjeri popis
+                      </Button>
+                    </Stack>
                   </Alert>
                 )}
                 <TextInput

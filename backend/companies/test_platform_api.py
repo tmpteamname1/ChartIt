@@ -80,6 +80,7 @@ class PlatformCompanyApiTests(TestCase):
         self.assertEqual(
             list(Company.objects.values_list('address', flat=True)), ['Riva 1', 'Riva 1']
         )
+        self.assertEqual(self.client.get('/api/auth/me/', **header).status_code, 200)
         self.assertEqual(
             self.client.get(
                 '/api/company/profile/',

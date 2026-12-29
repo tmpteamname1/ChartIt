@@ -1310,6 +1310,17 @@ class PlatformUserApiTests(APITestCase):
         self.inactive.refresh_from_db()
         self.assertFalse(self.inactive.is_active)
 
+    def test_role_change_returns_409_when_user_became_owner(self):
+        target = User.objects.create_user('became_owner', 'became.owner@example.com')
+        target.role = User.Role.VLASNIK
+        target.company = Company.objects.create(name='Tvrtka C', oib='36088071057')
+        target.save(update_fields=['role', 'company'])
+        response = self.patch_user(target, role='ADMINISTRATOR', expected_role='KORISNIK')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'role_changed')
+        target.refresh_from_db()
+        self.assertEqual(target.role, User.Role.VLASNIK)
+
     def test_company_role_and_activity_filters_combine(self):
         response = self.client.get(
             self.URL, {'company': self.owner.company_id, 'role': 'VLASNIK', 'is_active': 'true'}

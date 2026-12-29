@@ -198,8 +198,21 @@ test('Employee search and reactivation recover the persisted state after a lost 
     },
   })
   await page.goto(path)
+  await page.getByRole('heading', { level: 1, name: 'Djelatnici' }).waitFor()
+  const headingBeforeSearch = await page.evaluate(() => {
+    const h1 = document.querySelector('h1')
+    const input = document.querySelector('input[placeholder="Ime, prezime ili e-pošta"]')
+    return Boolean(
+      h1 && input && h1.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+  assert.equal(headingBeforeSearch, true)
   await page.getByLabel('Pretraga djelatnika').fill(employee.email)
   await button(page, 'Aktiviraj').click()
   await page.getByRole('row').getByText('Aktivan', { exact: true }).waitFor()
   assert.equal(writes, 1)
+  await page.getByLabel('Pretraga djelatnika').fill('nema-takvog')
+  await page.getByText('Nema djelatnika za tu pretragu').waitFor()
+  await page.locator('button', { hasText: 'Poništi pretragu' }).click()
+  assert.equal(await page.getByLabel('Pretraga djelatnika').inputValue(), '')
 })

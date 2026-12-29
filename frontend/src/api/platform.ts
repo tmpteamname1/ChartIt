@@ -151,12 +151,16 @@ export function getPlatformCompanies(
 }
 
 export async function getCompanyOptions(signal: AbortSignal) {
+  const seen = new Set<number>()
   const options = []
   for (let page = 1; ; page++) {
     const { results, next } = await getPlatformCompanies({ page, page_size: 100 }, signal)
-    options.push(
-      ...results.map(({ id, name, oib }) => ({ value: String(id), label: name + ' · ' + oib })),
-    )
+    if (results.length === 0) return options
+    for (const { id, name, oib } of results) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      options.push({ value: String(id), label: name + ' · ' + oib })
+    }
     if (!next) return options
   }
 }

@@ -34,14 +34,18 @@ class PlatformUserSerializer(serializers.ModelSerializer):
 
 
 class PlatformUserUpdateSerializer(serializers.Serializer):
+    expected_role = serializers.ChoiceField(
+        choices=User.Role.choices, required=False, write_only=True
+    )
     role = serializers.ChoiceField(
         choices=PLATFORM_ROLES, error_messages={'invalid_choice': ROLE_ERROR, 'null': ROLE_ERROR}
     )
     is_active = serializers.BooleanField()
 
-    expected_role = serializers.ChoiceField(
-        choices=User.Role.choices, required=False, write_only=True
-    )
+    def validate_expected_role(self, value):
+        if value != self.instance.role:
+            raise DomainError('Uloga se promijenila. Provjerite račun.', 'role_changed')
+        return value
 
     def _other_active_admin_exists(self):
         return (
@@ -95,8 +99,7 @@ class PlatformUserUpdateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        if attrs.pop('expected_role', self.instance.role) != self.instance.role:
-            raise DomainError('Uloga se promijenila. Provjerite račun.', 'role_changed')
+        attrs.pop('expected_role', None)
         if not attrs:
             raise serializers.ValidationError('Navedite ulogu ili status aktivnosti računa.')
         return attrs
