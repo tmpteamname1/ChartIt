@@ -417,6 +417,14 @@ Na 320 i 375 px provjeriti filtre, prijavu s povratkom na zahtjev i očuvanim od
 
 Pravila vrijede za sve endpointe i postavljena su jednom u `REST_FRAMEWORK` postavkama (`backend/config/settings.py`, `backend/config/api.py`), tako da ih novi pogledi dobivaju bez dodatnog koda.
 
+### Provjera prije spremanja i izvoza
+
+`GET /api/auth/me/` vraća i `company_id` i `company_name` (oboje `null` za račun bez tvrtke). Prijavljena kartica šalje `X-ChartIt-Context` u obliku `id:uloga:company_id`, s `-` umjesto ID-a ako nema tvrtke. Pozivi `/api/auth/` izuzeti su radi provjere prijave. Poslužitelj uspoređuje zaglavlje s korisnikom iz sesije i pri neskladu zaustavlja zahtjev, uključujući izvoz CSV-a. Zaglavlje ne dodjeljuje ovlasti.
+
+Obrasci za uređivanje tvrtke šalju `original` s polaznim vrijednostima polja koja se uređuju. Poslužitelj zaključava redak i uspoređuje samo polja obuhvaćena izmjenom. Detalji tvrtke za administratora vraćaju `pending_requests_count`, a klijent pri deaktivaciji šalje prikazani broj kao `expected_pending_count`. Zamjena vlasnika traži `replace: true` i `expected_owner_id`. Pri izmjeni računa klijent šalje prikazanu ulogu kao `expected_role`. Ostali klijenti mogu izostaviti zaglavlje i neobvezne preduvjete, čime izostaje ta provjera zastarjelosti. Pravila ovlasti vrijede za svaki zahtjev.
+
+Filtri `without_owner=true` za tvrtke, `company` (ID tvrtke) za korisnike i `search` za djelatnike primjenjuju se prije straničenja. Na popisu djelatnika `deactivated_by_admin` označava deaktivaciju koju može poništiti samo administrator.
+
 ### Dokumentacija API-ja
 
 Shema OpenAPI generira se iz koda (drf-spectacular) i uvijek odgovara stvarnom stanju API-ja:
@@ -433,6 +441,14 @@ Novi pogled pojavljuje se u dokumentaciji automatski. Kratki opis dodaje se deko
 - Završna kosa crta je obavezna (`/api/vessels/`). Putanja bez nje ili nepostojeća putanja pod `/api/` vraća 404 u formatu greške API-ja.
 - Svaka Django aplikacija ima vlastiti `urls.py` s DRF routerom, koji se uključuje u `api_urlpatterns` u `backend/config/urls.py`.
 - Rute klijentske aplikacije i dalje su na hrvatskom (poglavlje 4.8); jezik URL-ova API-ja ne vidi korisnik.
+
+### Javna pretraga i odabir termina
+
+Na popisu plovila `search` zanemaruje razliku između hrvatskih dijakritičkih znakova i odgovarajućih osnovnih slova, pa `ciovo` pronalazi i „Čiovo”. Za poredak po nazivu prednost ima hrvatska kolacija PostgreSQL-a. Kod jednakih vrijednosti redoslijed određuje identifikator plovila.
+
+`GET /api/vessels/{id}/busy-periods/` zadano obuhvaća razdoblja koja počinju do 365 dana od današnjeg dana u Zagrebu. Neobvezni parametar `until` u obliku `GGGG-MM-DD` produljuje taj prozor do najviše 1825 dana. Raniji datum ne skraćuje zadani prozor. Neispravan format vraća 400. Dan povrata može biti dan preuzimanja drugog najma.
+
+Pri povratku s prijave preko zaglavlja klijent u istoj kartici obnavlja odabir za to plovilo i ponovno provjerava dostupnost i iznos. Nova pretraga koristi datume iz vlastite poveznice. `GET /api/auth/me/` vraća i `company_id` i `company_name`, a razvojni `GET /api/auth/test-login/` uz svaki račun vraća `company_name`. Za račune bez tvrtke ta polja imaju vrijednost `null`.
 
 ### Popisi: straničenje, filtriranje i sortiranje
 
@@ -517,6 +533,10 @@ Zajednička klasa `config.api.DomainError` prima poruku, kod i dodatna polja, pr
 | 403 | `permission_denied` | Korisnik je prijavljen, ali nema ovlast za radnju. |
 | 404 | `not_found` | Objekt ne postoji ili pripada drugoj tvrtki (poglavlje 4.6). |
 | 405 | `method_not_allowed` | Metoda nije podržana na tom endpointu. |
+| 409 | `session_changed` | Prijavljeni račun, uloga ili tvrtka ne odgovaraju otvorenoj kartici. Potrebno je učitati aktualne podatke. |
+| 409 | `company_changed` | `current` sadrži spremljene vrijednosti polja u sukobu. Korisnik bira koje želi zadržati. |
+| 409 | `owner_exists`, `owner_changed` | Tvrtka već ima vlasnika ili zamjena nema točan ID dosadašnjeg vlasnika. Prije ponovne potvrde dohvaća se trenutačni vlasnik. |
+| 409 | `pending_changed`, `role_changed` | Promijenio se broj zahtjeva na čekanju ili uloga uređivanog računa. Potrebna je nova odluka. |
 | 409 | prema domenskoj iznimci | Sukob s postojećim stanjem (`DomainError`), npr. promijenjena cijena (`price_changed`) ili preklapanje termina. |
 | 409 | `offer_changed` | Promijenili su se podaci o plovilu, luci ili stavkama ponude uz isti ukupni iznos. Ništa se ne sprema. Klijent ponovno prikazuje uvjete prije potvrde. |
 | 409 | `price_changed` | Iznos koji izračuna poslužitelj razlikuje se od pregledanog (ADR-04). Odgovor sadrži `new_total`; klijent prikazuje novi iznos i traži ponovnu potvrdu. |

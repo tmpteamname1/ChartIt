@@ -2,7 +2,12 @@ from django.contrib.auth import login, logout
 from django.db import transaction
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
+from drf_spectacular.utils import (
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+)
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied
@@ -26,10 +31,11 @@ from .serializers import (
 
 class TestUserSerializer(serializers.ModelSerializer):
     name = serializers.CharField(source='get_full_name')
+    company_name = serializers.CharField(source='company.name', read_only=True, allow_null=True)
 
     class Meta:
         model = User
-        fields = ['username', 'name', 'role']
+        fields = ['username', 'name', 'role', 'company_name']
 
 
 # Only reachable when ENABLE_TEST_LOGIN is on (config/urls.py, docs 4.7).
@@ -48,7 +54,11 @@ class TestUserSerializer(serializers.ModelSerializer):
 def test_login(request):
     """GET lists the seeded test users, HEAD returns only headers, and POST logs one in."""
     # Only users from the seed list, so a real account can never be logged in this way.
-    test_users = User.objects.filter(username__in=TEST_USERS, is_active=True).order_by('username')
+    test_users = (
+        User.objects.select_related('company')
+        .filter(username__in=TEST_USERS, is_active=True)
+        .order_by('username')
+    )
     if request.method in ('GET', 'HEAD'):
         return Response(TestUserSerializer(test_users, many=True).data)
 
@@ -62,9 +72,12 @@ def test_login(request):
 
 
 class CurrentUserSerializer(serializers.ModelSerializer):
+    company_id = serializers.IntegerField(read_only=True, allow_null=True)
+    company_name = serializers.CharField(source='company.name', read_only=True, allow_null=True)
+
     class Meta:
         model = User
-        fields = ['id', 'first_name', 'last_name', 'email', 'role']  # company comes later
+        fields = ['id', 'first_name', 'last_name', 'email', 'role', 'company_id', 'company_name']
 
 
 # Also sets the CSRF cookie, even on 401: the React app sends it with the Google login form
@@ -91,7 +104,7 @@ def logout_view(request):
         summary='Popis korisničkih računa',
         description=(
             'Administrator pretražuje račune po imenu, prezimenu ili adresi e-pošte. '
-            'Popis obuhvaća sve tvrtke i može se filtrirati po ulozi i aktivnosti računa.'
+            'Popis obuhvaća sve tvrtke i može se filtrirati po ulozi, aktivnosti računa i tvrtki.'
         ),
     ),
     partial_update=extend_schema(
@@ -109,7 +122,10 @@ def logout_view(request):
             'ni ostaviti platformu bez barem jednog aktivnog administratora. '
             'Promjene vrijede od sljedećeg zahtjeva.'
         ),
-        responses={200: PlatformUserSerializer},
+        responses={
+            200: PlatformUserSerializer,
+            409: OpenApiResponse(description='Uloga računa u međuvremenu se promijenila.'),
+        },
     ),
 )
 class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
@@ -118,7 +134,7 @@ class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewse
     permission_classes = [IsPlatformAdmin]
     http_method_names = ['get', 'patch', 'head', 'options']
     filter_backends = [DjangoFilterBackend, SearchFilter]
-    filterset_fields = ['role', 'is_active']
+    filterset_fields = ['role', 'is_active', 'company']
     search_fields = ['first_name', 'last_name', 'email']
 
     def get_queryset(self):
@@ -151,7 +167,7 @@ class PlatformUserViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, viewse
         summary='Popis djelatnika tvrtke',
         description=(
             'Svi djelatnici tvrtke prijavljenog vlasnika (uloga DJELATNIK), aktivni i '
-            'neaktivni, poredani po prezimenu sa straničenjem. Vlasnik se ne prikazuje. '
+            'neaktivni, poredani po prezimenu sa straničenjem i pretragom po imenu, prezimenu i e-pošti. Vlasnik se ne prikazuje. '
             'Zahtijeva ulogu vlasnika i aktivnu tvrtku.'
         ),
     ),
@@ -190,7 +206,11 @@ class CompanyEmployeeViewSet(
     permission_classes = [IsCompanyOwner]
     # Only partial updates: PUT and DELETE return 405 (employees are deactivated, not deleted).
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
-    filter_backends = []
+    filter_backends = [SearchFilter]
+    search_fields = ['first_name', 'last_name', 'email']
+
+    def filter_queryset(self, queryset):
+        return super().filter_queryset(queryset) if self.action == 'list' else queryset
 
     def get_queryset(self):
         queryset = super().get_queryset()

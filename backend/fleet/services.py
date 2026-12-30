@@ -12,8 +12,9 @@ from reservations.models import Reservation
 
 from .models import Unavailability, Vessel
 
-# How far ahead the public list of busy periods reaches.
+# How far ahead the public list of busy periods reaches by default and at maximum.
 BUSY_PERIODS_HORIZON = timedelta(days=365)
+BUSY_PERIODS_MAX_HORIZON = timedelta(days=365 * 5)
 
 
 def add_unavailability(company_id, vessel_id, start_date, end_date, reason=''):
@@ -61,19 +62,22 @@ def add_unavailability(company_id, vessel_id, start_date, end_date, reason=''):
         )
 
 
-def busy_periods(vessel_id):
-    """Periods in which the vessel is taken, from today up to a year ahead.
+def busy_periods(vessel_id, until=None):
+    """Periods in which the vessel is taken, from today up to a year ahead (or until).
 
     Returns only the dates: the result is public, so it must not tell a reservation from an
     unavailability, or carry the status, the customer or the reason. A period that is still
     running keeps its real start date.
     """
     today = timezone.localdate()  # Europe/Zagreb
+    end_limit = today + BUSY_PERIODS_HORIZON
+    if until is not None and until > end_limit:
+        end_limit = min(until, today + BUSY_PERIODS_MAX_HORIZON)
     # Half-open intervals: a period ending today no longer occupies anything.
     in_window = {
         'vessel_id': vessel_id,
         'end_date__gt': today,
-        'start_date__lte': today + BUSY_PERIODS_HORIZON,
+        'start_date__lte': end_limit,
     }
     reservations, unavailabilities = (
         queryset.filter(**in_window).order_by().values('start_date', 'end_date')

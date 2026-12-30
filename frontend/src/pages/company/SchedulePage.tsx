@@ -301,7 +301,11 @@ export default function SchedulePage() {
         {query.isPaused && <PausedLoad previousResults={query.data !== undefined} />}
         {query.isPending && !query.isPaused && <PageLoader />}
         {query.isError && !query.isPaused && !query.data && (
-          <LoadError retry={() => void query.refetch()} pending={query.isFetching} />
+          <LoadError
+            message="Raspored se nije učitao."
+            retry={() => void query.refetch()}
+            pending={query.isFetching}
+          />
         )}
         {query.isError && !query.isPaused && query.data && (
           <LoadError

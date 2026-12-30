@@ -7,24 +7,6 @@
   outline-offset: 2px;
 }
 
-.addRow {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mantine-spacing-sm);
-  align-items: stretch;
-}
-
-@media (min-width: 48em) {
-  .addRow {
-    flex-direction: row;
-    align-items: flex-end;
-  }
-
-  .addInput {
-    flex: 1;
-  }
-}
-
 .wrap {
   overflow-wrap: anywhere;
 }

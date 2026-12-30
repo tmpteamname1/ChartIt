@@ -413,6 +413,34 @@ test('the previous page stays reachable when refreshing the last processed row f
   assert.equal(await previous.count(), 0)
 })
 
+test('a pending request moved to page two keeps its rejection reason only on that request', async (t) => {
+  const items = twoPages.slice(0, 20)
+  const { page } = await setup(t, { firstRequests: items })
+  const open = async (id) => {
+    await page
+      .getByRole('row', { name: new RegExp('#' + id) })
+      .getByRole('button', { name: 'Pregled' })
+      .click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Odbij', exact: true }).click()
+  }
+  await page.goto('/tvrtka/zahtjevi')
+  await open(470)
+  const reason = page.getByLabel('Razlog odbijanja')
+  await reason.fill('Popravak motora')
+  await page.route('**/api/company/reservations/470/', (route) =>
+    route.fulfill({ json: items.at(-1) }),
+  )
+  items.unshift({ ...firstRequest, id: 499 })
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText(/još na čekanju/).waitFor()
+  await open(469)
+  assert.equal(await reason.inputValue(), '')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  await open(470)
+  assert.equal(await reason.inputValue(), 'Popravak motora')
+})
+
 test('a missing last page redirects to the first after the final request is rejected', async (t) => {
   const { page } = await setup(t, { firstRequests: twoPages })
   await page.goto('/tvrtka/zahtjevi?page=2')

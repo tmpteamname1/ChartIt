@@ -138,7 +138,10 @@ export type CompanyReservationVessel = Pick<
 // when a booking is created, rejected, cancelled or completed (availability can change).
 export const reservationKeys = {
   all: ['reservations'] as const,
-  busyPeriods: (vessel: number) => [...reservationKeys.all, 'busy-periods', vessel] as const,
+  busyPeriods: (vessel: number, until?: string) =>
+    until
+      ? ([...reservationKeys.all, 'busy-periods', vessel, until] as const)
+      : ([...reservationKeys.all, 'busy-periods', vessel] as const),
   vesselServices: (vessel: number) => [...reservationKeys.all, 'vessel-services', vessel] as const,
   quotes: (vessel: number) => [...reservationKeys.all, 'quotes', vessel] as const,
   quote: ({ vessel, ...params }: QuoteParams) =>
@@ -187,8 +190,11 @@ export function removeCompanyReservations(client: QueryClient) {
   client.setQueriesData({ queryKey: reservationKeys.schedule(), type: 'active' }, () => null)
 }
 
-export function getBusyPeriods(id: number, signal?: AbortSignal) {
-  return apiGet<BusyPeriod[]>(`/api/vessels/${id}/busy-periods/`, signal)
+export function getBusyPeriods(id: number, signal?: AbortSignal, until?: string) {
+  return apiGet<BusyPeriod[]>(
+    `/api/vessels/${id}/busy-periods/${until ? toQueryString({ until }) : ''}`,
+    signal,
+  )
 }
 
 export function getVesselServices(id: number, signal?: AbortSignal) {

@@ -1,5 +1,6 @@
 import type { ExpectedOffer, QuoteParams } from '../api/reservations'
 import { formatDate } from './format.ts'
+import { latestReturn } from './rentalPeriod.ts'
 
 export interface ReservationDraft {
   start_date: string
@@ -8,8 +9,42 @@ export interface ReservationDraft {
   offer?: ExpectedOffer
 }
 
+export interface PublicSelection {
+  vessel: number
+  vesselName?: string
+  start_date: string
+  end_date: string
+  services: number[]
+  originSearch?: string
+}
+
+const PUBLIC_SELECTION_PREFIX = 'chartit:selection:'
+
+let activePublicSelection: PublicSelection | null = null
+let selectionStorageErrorListener: ((vesselId: number) => void) | null = null
+
+export function registerActivePublicSelection(selection: PublicSelection | null) {
+  activePublicSelection = selection
+}
+
+export function getActivePublicSelection(vesselId: number): PublicSelection | null {
+  return activePublicSelection?.vessel === vesselId ? activePublicSelection : null
+}
+
+export function setSelectionStorageErrorListener(listener: ((vesselId: number) => void) | null) {
+  selectionStorageErrorListener = listener
+}
+
+export function notifySelectionStorageError(vesselId: number) {
+  selectionStorageErrorListener?.(vesselId)
+}
+
 export function reservationDraftKey(vesselId: number) {
   return `chartit:reservation:${vesselId}`
+}
+
+export function publicSelectionKey(vesselId: number) {
+  return `${PUBLIC_SELECTION_PREFIX}${vesselId}`
 }
 
 // Only an anonymous handoff needs to survive the login redirect.
@@ -25,6 +60,99 @@ export function saveReservationDraft(
   )
 }
 
+export function savePublicSelection({
+  vessel,
+  vesselName,
+  start_date,
+  end_date,
+  services = [],
+  originSearch,
+}: PublicSelection): boolean {
+  const key = publicSelectionKey(vessel)
+  const payload = JSON.stringify({
+    vessel,
+    vesselName,
+    start_date,
+    end_date,
+    services,
+    ...(originSearch ? { originSearch } : {}),
+  })
+  try {
+    sessionStorage.setItem(key, payload)
+    if (sessionStorage.getItem(key) !== payload) {
+      throw new Error('Selection verification failed')
+    }
+    return true
+  } catch {
+    // Remove any older entry so a stale selection can never look current on return (#268).
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      // Ignore blocked storage removal.
+    }
+    return false
+  }
+}
+
+export function readPublicSelection(vesselId: number, today?: string): PublicSelection | null {
+  try {
+    const raw = sessionStorage.getItem(publicSelectionKey(vesselId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object' || parsed.vessel !== vesselId) return null
+    const start_date = typeof parsed.start_date === 'string' ? parsed.start_date : ''
+    const end_date = typeof parsed.end_date === 'string' ? parsed.end_date : ''
+    const services = Array.isArray(parsed.services) ? validServices(parsed.services) : []
+    const vesselName =
+      typeof parsed.vesselName === 'string' && parsed.vesselName.trim()
+        ? parsed.vesselName.trim()
+        : undefined
+    const originSearch =
+      typeof parsed.originSearch === 'string' && parsed.originSearch.trim()
+        ? parsed.originSearch.trim()
+        : undefined
+    const validFull =
+      (today === undefined || end_date <= latestReturn(today)) &&
+      Boolean(formatDate(start_date)) &&
+      Boolean(formatDate(end_date)) &&
+      start_date < end_date &&
+      (today === undefined || (start_date >= today && start_date < latestReturn(today)))
+    const validStartOnly =
+      end_date === '' &&
+      (start_date === '' ||
+        (Boolean(formatDate(start_date)) &&
+          (today === undefined || (start_date >= today && start_date < latestReturn(today)))))
+    if (!validFull && !validStartOnly) {
+      return {
+        vessel: vesselId,
+        vesselName,
+        start_date: '',
+        end_date: '',
+        services,
+        ...(originSearch ? { originSearch } : {}),
+      }
+    }
+    return {
+      vessel: vesselId,
+      vesselName,
+      start_date,
+      end_date,
+      services,
+      ...(originSearch ? { originSearch } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export function clearPublicSelection(vesselId: number) {
+  try {
+    sessionStorage.removeItem(publicSelectionKey(vesselId))
+  } catch {
+    // Ignore blocked storage when clearing a selection.
+  }
+}
+
 export function parseReservationDraft(value: unknown, today?: string): ReservationDraft | null {
   if (!value || typeof value !== 'object') return null
   const { start_date, end_date, services } = value as Record<string, unknown>
@@ -34,7 +162,7 @@ export function parseReservationDraft(value: unknown, today?: string): Reservati
     !formatDate(start_date) ||
     !formatDate(end_date) ||
     start_date >= end_date ||
-    (today !== undefined && start_date < today) ||
+    (today !== undefined && (start_date < today || end_date > latestReturn(today))) ||
     !Array.isArray(services)
   ) {
     return null
@@ -97,6 +225,7 @@ export function requestDraftKey(userId: number, vesselId: number, entry: string)
 
 type RequestDraft = ReservationDraft & {
   people: string
+  sourceEntries?: string[]
   uncertain?: boolean
   reviewRequired?: boolean
 }
@@ -137,13 +266,24 @@ export function loadRequestDraft(key: string, today: string): RequestDraft | nul
   try {
     const raw = sessionStorage.getItem(key)
     if (!raw) return null
-    const { start_date, end_date, services, people, uncertain, offer, reviewRequired } =
-      JSON.parse(raw)
+    const {
+      start_date,
+      end_date,
+      services,
+      people,
+      uncertain,
+      offer,
+      reviewRequired,
+      sourceEntries,
+    } = JSON.parse(raw)
     const period = parsePartialDraft({ start_date, end_date, services }, today)
     if (!period || typeof people !== 'string') return null
     return {
       ...period,
       people,
+      sourceEntries: Array.isArray(sourceEntries)
+        ? sourceEntries.filter((entry): entry is string => typeof entry === 'string')
+        : [],
       uncertain: uncertain === true,
       reviewRequired: reviewRequired === true || !validOffer(offer),
       offer: validOffer(offer) ? offer : undefined,
@@ -207,7 +347,9 @@ function parsePartialDraft(entry: object, today?: string) {
     end_date === '' &&
     Array.isArray(services) &&
     (start_date === '' ||
-      (typeof start_date === 'string' && formatDate(start_date) && (!today || start_date >= today)))
+      (typeof start_date === 'string' &&
+        formatDate(start_date) &&
+        (!today || (start_date >= today && start_date < latestReturn(today)))))
   ) {
     return { start_date, end_date, services: validServices(services) }
   }

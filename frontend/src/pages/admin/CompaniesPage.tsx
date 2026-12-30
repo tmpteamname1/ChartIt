@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   Group,
   Pagination,
@@ -79,13 +80,15 @@ function CompaniesPage() {
   const statusParam = rawStatus === 'true' || rawStatus === 'false' ? rawStatus : ''
   const page = parsePage(params.get('page'))
 
+  const withoutOwner = params.get('without_owner') === 'true'
   const filters: PlatformCompanyFilters = {}
+  if (withoutOwner) filters.without_owner = true
   if (trimmedSearch) filters.search = trimmedSearch
   if (statusParam === 'true') filters.is_active = true
   else if (statusParam === 'false') filters.is_active = false
   if (page > 1) filters.page = page
 
-  const hasFilters = Boolean(trimmedSearch || statusParam)
+  const hasFilters = Boolean(trimmedSearch || statusParam || withoutOwner)
 
   const query = useQuery({
     queryKey: platformKeys.companies(filters),
@@ -95,7 +98,7 @@ function CompaniesPage() {
   })
 
   function updateParams(
-    next: { search?: string; is_active?: string; page?: number },
+    next: { without_owner?: boolean; search?: string; is_active?: string; page?: number },
     replace = false,
   ) {
     setParams(
@@ -103,6 +106,8 @@ function CompaniesPage() {
         const updated = new URLSearchParams()
         const search = next.search ?? prev.get('search')
         const status = next.is_active ?? prev.get('is_active')
+        if (next.without_owner ?? prev.get('without_owner') === 'true')
+          updated.set('without_owner', 'true')
         if (search) updated.set('search', search)
         if (status === 'true' || status === 'false') updated.set('is_active', status)
         if (next.page && next.page > 1) updated.set('page', String(next.page))
@@ -119,6 +124,7 @@ function CompaniesPage() {
 
   if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {
     const fallback = new URLSearchParams()
+    if (withoutOwner) fallback.set('without_owner', 'true')
     if (trimmedSearch) fallback.set('search', trimmedSearch)
     if (statusParam) fallback.set('is_active', statusParam)
     const search = fallback.toString()
@@ -222,7 +228,11 @@ function CompaniesPage() {
                           {company.oib}
                         </Table.Td>
                         <Table.Td className={styles.wrap} c={owner ? undefined : 'dimmed'}>
-                          {owner ?? 'Nije dodijeljen'}
+                          {owner ?? (
+                            <Text component="span" fw={700} c="orange.9">
+                              Nema vlasnika
+                            </Text>
+                          )}
                         </Table.Td>
                         <Table.Td>
                           <StatusBadge active={company.is_active} />
@@ -265,7 +275,12 @@ function CompaniesPage() {
                         OIB: {company.oib}
                       </Text>
                       <Text size="sm" c={owner ? 'gray.7' : 'dimmed'} mb="auto">
-                        Vlasnik: {owner ?? 'Nije dodijeljen'}
+                        {owner ? 'Vlasnik: ' : ''}
+                        {owner ?? (
+                          <Text component="span" fw={700} c="orange.9">
+                            Nema vlasnika
+                          </Text>
+                        )}
                       </Text>
                       <Group justify="flex-end">
                         <Button
@@ -307,7 +322,7 @@ function CompaniesPage() {
         {newCompanyLink}
       </Group>
       <Card>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
           <TextInput
             ref={searchInputRef}
             label="Pretraga"
@@ -341,6 +356,12 @@ function CompaniesPage() {
             value={statusParam}
             allowDeselect={false}
             onChange={(value) => updateParams({ is_active: value ?? '', page: 1 })}
+          />
+          <Checkbox
+            mt={{ base: 0, sm: 'xl' }}
+            label="Bez vlasnika"
+            checked={withoutOwner}
+            onChange={(event) => updateParams({ without_owner: event.currentTarget.checked })}
           />
         </SimpleGrid>
       </Card>

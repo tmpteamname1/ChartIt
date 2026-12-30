@@ -2,15 +2,40 @@
   .profile {
     gap: var(--mantine-spacing-lg);
   }
+
+  .clampedTitle {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 }
+
+.headingBlock {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nameToggle {
+  display: inline-flex;
+}
+
+@media (min-width: 48em) {
+  .nameToggle {
+    display: none;
+  }
+}
+
 .details {
   display: grid;
   margin: 0;
   gap: var(--mantine-spacing-xs);
 }
+
 .details > div {
   min-width: 0;
 }
+
 .details dt {
   display: flex;
   align-items: center;
@@ -19,25 +44,30 @@
   font-size: var(--mantine-font-size-sm);
   font-weight: 600;
 }
+
 .details svg {
   color: var(--mantine-color-blue-7);
 }
+
 .details dd {
   margin: 0;
   display: flex;
   align-items: center;
   min-height: 44px;
 }
+
 .details a {
   display: flex;
   align-items: center;
   min-height: 44px;
   max-width: 100%;
 }
+
 .details > div + div {
   border-top: 1px solid var(--mantine-color-default-border);
   padding-top: var(--mantine-spacing-xs);
 }
+
 @media (min-width: 48em) {
   .details {
     gap: var(--mantine-spacing-md);

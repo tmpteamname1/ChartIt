@@ -3,17 +3,30 @@ import test from 'node:test'
 import {
   canPickUp,
   conflict,
+  extendedLimit,
+  firstFreePickupDate,
   hasFreeDates,
   lastReturn,
+  latestReturn,
+  periodDays,
   searchPeriod,
 } from '../src/utils/rentalPeriod.ts'
 import {
+  clearPublicSelection,
   clearReservationDraft,
   readHistoryReservationDraft,
+  readPublicSelection,
   readReservationDraft,
   reservationDraftKey,
+  savePublicSelection,
   saveReservationDraft,
 } from '../src/utils/reservationDraft.ts'
+import {
+  appliedFilters,
+  MAX_DAILY_PRICE,
+  parsePriceParam,
+  resultRangeSummary,
+} from '../src/utils/vesselSearch.ts'
 
 const period = (start_date, end_date) => ({ start_date, end_date })
 const today = '2027-06-01'
@@ -157,4 +170,139 @@ test('only a valid price snapshot for an unchanged draft survives history restor
   assert.equal(restore({ end_date: '' }).snapshot, undefined)
   assert.equal(restore({ snapshot: { price: 'invalid', changed: true } }).snapshot, undefined)
   assert.equal(restore({ snapshot: { ...snapshot, changed: 'false' } }).snapshot, undefined)
+})
+
+test('firstFreePickupDate, periodDays and extendedLimit cover PR 4 calendar helpers', () => {
+  assert.equal(firstFreePickupDate(today, busy), today)
+  assert.equal(
+    firstFreePickupDate('2027-06-08', [period('2027-06-08', '2027-06-12')]),
+    '2027-06-12',
+  )
+  assert.equal(periodDays('2027-06-12', '2027-06-17'), 5)
+  assert.equal(periodDays('2027-06-12', '2027-06-12'), 0)
+  assert.equal(extendedLimit(today, period('2027-06-12', '2027-06-17')), lastReturn(today))
+  assert.equal(extendedLimit(today, period('2029-01-04', '2029-01-05')), '2029-03-01')
+})
+
+test('parsePriceParam validates decimals, scientific notation and maximum amount', () => {
+  assert.deepEqual(parsePriceParam(''), {})
+  assert.deepEqual(parsePriceParam('250,75'), { value: 250.75, raw: '250.75' })
+  assert.deepEqual(parsePriceParam(String(MAX_DAILY_PRICE)), {
+    value: MAX_DAILY_PRICE,
+    raw: '99999999.99',
+  })
+  assert.ok(parsePriceParam('1e10').error)
+  assert.ok(parsePriceParam('100000000').error)
+  assert.ok(parsePriceParam('-5').error)
+  assert.ok(parsePriceParam('12.345').error)
+})
+
+test('appliedFilters merges price range and labels missing lookup ids clearly', () => {
+  const chips = appliedFilters(
+    { port: 99, category: 88, company: 77, min_price: 100, max_price: 300 },
+    [{ id: 1, name: 'Split' }],
+    [{ id: 2, name: 'Jedrilica' }],
+    [{ id: 3, name: 'Jadran' }],
+  )
+  assert.deepEqual(
+    chips.map((c) => [c.key, c.label]),
+    [
+      ['port', 'Nedostupna luka'],
+      ['category', 'Nedostupna kategorija'],
+      ['company', 'Nedostupna tvrtka'],
+      ['price_range', '100,00\u00a0€ – 300,00\u00a0€ / dan'],
+    ],
+  )
+  assert.equal(resultRangeSummary(44, 1, 24), '1–24 od 44 plovila')
+  assert.equal(resultRangeSummary(44, 2, 24), '25–44 od 44 plovila')
+  assert.equal(resultRangeSummary(10, 1, 24), '10 plovila')
+})
+
+test('public selection saves and restores vessel name, dates and services', () => {
+  const saved = new Map()
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      setItem: (key, value) => saved.set(key, value),
+      getItem: (key) => saved.get(key) ?? null,
+      removeItem: (key) => saved.delete(key),
+    },
+  })
+  savePublicSelection({
+    vessel: 5,
+    vesselName: 'Bonaca',
+    start_date: '2027-06-12',
+    end_date: '2027-06-15',
+    services: [2, 2, -1],
+  })
+  assert.deepEqual(readPublicSelection(5, today), {
+    vessel: 5,
+    vesselName: 'Bonaca',
+    start_date: '2027-06-12',
+    end_date: '2027-06-15',
+    services: [2],
+  })
+  clearPublicSelection(5)
+  assert.equal(readPublicSelection(5, today), null)
+})
+
+test('search and drafts stop at the same inclusive return boundary as the busy calendar', () => {
+  const limit = latestReturn(today)
+  assert.equal(limit, '2032-05-30')
+  const accepted = period('2032-05-29', limit)
+  const outside = period(limit, '2032-05-31')
+  assert.deepEqual(searchPeriod(new URLSearchParams(accepted), today), accepted)
+  assert.equal(extendedLimit(today, accepted), limit)
+  assert.deepEqual(searchPeriod(new URLSearchParams(outside), today), period('', ''))
+  assert.equal(
+    readHistoryReservationDraft(
+      { reservationDraft: { vessel: 5, ...outside, services: [] } },
+      5,
+      today,
+    ),
+    null,
+  )
+})
+
+test('savePublicSelection returns false and clears stale entries on QuotaExceededError', () => {
+  const saved = new Map()
+  let failWrites = false
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      setItem: (key, value) => {
+        if (failWrites) throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        saved.set(key, value)
+      },
+      getItem: (key) => saved.get(key) ?? null,
+      removeItem: (key) => saved.delete(key),
+    },
+  })
+  assert.equal(
+    savePublicSelection({
+      vessel: 5,
+      vesselName: 'Bonaca',
+      start_date: '2027-06-12',
+      end_date: '2027-06-13',
+      services: [],
+      originSearch: 'start_date=2027-06-12&end_date=2027-06-13&people=2',
+    }),
+    true,
+  )
+  assert.equal(
+    readPublicSelection(5, today)?.originSearch,
+    'start_date=2027-06-12&end_date=2027-06-13&people=2',
+  )
+  failWrites = true
+  assert.equal(
+    savePublicSelection({
+      vessel: 5,
+      vesselName: 'Bonaca',
+      start_date: '2027-06-14',
+      end_date: '2027-06-15',
+      services: [1],
+    }),
+    false,
+  )
+  assert.equal(readPublicSelection(5, today), null)
 })

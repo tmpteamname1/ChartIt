@@ -54,7 +54,7 @@ test('links preserve the search in a fresh document and cannot redirect elsewher
   await p.goto(detail + '?from=search&next=https://example.com')
   assert.equal(await back(p).getAttribute('href'), '/')
   await p.goto(detail)
-  assert.equal(await p.getByRole('link', { name: /Na pretragu/ }).getAttribute('href'), '/')
+  assert.equal(await p.getByRole('link', { name: /Natrag na pretragu/ }).getAttribute('href'), '/')
   await p.getByText('Fotografija nije dostupna').waitFor()
   assert.equal(await p.getByText('Procjena cijene').count(), 0)
   await p.goto('/' + dates + '&page=2')
@@ -143,7 +143,7 @@ test('failed map module import recovers on retry and does not poison other vesse
   await p2.goto(detail + dates)
   await message2.waitFor()
   await p2.unroute('**/PortMapView*.js', blockChunk)
-  await p2.getByRole('link', { name: 'Na pretragu' }).click()
+  await p2.getByRole('link', { name: 'Natrag na pretragu' }).click()
   await p2.getByRole('link', { name: /Plovilo 6/ }).click()
   await p2.locator('.leaflet-tile-loaded').first().waitFor()
   assert.equal(await message2.count(), 0)
@@ -163,7 +163,7 @@ for (const recovery of ['retry', 'another vessel']) {
       if (recovery === 'retry') {
         await button(p, 'Pokušaj ponovno').click()
       } else {
-        await p.getByRole('link', { name: 'Na pretragu' }).click()
+        await p.getByRole('link', { name: 'Natrag na pretragu' }).click()
         await p.getByRole('link', { name: /Plovilo 6/ }).click()
       }
 
@@ -337,7 +337,7 @@ test('a transient refetch failure preserves choices, but a 404 hides stale detai
   assert((await button(p, /Datum povrata/).innerText()).includes(formatDate('2027-06-13')))
   status = 404
   await refresh(p)
-  await p.getByText('Traženi podaci nisu dostupni.').waitFor()
+  await p.getByText('Plovilo nije dostupno.').waitFor()
   assert.equal(await action(p).count(), 0)
 })
 
@@ -409,9 +409,9 @@ test('returning from the company compares the new quote only on the original his
   const warning = p.getByText(/Cijena se promijenila/)
   assert.equal(await warning.count(), 0)
   await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
-  await button(p, 'Natrag').waitFor()
+  await p.getByRole('link', { name: /Natrag na Plovilo 5/ }).waitFor()
   price = '210.00'
-  await button(p, 'Natrag').click()
+  await p.goBack()
   await p
     .getByText(/210,00/)
     .nth(2)
@@ -477,8 +477,8 @@ test('a price warning does not carry over after continuing to the request form',
   await refresh(p)
   await p.getByText(/175,00/).waitFor()
   await warning.waitFor()
-  await p.getByRole('link', { name: 'Tvrtka 5' }).click()
-  await button(p, 'Natrag').waitFor()
+  await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
+  await p.getByRole('link', { name: /Natrag na Plovilo 5/ }).waitFor()
   await p.goBack()
   await p.getByText(/175,00/).waitFor()
   assert(await warning.isVisible())
@@ -514,10 +514,11 @@ test('out-of-window dates remain visible and require an available quote', async 
     assert((await button(p, /Datum povrata/).innerText()).includes(formatDate(end)))
     assert(await action(p).isDisabled())
   }
-  assert(await button(p, /Datum povrata/).isDisabled())
+  assert(await button(p, /Datum povrata/).isEnabled())
   await p.goto(detail + '?start_date=2029-01-04&end_date=2029-01-05')
   await total(p)
   assert(await action(p).isEnabled())
+  await p.getByRole('combobox', { name: 'Odaberi mjesec' }).selectOption('2027-06')
   await day(p, 12).click()
   assert(await button(p, /Datum povrata/).isEnabled())
 })
@@ -592,7 +593,6 @@ for (const width of [320, 375, 1280]) {
     })
     await p.setViewportSize({ width, height: 800 })
     await p.goto(detail + '?start_date=2027-06-05&end_date=2027-06-08')
-    const pickup = button(p, /Datum preuzimanja/)
     const dropoff = button(p, /Datum povrata/)
     const alert = p.getByText(/Termin nije dostupan/)
     await alert.waitFor()
@@ -606,14 +606,7 @@ for (const width of [320, 375, 1280]) {
     assert.match(await day(p, 13).getAttribute('aria-label'), /Samo povrat$/)
     const returnOnly = p.getByText('Samo povrat', { exact: true }).filter({ visible: true })
     assert.equal(await returnOnly.count(), 1)
-    assert.equal(await day(p, 13).locator('svg').isVisible(), width !== 320)
-    if (width === 320) {
-      const row = day(p, 13)
-      assert.equal(
-        await row.evaluate((el) => el.textContent.trim()),
-        await row.getAttribute('aria-label'),
-      )
-    }
+    assert.equal(await day(p, 13).locator('svg').isVisible(), true)
     assert(await day(p, 16).isDisabled())
     assert.match(await day(p, 16).getAttribute('aria-label'), /Nedostupno$/)
     await day(p, 13).click()
@@ -632,16 +625,14 @@ for (const width of [320, 375, 1280]) {
     await p.getByText(/185,00/).waitFor()
     assert.equal(await checkbox.evaluate(cursor), 'pointer')
     const next = button(p, 'Sljedeći mjesec')
-    const first = width === 320 ? pickup : next
-    const second = width === 320 ? dropoff : day(p, 12)
-    await first.focus()
+    const monthSelect = p.getByRole('combobox', { name: 'Odaberi mjesec' })
+    await monthSelect.focus()
     await p.keyboard.press('Tab')
-    assert(await second.evaluate((el) => document.activeElement === el))
-    assert((await first.boundingBox()).y <= (await second.boundingBox()).y)
-    assert.equal((await pickup.boundingBox()).y < (await next.boundingBox()).y, width === 320)
+    assert(await next.evaluate((el) => document.activeElement === el))
+    await p.keyboard.press('Tab')
+    assert(await day(p, 12).evaluate((el) => document.activeElement === el))
     const box = await day(p, 12).boundingBox()
     assert(box.height >= 44 && box.width >= 44)
-    assert.equal(box.width > width / 2, width === 320)
     assert((await action(p).boundingBox()).height >= 44)
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     assert(
@@ -672,7 +663,7 @@ test('vessel cards show a keyboard focus outline', async (t) => {
   await p.goto('/')
   const card = p.getByRole('link', { name: /Plovilo 5/ })
   await card.waitFor()
-  await p.getByRole('button', { name: 'Pretraži' }).focus()
+  await p.getByRole('combobox', { name: 'Sortiranje' }).focus()
   await p.keyboard.press('Tab')
   const outline = await card.evaluate((el) => {
     const style = getComputedStyle(el)
@@ -858,7 +849,7 @@ test('jumping between identical detail URLs restores the draft for that history 
   await p.getByText(/185,00/).waitFor()
   await action(p).click()
   await p.waitForURL(origin + '/prijava')
-  await p.getByRole('link', { name: 'ChartIt' }).click()
+  await p.getByRole('link', { name: 'ChartIt – početna stranica' }).click()
   await p.getByRole('link', { name: /Plovilo 5/ }).click()
   await day(p, 20).click()
   await day(p, 21).click()
@@ -883,7 +874,7 @@ test('a stale empty catalogue cannot erase a restored service before retry', asy
   await p.waitForURL(origin + '/prijava')
 
   catalogue = []
-  await p.getByRole('link', { name: 'ChartIt' }).click()
+  await p.getByRole('link', { name: 'ChartIt – početna stranica' }).click()
   await p.getByRole('link', { name: /Plovilo 5/ }).click()
   await p.getByText('Nema dodatnih usluga.').waitFor()
   catalogue = null
@@ -1002,7 +993,7 @@ test('mobile shortcut focuses the calendar without replacing the search history'
   const { y } = await heading.boundingBox()
   assert(y >= 60 && y < 160)
   assert.equal(p.url(), origin + detail + dates)
-  assert(await button(p, 'Nastavi na zahtjev').isEnabled())
+  assert(await button(p, 'Prijavi se i nastavi').isEnabled())
   assert.equal(await button(p, 'Pošalji zahtjev').count(), 0)
 })
 
@@ -1031,14 +1022,15 @@ test('full photo fits the screen and keyboard navigation preserves selection and
   assert.equal(await image.evaluate((el) => getComputedStyle(el).objectFit), 'contain')
   await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
   const box = await image.boundingBox()
-  assert(box.width <= 320 && box.height > 400)
-  const center = p.viewportSize().height / 2
-  assert(Math.abs(box.y + box.height / 2 - center) < 1)
+  assert(box.width <= 320 && box.height > 300)
+  // In portrait mobile, controls sit in a bottom bar BELOW the image so wide photos aren't covered (#041).
+  const nextControl = button(dialog, 'Sljedeća fotografija')
+  const arrowBox = await nextControl.boundingBox()
+  assert(arrowBox.y >= box.y + box.height - 2)
   for (const name of ['Sljedeća fotografija', 'Prethodna fotografija']) {
     const control = button(dialog, name)
     await control.hover()
     const arrow = await control.boundingBox()
-    assert(Math.abs(arrow.y + arrow.height / 2 - center) < 1)
     await p.mouse.down()
     assert.deepEqual(await control.boundingBox(), arrow)
     await p.mouse.up()
@@ -1071,10 +1063,10 @@ test('public profile has working contact links and search by company on mobile',
   await p.setViewportSize({ width: 320, height: 640 })
   await p.goto(detail)
   await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
-  const link = (name) => p.getByRole('link', { name })
+  const link = (name, opts) => p.getByRole('link', { name, ...opts })
   assert.equal(await link('5@example.com').getAttribute('href'), 'mailto:5@example.com')
   assert.equal(await link('12345').getAttribute('href'), 'tel:12345')
-  await link('Plovilo 5').waitFor()
+  await link('Plovilo 5', { exact: true }).waitFor()
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
   const requested = p.waitForRequest(
     (req) =>
@@ -1155,10 +1147,10 @@ test('company visits restore edited dates and services only for the current deta
   await day(p, 17).click()
   const profile = p.getByRole('link', { name: /Podaci o tvrtki/ })
   await profile.click()
-  await p.getByRole('button', { name: /Natrag/ }).click()
+  await p.getByRole('link', { name: /Natrag na Plovilo 5/ }).click()
   assert.match(await button(p, /Datum preuzimanja/).innerText(), /17/)
   await day(p, 18).click()
-  await button(p, 'Na usluge i cijenu').click()
+  await button(p, 'Vidi dodatne usluge').click()
   assert(
     await p
       .getByRole('heading', { name: 'Dodatne usluge' })
@@ -1166,7 +1158,7 @@ test('company visits restore edited dates and services only for the current deta
   )
   await p.getByRole('checkbox').check()
   await p.getByText(/185,00/).waitFor()
-  await p.getByRole('link', { name: 'Tvrtka 5' }).click()
+  await p.getByRole('link', { name: /Podaci o tvrtki/ }).click()
   await p.getByRole('heading', { name: 'Osnovni podaci' }).waitFor()
   for (const name of ['5@example.com', '12345']) {
     assert((await p.getByRole('link', { name }).boundingBox()).height >= 44)
@@ -1320,4 +1312,172 @@ test('company fleet restores the original vessel on browser Back and the details
   await p.waitForURL(/page=2/)
   const top = (await heading.boundingBox()).y
   assert(top >= 60 && top < 160)
+})
+
+test('PR 4: vessel details show manufacturer/model, berths, equipment list, itemized quote and extended until (#179, #040, #265, #266)', async (t) => {
+  const busyUrls = []
+  const p = await setup(t, {
+    '/api/vessels/5/': (send) =>
+      send({
+        ...vessel(5),
+        cabins: 0,
+        manufacturer: 'Bavaria',
+        model_name: 'Cruiser 37',
+        berths: 6,
+        equipment: 'GPS, Autopilot, Hladnjak',
+      }),
+    '/api/vessels/5/busy-periods/': (send, params) => {
+      busyUrls.push(Object.fromEntries(params))
+      return send([])
+    },
+    '/api/vessels/5/services/': (send) =>
+      send([
+        {
+          id: 1,
+          name: 'Skiper',
+          price: '120.00',
+          description: 'Iskusni skiper koji poznaje cijeli jadran i skrivene uvale. '.repeat(4),
+        },
+        { id: 2, name: 'Čišćenje', price: '40.00', description: 'Završno čišćenje broda' },
+      ]),
+    '/api/reservation-quotes/': (send, params) => {
+      const ids = params.get('services')?.split(',').filter(Boolean) ?? []
+      const servicesTotal = (ids.includes('1') ? 120 : 0) + (ids.includes('2') ? 40 : 0)
+      return send({
+        available: true,
+        days: 1,
+        daily_price: '150.00',
+        services_total: servicesTotal.toFixed(2),
+        total: (150 + servicesTotal).toFixed(2),
+      })
+    },
+  })
+  await p.goto(detail + '?start_date=2029-01-04&end_date=2029-01-05')
+  await total(p)
+  assert.ok(busyUrls.some((q) => q.until && q.until >= '2029-02'))
+  await p.getByText('Bavaria Cruiser 37').waitFor()
+  await p.getByText('Bez kabina').waitFor()
+  await p.getByText('Ležajevi').waitFor()
+  assert.equal(await p.locator('ul li').filter({ hasText: 'Autopilot' }).count(), 1)
+  // Expand long service description without checking the checkbox (#101).
+  const more = button(p, 'Više')
+  await more.click()
+  await p.getByRole('button', { name: 'Manje', exact: true }).waitFor()
+  assert.equal(await p.getByRole('checkbox', { name: /Skiper/ }).isChecked(), false)
+  // Itemized services in estimate (#266).
+  await p.getByRole('checkbox', { name: /Skiper/ }).check()
+  await p.getByRole('checkbox', { name: /Čišćenje/ }).check()
+  await p.getByText(/310,00/).waitFor()
+  await p.getByText('120,00 €').last().waitFor()
+  await p.getByText('40,00 €').last().waitFor()
+})
+
+test('PR 4: gallery shows single retry fallback when all images fail (#105)', async (t) => {
+  const broken = 'data:image/png,broken'
+  const p = await setup(t, {
+    '/api/vessels/5/': (send) =>
+      send({
+        ...vessel(5),
+        photos: [
+          { id: 1, sort_order: 1, image: broken, thumbnail: broken },
+          { id: 2, sort_order: 2, image: broken + '2', thumbnail: broken + '2' },
+        ],
+      }),
+  })
+  await p.goto(detail)
+  await p.getByText('Fotografije se nisu mogle učitati.').waitFor()
+  await button(p, 'Ponovno učitaj fotografije').waitFor()
+  assert.equal(await button(p, 'Sljedeća fotografija').count(), 0)
+  assert.equal(await button(p, 'Prikaži cijelu fotografiju').count(), 0)
+})
+
+test('PR 4: company profile handles missing company (#170), empty fleet (#100), long name clamp (#099) and date compare (#134, #143)', async (t) => {
+  const missing = await setup(t, {
+    '/api/companies/999/': (send) => send({}, 404),
+  })
+  await missing.goto('/tvrtke/999')
+  await missing.getByRole('heading', { name: 'Profil tvrtke nije dostupan.' }).waitFor()
+  assert.equal(
+    await missing.getByRole('link', { name: 'Pretraži plovila' }).getAttribute('href'),
+    '/',
+  )
+
+  const longName =
+    'Charter kompanija s izuzetno dugim nazivom za testiranje prikaza na mobilnim ekranima i skraćivanja'
+  const empty = await setup(t, {
+    '/api/companies/5/': (send) =>
+      send({ ...vessel(5).company, name: longName, address: 'Obala 1, Split' }),
+    '/api/vessels/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await empty.setViewportSize({ width: 320, height: 640 })
+  await empty.goto('/tvrtke/5?start_date=2027-06-12&end_date=2027-06-15')
+  await empty.getByText('Ured tvrtke').waitFor()
+  await empty.getByText(/Mjesto preuzimanja ovisi/).waitFor()
+  await empty.getByRole('button', { name: 'Prikaži puni naziv' }).click()
+  await empty.getByRole('button', { name: 'Skrij dio naziva' }).waitFor()
+  assert.equal(await empty.getByRole('link', { name: /Prikaži plovila ove tvrtke/ }).count(), 0)
+  assert.equal(
+    await empty.getByRole('link', { name: 'Pretraži sva plovila' }).getAttribute('href'),
+    '/',
+  )
+})
+
+test('PR 4: fully booked month offers first free pickup jump (#145)', async (t) => {
+  const p = await setup(t, {
+    '/api/vessels/5/busy-periods/': (send) =>
+      send([{ start_date: '2027-06-05', end_date: '2027-07-05' }]),
+  })
+  await p.goto(detail)
+  await p.getByText('U ovom mjesecu nema slobodnog dana za početak najma.').waitFor()
+  await button(p, 'Prvi slobodni dan').click()
+  await p.waitForFunction(
+    () => document.querySelector('select[aria-label="Odaberi mjesec"]')?.value === '2027-07',
+  )
+})
+
+test('the same vessel via the fleet retains edits and two back links lead to the original search', async (t) => {
+  const p = await setup(t)
+  const search = dates + '&people=2'
+  await p.goto(detail + search + '&from=search')
+  await day(p, 14).click()
+  await day(p, 15).click()
+  await p.getByText(service.name, { exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  await p.getByRole('link', { name: 'Podaci o tvrtki' }).click()
+  await p.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await p.getByText(/185,00/).waitFor()
+  assert.ok(await p.getByRole('checkbox').isChecked())
+  assert.ok((await button(p, /Datum preuzimanja/).innerText()).includes(formatDate('2027-06-14')))
+  await p.getByRole('link', { name: 'Natrag na tvrtku' }).click()
+  await p.getByRole('link', { name: 'Natrag na rezultate' }).click()
+  await p.waitForURL(origin + '/' + search)
+})
+
+test('PR 4: showing all company vessels removes stale dates from compare link without losing results return (#134, #143)', async (t) => {
+  const p = await setup(t, {
+    '/api/vessels/': (send, params) => {
+      if (params.get('company') === '5' && params.has('start_date')) {
+        return send({ count: 0, results: [], next: null, previous: null })
+      }
+      return send({ count: 1, results: [vessel(5)], next: null, previous: null })
+    },
+  })
+  const search = '?start_date=2027-06-12&end_date=2027-06-13&people=2'
+  await p.goto('/' + search)
+  await p.getByRole('link', { name: 'Tvrtka 5', exact: true }).click()
+  await p.getByText('Za odabrani termin nema dostupnih plovila.').waitFor()
+  await p.getByRole('link', { name: 'Prikaži sva plovila tvrtke' }).click()
+  await p.getByRole('link', { name: 'Plovilo 5', exact: true }).waitFor()
+  const compareHref = await p
+    .getByRole('link', { name: /Prikaži plovila ove tvrtke u pretrazi/ })
+    .getAttribute('href')
+  const compareParams = new URL(compareHref, origin).searchParams
+  assert.equal(compareParams.get('company'), '5')
+  assert.equal(compareParams.get('people'), '2')
+  assert.equal(compareParams.has('start_date'), false)
+  assert.equal(compareParams.has('end_date'), false)
+  assert.equal(
+    await p.getByRole('link', { name: 'Natrag na rezultate' }).getAttribute('href'),
+    '/' + search,
+  )
 })

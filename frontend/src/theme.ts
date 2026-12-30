@@ -1,4 +1,5 @@
 import {
+  Alert,
   AppShell,
   type CSSVariablesResolver,
   Button,
@@ -60,7 +61,11 @@ export const theme = createTheme({
   respectReducedMotion: true,
   components: {
     AppShell: AppShell.extend({ styles: { main: { backgroundColor: 'var(--chartit-canvas)' } } }),
-    Button: Button.extend({ defaultProps: { mih: 44 } }),
+    Alert: Alert.extend({ classNames: { root: styles.alert, title: styles.alertTitle } }),
+    Button: Button.extend({
+      defaultProps: { mih: 44 },
+      classNames: { root: styles.button, label: styles.buttonLabel },
+    }),
     NumberInput: NumberInput.extend({ defaultProps: { hideControls: true } }),
     Input: Input.extend({ styles: { input: { minHeight: 44 } } }),
     Card: Card.extend({ defaultProps: { radius: 'md', withBorder: true, shadow: 'xs' } }),

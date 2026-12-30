@@ -106,7 +106,8 @@ for (const width of [320, 375, 1280]) {
     }
     const first = await day(p, 12).boundingBox()
     const second = await day(p, 13).boundingBox()
-    assert.equal(first.x === second.x, width === 320)
+    assert.notEqual(first.x, second.x)
+    assert.equal(first.y, second.y)
     assert(first.height >= 44 && first.width >= 44)
     if (width < 768) {
       await button(p, /Sakrij kalendar/).click()
@@ -393,7 +394,12 @@ test('a late conflict keeps the calendar five months ahead on the occupied day',
   await people(p).fill('3')
   await action(p).click()
   await p.getByText(/Termin je u međuvremenu zauzet/).waitFor()
-  await p.getByText(/studeni 2027/i).waitFor()
+  const month = p.getByRole('combobox', { name: 'Odaberi mjesec' })
+  assert.equal(await month.inputValue(), '2027-11')
+  await p
+    .locator('p[aria-live="polite"]')
+    .filter({ hasText: /studeni 2027/i })
+    .waitFor()
   assert.ok(await button(p, /12.*Zauzeto/).isDisabled())
   assert.ok(await action(p).isDisabled())
 })
@@ -961,7 +967,7 @@ test('signing in from vessel details restores the dates and services and reaches
   await p.goto(detail + dates)
   await cleaning(p).check()
   await p.getByText(/185,00/).waitFor()
-  await continueToRequest(p).click()
+  await button(p, 'Prijavi se i nastavi').click()
   await p.waitForURL('/prijava')
   await p.getByPlaceholder('Testni korisnik').click()
   await p.getByRole('option', { name: /Eva Test/ }).click()
@@ -1063,7 +1069,7 @@ test('long service names wrap cleanly at 320 px with right-aligned price', async
   await restore(p, { ...draft, services: [] })
   const label = p.locator('label', { hasText: longName })
   await label.waitFor()
-  const price = label.locator('span').nth(1)
+  const price = label.getByText('125,00 €')
   const labelBox = await label.boundingBox()
   const priceBox = await price.boundingBox()
   const paddingRight = await label.evaluate((el) =>
@@ -1318,6 +1324,97 @@ test('another service toggled during refresh cannot accept a changed port or ser
   assert.equal(posts.length, 2)
   assert.equal(posts[1].expected_offer.pickup_port, 99)
   assert.deepEqual(posts[1].services, [1])
+})
+
+async function resumeRequest(p) {
+  await p.getByRole('link', { name: /Natrag na plovilo/ }).click()
+  await p.waitForURL(detail)
+  await continueToRequest(p).click()
+  await p.waitForURL(path)
+  await people(p).waitFor()
+}
+
+test('resuming a request after 504 keeps the warning and blocks Enter for the same dates', async (t) => {
+  let posts = 0
+  const p = await customer(t, {
+    [post]: (send) => {
+      posts++
+      return send({ code: 'timeout', detail: 'Prekid' }, 504)
+    },
+  })
+  await restore(p)
+  await people(p).fill('3')
+  await action(p).click()
+  const warning = p.getByText(/Nije poznato je li zahtjev spremljen/)
+  await warning.waitFor()
+  await resumeRequest(p)
+  await warning.waitFor()
+  await p.reload()
+  await warning.waitFor()
+  assert.equal(await people(p).inputValue(), '3')
+  await people(p).press('Enter')
+  assert(await action(p).isDisabled())
+  assert.equal(posts, 1)
+  await p.getByRole('link', { name: /Natrag na plovilo/ }).click()
+  await p.waitForURL(detail)
+  await day(p, 21).click()
+  await day(p, 22).click()
+  await continueToRequest(p).click()
+  await p.waitForURL(path)
+  assert.equal(await people(p).inputValue(), '')
+  await people(p).fill('2')
+  await action(p).and(p.locator(':enabled')).waitFor()
+  assert.equal(await warning.count(), 0)
+  assert.equal(posts, 1)
+})
+
+test('Back after a 504 on a resumed request does not unlock its original copy', async (t) => {
+  let posts = 0
+  const p = await customer(t, {
+    [post]: (send) => {
+      posts++
+      return send({ code: 'timeout', detail: 'Prekid' }, 504)
+    },
+  })
+  await restore(p)
+  await people(p).fill('3')
+  await resumeRequest(p)
+  await action(p).click()
+  const warning = p.getByText(/Nije poznato je li zahtjev spremljen/)
+  await warning.waitFor()
+  await p.goBack()
+  await p.waitForURL(detail)
+  await p.goBack()
+  await p.waitForURL(path)
+  await warning.waitFor()
+  await people(p).press('Enter')
+  assert(await action(p).isDisabled())
+  assert.equal(posts, 1)
+})
+
+test('successful resumed submission clears its history copies but keeps another rental', async (t) => {
+  const p = await customer(t, { [post]: (send) => send(saved, 201) })
+  await restore(p)
+  await people(p).fill('2')
+  await p.goto(detail + '?start_date=2027-06-21&end_date=2027-06-22')
+  await continueToRequest(p).click()
+  await people(p).fill('4')
+  await resumeRequest(p)
+  await p.reload()
+  assert.equal(await people(p).inputValue(), '4')
+  await action(p).click()
+  await p.getByRole('link', { name: 'Otvori zahtjev #92' }).waitFor()
+  await p.goBack()
+  await p.waitForURL(detail)
+  await p.goBack()
+  await p.waitForURL(path)
+  assert.equal(await people(p).inputValue(), '')
+  await p.goBack()
+  await p.waitForURL('**/plovila/5?*')
+  await p.goBack()
+  await p.waitForURL(path)
+  assert.equal(await people(p).inputValue(), '2')
+  assert(await cleaning(p).isChecked())
 })
 
 test('a different rental on the same vessel requires a fresh passenger count', async (t) => {

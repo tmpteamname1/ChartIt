@@ -9,6 +9,8 @@ import {
   Divider,
   Group,
   NavLink,
+  Stack,
+  Text,
   ThemeIcon,
   useMantineTheme,
 } from '@mantine/core'
@@ -19,6 +21,7 @@ import { Link, Outlet, useLocation, useNavigationType } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { getPendingRequestCount, reservationKeys } from '../api/reservations'
 import { useAuth } from '../auth/AuthContext'
+import { ROLE_LABELS } from '../auth/roles'
 import styles from './AppLayout.module.css'
 import AccountMenu from './AccountMenu'
 import { HEADER_LINKS, currentLink, visibleFor, type NavItem } from './navigation'
@@ -50,7 +53,13 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
     retry: false,
     refetchInterval: 60000,
   })
-  const mobileOpen = !desktop && opened
+  // Hide the mobile menu button when the only link is the search page already linked by the logo (#032).
+  const hasMobileMenu = headerLinks.length > 1 || sideLinks.length > 0
+  const mobileOpen = !desktop && hasMobileMenu && opened
+  const activeSection = sideLinks.length
+    ? headerLinks.find((item) => item.to !== '/' && currentLink(location.pathname, item.to))
+    : undefined
+  const showCompanyContext = Boolean(user?.company_name) && (sideLinks.length > 0 || mobileOpen)
 
   // Signing out from the catalogue can leave the viewport far below the warning.
   useLayoutEffect(() => {
@@ -75,7 +84,7 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobileOpen, close])
 
-  const renderNavLinks = (items: NavItem[]) =>
+  const renderNavLinks = (items: NavItem[], indented = false) =>
     items.map((item) => {
       const current = currentLink(location.pathname, item.to)
       const pendingCount =
@@ -106,10 +115,16 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
           variant={current === 'page' ? 'filled' : 'light'}
           mih={44}
           bdrs="sm"
+          pl={indented ? 'md' : undefined}
           onClick={close}
         />
       )
     })
+
+  // On mobile, show the active panel heading as a static group label so only the destination link is blue (#033).
+  const mobileTopLinks = activeSection
+    ? headerLinks.filter((item) => item.to !== activeSection.to)
+    : headerLinks
 
   return (
     <AppShell
@@ -141,22 +156,25 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
           justify="space-between"
           wrap="nowrap"
           gap="xs"
+          className={styles.headerInner}
         >
-          <Group gap="xs" wrap="nowrap">
-            <Burger
-              ref={burger}
-              opened={mobileOpen}
-              onClick={toggle}
-              hiddenFrom="sm"
-              size="sm"
-              p={0}
-              style={{ display: 'grid', placeItems: 'center' }}
-              w={44}
-              h={44}
-              aria-label="Izbornik"
-              aria-expanded={mobileOpen}
-              aria-controls="app-navigation"
-            />
+          <Group gap="xs" wrap="nowrap" className={styles.brandGroup}>
+            {hasMobileMenu && (
+              <Burger
+                ref={burger}
+                opened={mobileOpen}
+                onClick={toggle}
+                hiddenFrom="sm"
+                size="sm"
+                p={0}
+                style={{ display: 'grid', placeItems: 'center', flexShrink: 0 }}
+                w={44}
+                h={44}
+                aria-label="Izbornik"
+                aria-expanded={mobileOpen}
+                aria-controls="app-navigation"
+              />
+            )}
             <Anchor
               component={Link}
               to="/"
@@ -164,19 +182,27 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
               c="blue.9"
               fw={700}
               fz="xl"
+              aria-label="ChartIt – početna stranica"
+              className={styles.brandLink}
               onClick={close}
             >
-              <Group gap="xs" wrap="nowrap" mih={44}>
-                <ThemeIcon size={34} radius="sm">
+              <Group gap="xs" wrap="nowrap" mih={44} className={styles.brandContent}>
+                <ThemeIcon size={34} radius="sm" style={{ flexShrink: 0 }}>
                   <IconSailboat size={24} stroke={1.7} aria-hidden />
                 </ThemeIcon>
-                ChartIt
+                <span className={styles.brandText}>ChartIt</span>
               </Group>
             </Anchor>
           </Group>
 
           {desktop && (
-            <Group component="nav" aria-label="Glavna navigacija" gap={4} wrap="nowrap">
+            <Group
+              component="nav"
+              aria-label="Glavna navigacija"
+              gap={4}
+              wrap="nowrap"
+              className={styles.desktopNav}
+            >
               {headerLinks.map((link) => {
                 const current = currentLink(location.pathname, link.to)
                 return (
@@ -186,6 +212,7 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
                     to={link.to}
                     aria-current={current}
                     variant={current ? 'light' : 'subtle'}
+                    className={styles.headerLink}
                   >
                     {link.label}
                   </Button>
@@ -194,7 +221,9 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
             </Group>
           )}
 
-          <AccountMenu onOpen={close} />
+          <div className={styles.accountSlot}>
+            <AccountMenu onOpen={close} />
+          </div>
         </Group>
       </AppShell.Header>
 
@@ -205,11 +234,31 @@ function AppLayout({ sidebar = [] }: { sidebar?: NavItem[] }) {
         inert={desktop ? sideLinks.length === 0 : !mobileOpen}
         style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
-        <div>
-          {mobileOpen && renderNavLinks(headerLinks)}
-          {mobileOpen && sideLinks.length > 0 && <Divider my="sm" />}
-          {(desktop || mobileOpen) && renderNavLinks(sideLinks)}
-        </div>
+        <Stack gap={2}>
+          {showCompanyContext && user?.company_name && (
+            <div className={styles.companyContext}>
+              <Text size="xs" c="dimmed" fw={600}>
+                {ROLE_LABELS[user.role]}
+              </Text>
+              <Text size="sm" fw={700} c="blue.9" style={{ overflowWrap: 'anywhere' }}>
+                {user.company_name}
+              </Text>
+            </div>
+          )}
+          {mobileOpen && renderNavLinks(mobileTopLinks)}
+          {mobileOpen && sideLinks.length > 0 && (
+            <>
+              <Divider my="xs" />
+              {activeSection && (
+                <Text size="xs" tt="uppercase" fw={700} c="dimmed" px="xs" py={4}>
+                  {activeSection.label}
+                </Text>
+              )}
+            </>
+          )}
+          {(desktop || mobileOpen) &&
+            renderNavLinks(sideLinks, mobileOpen && Boolean(activeSection))}
+        </Stack>
       </AppShell.Navbar>
 
       <AppShell.Main ref={main} tabIndex={-1} inert={mobileOpen}>

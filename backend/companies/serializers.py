@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 
 from django.db import IntegrityError, transaction
@@ -7,6 +8,7 @@ from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
 from accounts.models import User
+from config.api import DomainError
 from reservations.models import Reservation
 
 from .models import Company
@@ -43,10 +45,46 @@ CONTACT_ERRORS = {
 }
 
 
-class CompanyProfileSerializer(serializers.ModelSerializer):
+class CompanyEditSerializer(serializers.ModelSerializer):
+    original = serializers.DictField(
+        child=serializers.CharField(trim_whitespace=False, allow_blank=True),
+        write_only=True,
+        required=False,
+    )
+
+    def validate_phone(self, value):
+        if not re.fullmatch(r'\+?[0-9 ()./-]+', value) or len(re.findall('[0-9]', value)) < 3:
+            raise serializers.ValidationError('Unesite telefonski broj, npr. +385 52 123 456.')
+        return value
+
+    def create(self, validated_data):
+        validated_data.pop('original', None)
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        current = Company.objects.select_for_update().get(pk=instance.pk)
+        original = validated_data.pop('original', None)
+        if original is not None:
+            conflicts = {
+                field: getattr(current, field)
+                for field in validated_data
+                if original.get(field) != getattr(current, field)
+            }
+            if conflicts:
+                raise DomainError(
+                    'Podaci su u međuvremenu izmijenjeni.', 'company_changed', current=conflicts
+                )
+        for field, value in validated_data.items():
+            setattr(current, field, value)
+        current.save(update_fields=list(validated_data))
+        return current
+
+
+class CompanyProfileSerializer(CompanyEditSerializer):
     class Meta:
         model = Company
-        fields = ['id', 'name', 'oib', 'address', 'email', 'phone']
+        fields = ['id', 'name', 'oib', 'address', 'email', 'phone', 'original']
         read_only_fields = ['id', 'name', 'oib']
         extra_kwargs = {
             'address': {'error_messages': CONTACT_ERRORS},
@@ -87,14 +125,6 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
 
         return attrs
 
-    def update(self, instance, validated_data):
-        # A partial update must not overwrite concurrent changes by an administrator.
-        if validated_data:
-            for field, value in validated_data.items():
-                setattr(instance, field, value)
-            instance.save(update_fields=list(validated_data.keys()))
-        return instance
-
 
 class CompanyOwnerSerializer(serializers.ModelSerializer):
     class Meta:
@@ -102,7 +132,7 @@ class CompanyOwnerSerializer(serializers.ModelSerializer):
         fields = ['id', 'first_name', 'last_name', 'email']
 
 
-class PlatformCompanySerializer(serializers.ModelSerializer):
+class PlatformCompanySerializer(CompanyEditSerializer):
     # Declared so the duplicate message is ours; the model's OIB validators stay.
     oib = serializers.CharField(
         validators=[
@@ -114,7 +144,17 @@ class PlatformCompanySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Company
-        fields = ['id', 'name', 'oib', 'address', 'email', 'phone', 'is_active', 'owner']
+        fields = [
+            'id',
+            'name',
+            'oib',
+            'address',
+            'email',
+            'phone',
+            'is_active',
+            'owner',
+            'original',
+        ]
         read_only_fields = ['is_active']
 
     @extend_schema_field(CompanyOwnerSerializer(allow_null=True))
@@ -134,14 +174,9 @@ class PlatformCompanySerializer(serializers.ModelSerializer):
         )
 
     def update(self, instance, validated_data):
-        def save():
-            for field, value in validated_data.items():
-                setattr(instance, field, value)
-            # Only the sent fields, so an edit can't undo a concurrent deactivation.
-            instance.save(update_fields=list(validated_data))
-            return instance
-
-        return self._save_unique_oib(save)
+        return self._save_unique_oib(
+            lambda: super(PlatformCompanySerializer, self).update(instance, validated_data)
+        )
 
     def _save_unique_oib(self, save):
         # Another request may have saved the same OIB after validation: 400, not 500.
@@ -153,10 +188,20 @@ class PlatformCompanySerializer(serializers.ModelSerializer):
 
 
 class PlatformCompanyDetailSerializer(PlatformCompanySerializer):
+    pending_requests_count = serializers.SerializerMethodField()
     future_confirmed_count = serializers.SerializerMethodField()
 
     class Meta(PlatformCompanySerializer.Meta):
-        fields = [*PlatformCompanySerializer.Meta.fields, 'future_confirmed_count']
+        fields = [
+            *PlatformCompanySerializer.Meta.fields,
+            'future_confirmed_count',
+            'pending_requests_count',
+        ]
+
+    def get_pending_requests_count(self, company) -> int:
+        return Reservation.objects.filter(
+            vessel__company=company, status=Reservation.Status.REQUESTED
+        ).count()
 
     def get_future_confirmed_count(self, company) -> int:
         return Reservation.objects.filter(
@@ -176,3 +221,8 @@ class CompanyDeactivationSerializer(PlatformCompanySerializer):
 class AssignOwnerSerializer(serializers.Serializer):
     email = serializers.EmailField()
     replace = serializers.BooleanField(default=False)
+    expected_owner_id = serializers.IntegerField(min_value=1, required=False)
+
+
+class DeactivationInputSerializer(serializers.Serializer):
+    expected_pending_count = serializers.IntegerField(min_value=0, required=False)

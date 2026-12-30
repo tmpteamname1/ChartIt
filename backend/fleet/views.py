@@ -1,11 +1,17 @@
+from datetime import date
+
 from django.db import transaction
 from django.db.models import Count, Max, ProtectedError
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.filters import SearchFilter
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -16,7 +22,7 @@ from companies.mixins import CompanyScopedMixin
 from config.api import DomainError
 
 from . import services
-from .filters import StableOrderingFilter, VesselFilter
+from .filters import DiacriticInsensitiveSearchFilter, StableOrderingFilter, VesselFilter
 from .models import Category, Photo, Port, Service, Vessel
 from .serializers import (
     MAX_PHOTOS,
@@ -165,7 +171,7 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     search_fields = ['name']
     ordering_fields = ['daily_price', 'length_m', 'name']
     ordering = ['name', 'id']  # id kao drugi ključ da straničenje bude stabilno
-    filter_backends = [DjangoFilterBackend, SearchFilter, StableOrderingFilter]
+    filter_backends = [DjangoFilterBackend, DiacriticInsensitiveSearchFilter, StableOrderingFilter]
 
     def get_queryset(self):
         if self.action in ('services', 'busy_periods'):
@@ -193,13 +199,24 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         summary='Zauzeta razdoblja plovila',
         description=(
             'Javni popis razdoblja u kojima je plovilo zauzeto (zahtjevi, potvrđene rezervacije '
-            'i nedostupnost), od danas do godinu dana unaprijed, poredan po početku i bez '
-            'straničenja. `end_date` je prvi dan ponovne dostupnosti. Razdoblje koje je u tijeku '
-            'zadržava stvarni početak, koji može biti u prošlosti. Susjedna se razdoblja ne '
-            'spajaju. Ne sadrži status, korisnika ni razlog nedostupnosti. '
-            'Neaktivno plovilo ili plovilo neaktivne tvrtke vraća 404.'
+            'i nedostupnost), od danas do godinu dana unaprijed (ili do zadanog `until`, najviše '
+            '5 godina unaprijed), poredan po početku i bez straničenja. `end_date` je prvi dan '
+            'ponovne dostupnosti. Razdoblje koje je u tijeku zadržava stvarni početak, koji može '
+            'biti u prošlosti. Susjedna se razdoblja ne spajaju. Ne sadrži status, korisnika ni '
+            'razlog nedostupnosti. Neaktivno plovilo ili plovilo neaktivne tvrtke vraća 404.'
         ),
-        responses={200: BusyPeriodSerializer(many=True)},
+        parameters=[
+            OpenApiParameter(
+                name='until',
+                type=str,
+                required=False,
+                description='Produljuje zadani raspon od 365 dana do najviše 1825 dana (GGGG-MM-DD).',
+            )
+        ],
+        responses={
+            200: BusyPeriodSerializer(many=True),
+            400: OpenApiResponse(description='Neispravan datum.'),
+        },
     )
     @action(
         detail=True,
@@ -210,7 +227,18 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     )
     def busy_periods(self, request, pk=None):
         vessel = self.get_object()
-        periods = services.busy_periods(vessel.pk)
+        until = None
+        raw_until = request.query_params.get('until')
+        if raw_until is not None:
+            try:
+                until = date.fromisoformat(raw_until)
+                if until.isoformat() != raw_until:
+                    raise ValueError
+            except ValueError as exc:
+                raise exceptions.ValidationError(
+                    {'until': ['Neispravan format datuma. Očekuje se GGGG-MM-DD.']}
+                ) from exc
+        periods = services.busy_periods(vessel.pk, until=until)
         return Response(self.get_serializer(periods, many=True).data)
 
     @extend_schema(

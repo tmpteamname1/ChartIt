@@ -345,9 +345,20 @@ function RequestsPageContent({ userId }: { userId: number }) {
       setSuccess(null)
     }
     setDialog(null)
-    clearReason(dialog.id)
     setReasonError(null)
   }
+  // The list can shift between pages while a reason is being written.
+  const lostAccess =
+    isForbidden || (missing.error instanceof ApiError && missing.error.status === 403)
+  if (lostAccess && Object.keys(reasons).length) setReasons({})
+  if (
+    missingId !== null &&
+    reasons[missingId] !== undefined &&
+    !lostAccess &&
+    ((missing.isSuccess && missing.data.status !== 'REQUESTED') ||
+      (missing.error instanceof ApiError && missing.error.status === 404))
+  )
+    clearReason(missingId)
   if (isForbidden && missingId !== null) setMissingId(null)
   if (requestsQuery.data === null && success) setSuccess(null)
 

@@ -309,3 +309,33 @@ test('at 320 px only the table frames scroll horizontally', async (t) => {
   await selectJuneDay(page, 'Od', 15)
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })
+
+test('A stale report cannot download another company’s CSV', async (t) => {
+  const exports = []
+  const page = await setup(t, {
+    ...session(),
+    '/api/auth/me/': (send) =>
+      send({
+        id: 1,
+        company_id: 5,
+        role: 'VLASNIK',
+        first_name: 'Ana',
+        last_name: 'Anić',
+        email: 'ana@example.com',
+      }),
+    [exportApi]: (send, _, route) => {
+      exports.push(route.request().headers()['x-chartit-context'])
+      return send(
+        { code: 'session_changed', detail: 'Prijava je promijenjena.', errors: null },
+        409,
+      )
+    },
+  })
+  const downloads = []
+  page.on('download', (d) => downloads.push(d))
+  await page.goto(path)
+  await button(page, /Izvezi CSV/).click()
+  await page.getByText('Prijavljeni račun ili ovlasti su se promijenili.').waitFor()
+  assert.deepEqual(exports, ['1:VLASNIK:5'])
+  assert.deepEqual(downloads, [])
+})

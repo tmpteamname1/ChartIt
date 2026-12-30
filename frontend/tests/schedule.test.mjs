@@ -238,10 +238,7 @@ test('a schedule failure has a retry action', async (t) => {
   const { page } = app
   await page.goto(`${schedulePath}?from=2027-05-31`)
 
-  await page
-    .getByRole('alert')
-    .getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.')
-    .waitFor()
+  await page.getByRole('alert').getByText('Raspored se nije učitao.').waitFor()
   app.setScheduleStatus(200)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await page.getByRole('heading', { name: 'Subota, 5. lipnja' }).waitFor()
@@ -403,7 +400,7 @@ test('access denied on the schedule also removes the opened reservation details'
   await page.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
   app.setDetailStatus(500)
   await page.goBack()
-  await page.getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.').waitFor()
+  await page.getByText('Podatke nije moguće učitati.').waitFor()
   assert.equal(await page.getByText('ana@example.com').count(), 0)
   assert.equal(await page.getByText('Ana Kovač').count(), 0)
 })
@@ -418,7 +415,7 @@ test('access denied on reservation details also removes the loaded schedule', as
   await page.getByText('Traženi podaci nisu dostupni.').waitFor()
   app.setScheduleStatus(500)
   await page.getByRole('link', { name: 'Povratak na raspored' }).click()
-  await page.getByText('Podatke nije moguće učitati. Pokušajte ponovno kasnije.').waitFor()
+  await page.getByText('Raspored se nije učitao.').waitFor()
   assert.equal(await page.getByText('Ana Kovač').count(), 0)
   assert.equal(await page.getByText('Adria 38').count(), 0)
 })

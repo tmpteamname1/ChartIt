@@ -1,3 +1,4 @@
+import { phoneHref } from '../../utils/phone'
 import {
   Alert,
   Anchor,
@@ -135,7 +136,7 @@ function CompanyContact({ company }: { company: MyReservation['company'] }) {
         <IconMail size={18} aria-hidden />
         {company.email}
       </Anchor>
-      <Anchor className={styles.contact} href={`tel:${company.phone}`}>
+      <Anchor className={styles.contact} href={phoneHref(company.phone)}>
         <IconPhone size={18} aria-hidden />
         {company.phone}
       </Anchor>

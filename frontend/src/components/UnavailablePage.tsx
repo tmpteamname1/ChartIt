@@ -3,10 +3,10 @@ import { IconArrowLeft, IconInfoCircle } from '@tabler/icons-react'
 import { Link } from 'react-router'
 
 const destinations = {
-  search: ['/', 'Na pretragu'],
-  fleet: ['/tvrtka/flota', 'Na flotu'],
-  requests: ['/tvrtka/zahtjevi', 'Na zahtjeve'],
-  reservations: ['/tvrtka/rezervacije', 'Na rezervacije tvrtke'],
+  search: ['/', 'Natrag na pretragu'],
+  fleet: ['/tvrtka/flota', 'Natrag na flotu'],
+  requests: ['/tvrtka/zahtjevi', 'Natrag na zahtjeve'],
+  reservations: ['/tvrtka/rezervacije', 'Natrag na rezervacije tvrtke'],
 }
 
 // Keep the existing route and role guard until the corresponding screen is ready.

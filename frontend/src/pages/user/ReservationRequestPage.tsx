@@ -45,7 +45,7 @@ import { ServiceChoices } from '../../components/ServiceChoices'
 import { RentalPeriodPicker } from '../../components/RentalPeriodPicker'
 import { formatCapacity, formatDateRange, formatPrice } from '../../utils/format'
 import { servicePricesMatch } from '../../utils/quote'
-import { conflict, todayInZagreb } from '../../utils/rentalPeriod'
+import { conflict, extendedLimit, lastReturn, todayInZagreb } from '../../utils/rentalPeriod'
 import {
   clearReservationDraft,
   requestDraftKey,
@@ -152,22 +152,38 @@ function UnknownOutcomeAlert() {
   )
 }
 
-function useSubmitReservation(id: number, draftKey: string) {
+function useSubmitReservation(
+  id: number,
+  draftKey: string,
+  userId: number,
+  sourceEntries?: string[],
+) {
   const client = useQueryClient()
+  // Browser Back can reopen any earlier entry in this chain. Leave independent drafts alone.
+  function updateSources(submitted: { start_date: string; end_date: string }, uncertain: boolean) {
+    for (const source of sourceEntries ?? []) {
+      const key = requestDraftKey(userId, id, source)
+      const original = loadRequestDraft(key, submitted.start_date)
+      if (original?.start_date === submitted.start_date && original.end_date === submitted.end_date)
+        storeRequestDraft(key, uncertain ? { ...original, uncertain: true } : null)
+    }
+  }
   return useMutation({
     mutationFn: createReservationRequest,
     retry: false,
     // An offline submission must fail visibly, never resume silently on reconnect.
     networkMode: 'always',
-    onSuccess: () => {
+    onSuccess: (_, submitted) => {
       storeRequestDraft(draftKey, null)
+      updateSources(submitted, false)
       invalidateBooking(client, id)
     },
-    onError: (error) => {
+    onError: (error, submitted) => {
       if (error instanceof ApiError && (error.status === 403 || error.code === 'account_changed')) {
         void client.invalidateQueries({ queryKey: authKeys.me() })
       } else if (isUnknownOutcome(error)) {
         // The server may have saved the request before the response was lost.
+        updateSources(submitted, true)
         invalidateBooking(client, id)
       } else if (offerConflict(error) || (error instanceof ApiError && error.errors?.services)) {
         void client.invalidateQueries({ queryKey: catalogKeys.vessel(id) })
@@ -239,7 +255,10 @@ function ReservationForm({
     return {
       ...selection,
       people: samePeriod ? saved.people : '',
-      uncertain: false,
+      sourceEntries: samePeriod
+        ? [...(saved.sourceEntries ?? []), state.resumeEntry as string]
+        : [],
+      uncertain: !!(samePeriod && saved.uncertain),
       offer,
       reviewRequired: !offer || !!(samePeriod && saved.reviewRequired),
     }
@@ -264,9 +283,13 @@ function ReservationForm({
     }
   }, [id, key, entry])
 
+  // Keep the incoming date range editable even while replacing the pickup date.
+  const busyUntil = extendedLimit(today, draft ?? { start_date: '', end_date: '' })
+  const untilParam = busyUntil > lastReturn(today) ? busyUntil : undefined
+
   const busy = useQuery({
-    queryKey: reservationKeys.busyPeriods(id),
-    queryFn: ({ signal }) => getBusyPeriods(id, signal),
+    queryKey: reservationKeys.busyPeriods(id, untilParam),
+    queryFn: ({ signal }) => getBusyPeriods(id, signal, untilParam),
     retry: false,
   })
   const services = useQuery({
@@ -290,7 +313,8 @@ function ReservationForm({
   })
 
   const checkingSession = useIsFetching({ queryKey: authKeys.me() }) > 0
-  const submit = useSubmitReservation(id, draftKey)
+  const sourceEntries = draft?.sourceEntries
+  const submit = useSubmitReservation(id, draftKey, userId, sourceEntries)
   const stalePrices =
     canQuote && quote.isSuccess && quote.data.available && !servicePricesMatch(quote.data, selected)
   const refreshServices = services.refetch
@@ -314,12 +338,14 @@ function ReservationForm({
         ...period,
         services: ids,
         people,
+        sourceEntries,
         uncertain: uncertain || submit.isPending,
         offer: baseline,
         reviewRequired,
       })
   }, [
     draftKey,
+    sourceEntries,
     period,
     ids,
     people,
@@ -483,6 +509,7 @@ function ReservationForm({
                       today={today}
                       busy={busy.data}
                       value={period}
+                      maxDate={busyUntil}
                       startError={fields?.start_date?.join(' ')}
                       endError={fields?.end_date?.join(' ')}
                       onChange={(next) => {

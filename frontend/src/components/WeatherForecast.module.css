@@ -2,6 +2,7 @@
   container-type: inline-size;
 }
 .days {
+  position: relative;
   display: flex;
   gap: var(--mantine-spacing-xs);
   overflow-x: auto;
@@ -13,13 +14,18 @@
 
 .day {
   position: relative;
-  flex: 1 0 max(8rem, calc((100% - var(--mantine-spacing-xs)) / 2));
+  flex: 1 0 max(8.5rem, calc((100% - var(--mantine-spacing-xs)) / 2));
   display: flex;
   flex-direction: column;
   align-items: center;
   overflow-wrap: break-word;
   text-align: center;
   scroll-snap-align: start;
+}
+
+.metricLabel {
+  line-height: 1.2;
+  margin-top: 2px;
 }
 
 .measurement {
@@ -33,13 +39,19 @@
 }
 .wind {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px 4px;
   min-height: 36px;
   width: 100%;
   margin-top: var(--mantine-spacing-xs);
+  padding-top: 4px;
   border-top: 1px solid var(--mantine-color-gray-3);
+}
+.windLabel {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
 }
 .wind svg {
   color: var(--mantine-color-blue-7);
