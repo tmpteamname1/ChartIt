@@ -44,17 +44,50 @@ test('fleet cards and table show the same statuses and fit long names across bot
   const page = await setup(t, { ...owner, [api]: (send) => send(list(results)) })
   await page.goto(fleet)
   await page.getByRole('heading', { name: 'Plovila vaše tvrtke (2)' }).waitFor()
-  for (const width of [320, 375, 767, 768, 820, 991, 992, 1280]) {
+  for (const width of [320, 375, 767, 768, 820, 991, 992, 1024, 1199, 1200, 1280]) {
     await page.setViewportSize({ width, height: 640 })
     const table = page.getByRole('table')
     const cards = page.getByRole('article')
     const rows = width < 992 ? cards : table.getByRole('rowgroup').last().getByRole('row')
     await rows.nth(1).waitFor()
     assert.equal(await (width < 992 ? table : cards).count(), 0)
-    await rows.first().getByText('Aktivno', { exact: true }).waitFor()
-    await rows.last().getByText('Neaktivno', { exact: true }).waitFor()
+    await rows.first().getByText('U ponudi', { exact: true }).waitFor()
+    await rows.last().getByText('Izvan ponude', { exact: true }).waitFor()
+    for (const row of [rows.first(), rows.last()]) {
+      const labels = row.locator('.mantine-Button-label')
+      assert(
+        await labels.evaluateAll((items) =>
+          items.every((label) => label.scrollWidth <= label.clientWidth),
+        ),
+        `Gumbi flote na ${width}px`,
+      )
+    }
     await rows.first().getByText('99.999.999,99 €').waitFor()
-    assert(await rows.first().evaluate((el) => el.getBoundingClientRect().right <= innerWidth))
+    assert(
+      await rows.first().evaluate((el) => el.getBoundingClientRect().right <= innerWidth),
+      `${width}px`,
+    )
+    if (width >= 992) {
+      // Font metrics vary across platforms. Check the card itself, since it can clip the table.
+      for (const spacing of [0, 1, 2]) {
+        const sizes = await table.evaluate((el, px) => {
+          el.style.letterSpacing = px + 'px'
+          const sizes = [el.offsetWidth, el.parentElement.clientWidth]
+          const clipped = [...el.querySelectorAll('.mantine-Badge-label')].some(
+            (label) =>
+              label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight,
+          )
+          el.style.letterSpacing = ''
+          if (clipped)
+            throw new Error(`Status flote nije vidljiv na ${innerWidth}px uz razmak ${px}px`)
+          return sizes
+        }, spacing)
+        assert(
+          sizes[0] <= sizes[1],
+          `Tablica na ${width}px, razmak ${spacing}px: ${sizes.join(' > ')}`,
+        )
+      }
+    }
     await noOverflow(page)
   }
 })
@@ -522,6 +555,7 @@ test('editing a vessel prefills fields, sends only changed fields and shows upda
   assert.match(await notice.innerText(), /Adria 1/)
   assert.deepEqual(patches, [
     {
+      expected: { model_name: 'Cruiser 37', home_port: 7, berths: 6, daily_price: '190.00' },
       model_name: 'Cruiser 40',
       home_port: 8,
       berths: null,
@@ -649,14 +683,14 @@ test('deactivation confirms with focus on Odustani and activation runs without c
   await deactivatedNotice.and(page.locator(':focus')).waitFor()
   assert.deepEqual(patches, [{ is_active: false }])
   const card = page.getByRole('article', { name: 'Adria 38' })
-  await card.getByText('Neaktivno', { exact: true }).waitFor()
+  await card.getByText('Izvan ponude', { exact: true }).waitFor()
 
   await card.getByRole('button', { name: 'Aktiviraj', exact: true }).click()
   assert.equal(await page.getByRole('dialog').count(), 0)
   const activatedNotice = page.getByRole('status').filter({ hasText: 'Plovilo je aktivirano.' })
   await activatedNotice.and(page.locator(':focus')).waitFor()
   assert.deepEqual(patches, [{ is_active: false }, { is_active: true }])
-  await card.getByText('Aktivno', { exact: true }).waitFor()
+  await card.getByText('U ponudi', { exact: true }).waitFor()
 })
 
 test('cached edit revisit shows load error instead of stale data and resets title on 404', async (t) => {
@@ -762,7 +796,7 @@ test('reconciles uncertain PATCH fields against fresh GET before retrying edit',
   await uncertainAlert.and(page.locator(':focus')).waitFor()
   assert.equal(new URL(page.url()).pathname, '/tvrtka/flota/1')
   assert.equal(await field(page, 'daily_price').inputValue(), '215,50')
-  assert.deepEqual(patches, [{ daily_price: '215.50' }])
+  assert.deepEqual(patches, [{ daily_price: '215.50', expected: { daily_price: '190.00' } }])
 
   // Revert price to original value and change name.
   await field(page, 'daily_price').fill('190,00')
@@ -787,7 +821,14 @@ test('reconciles uncertain PATCH fields against fresh GET before retrying edit',
   await page.waitForURL(fleet)
   const notice = page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' })
   await notice.and(page.locator(':focus')).waitFor()
-  assert.deepEqual(patches, [{ daily_price: '215.50' }, { name: 'Adria 2', daily_price: '190.00' }])
+  assert.deepEqual(patches, [
+    { daily_price: '215.50', expected: { daily_price: '190.00' } },
+    {
+      name: 'Adria 2',
+      daily_price: '190.00',
+      expected: { name: 'Adria 1', daily_price: '215.50' },
+    },
+  ])
   const row = page.getByRole('table').getByRole('rowgroup').last().getByRole('row').first()
   await row.getByText('Adria 2').waitFor()
   await row.getByText('190,00 €').waitFor()
@@ -820,7 +861,14 @@ test('after a lost PATCH response, retry reverts only the field changed back by 
   await field(page, 'name').fill('Adria 1')
   await button(page, 'Spremi promjene').click()
   await page.waitForURL(fleet)
-  assert.deepEqual(patches, [{ name: 'Adria 2', daily_price: '215.50' }, { name: 'Adria 1' }])
+  assert.deepEqual(patches, [
+    {
+      name: 'Adria 2',
+      daily_price: '215.50',
+      expected: { name: 'Adria 1', daily_price: '190.00' },
+    },
+    { name: 'Adria 1', expected: { name: 'Adria 2' } },
+  ])
 })
 
 const photoFile = (name) => ({
@@ -980,7 +1028,7 @@ test('vessel photos upload in selected order after creation, continue past failu
   await page.goto(form)
   await fillForm(page)
   await page.locator('input[type=file]').setInputFiles(['a.png', 'b.png', 'c.png'].map(photoFile))
-  await button(page, 'Pomakni desno – fotografija 1').press('Enter')
+  await button(page, 'Dolje – fotografija 1').press('Enter')
   await page.getByText('1. b.png').waitFor()
   assert.equal(uploads.length, 0)
   await save(page).click()
@@ -1199,7 +1247,7 @@ test('a late reorder cannot change which photo the owner confirms removing', asy
   await button(page, 'Ukloni fotografiju 1').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText(/Fotografija broj 1/).waitFor()
-  const target = await dialog.locator('img').getAttribute('src')
+  const target = await dialog.locator('img').first().getAttribute('src')
   finish()
   await dialog.getByText(/Fotografija broj 2/).waitFor()
   assert.equal(await dialog.locator('img').getAttribute('src'), target)
@@ -1246,4 +1294,204 @@ test('late third photo after creation refreshes an already open edit form', asyn
   assert.equal(await images.nth(1).getAttribute('src'), first)
   assert.equal(await field(page, 'name').inputValue(), 'Nespremljeni naziv')
   assert.equal(creates, 1)
+})
+
+test('owner can keep a draft, compare conflicting prices and explicitly save against the latest value', async (t) => {
+  const current = companyVessel(26)
+  const sent = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    [api + '26/']: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      const body = route.request().postDataJSON()
+      sent.push(body)
+      if (sent.length === 1)
+        return send(
+          { code: 'vessel_changed', detail: 'Promjena', current: { daily_price: '210.00' } },
+          409,
+        )
+      return send({ ...current, daily_price: body.daily_price })
+    },
+  })
+  await page.goto(fleet + '/26')
+  await field(page, 'daily_price').fill('220,00')
+  await button(page, 'Odustani').click()
+  await button(page, 'Ostani').and(page.locator(':focus')).press('Enter')
+  assert.equal(await field(page, 'daily_price').inputValue(), '220,00')
+  await button(page, 'Spremi promjene').click()
+  await page.getByText('Spremljeno: 210,00 €').waitFor()
+  assert.equal(sent.length, 1)
+  await button(page, 'Spremi moje vrijednosti').click()
+  await page.waitForURL(fleet)
+  assert.deepEqual(
+    sent.map((v) => v.expected.daily_price),
+    ['190.00', '210.00'],
+  )
+})
+
+test('name validation focuses the first field, retaining all 256 characters and local photos', async (t) => {
+  const page = await setup(t, owner)
+  await page.goto(form)
+  await page.locator('input[type=file]').setInputFiles(photoFile('pramac.png'))
+  await page.getByText('Naslovna', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /Pomakni/ }).count(), 0)
+  await field(page, 'name').fill('Š'.repeat(256))
+  await save(page).click()
+  await field(page, 'name').and(page.locator(':focus')).waitFor()
+  assert.equal((await field(page, 'name').inputValue()).length, 256)
+  const error = page.getByText('Unesite najviše 255 znakova.')
+  assert.equal(
+    await error.getAttribute('id'),
+    await field(page, 'name').getAttribute('aria-describedby'),
+  )
+  await page.getByText('Fotografije (1/10)').waitFor()
+})
+
+test('lost order and delete responses refresh the gallery before allowing new actions', async (t) => {
+  const vessel = companyVessel(33)
+  const page = await setupPhotos(t, vessel, 2)
+  await page.goto(fleet + '/33')
+  await field(page, 'name').fill('Sačuvaj naziv')
+  const [first, second] = vessel.photos
+  await page.route('**/vessels/33/photos/order/', (route) => {
+    vessel.photos = [second, first]
+    return route.abort('connectionreset')
+  })
+  await button(page, 'Pomakni desno – fotografija 1').click()
+  await page
+    .locator('form img')
+    .first()
+    .and(page.locator(`[src="${second.image}"]`))
+    .waitFor()
+  await page.route('**/vessels/33/photos/' + second.id + '/', (route) => {
+    vessel.photos = [first]
+    return route.abort('connectionreset')
+  })
+  await button(page, 'Ukloni fotografiju 1').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(/Nova naslovna/).waitFor()
+  await button(dialog, 'Ukloni').click()
+  await page.getByText('Fotografije (1/10)').waitFor()
+  assert.equal(await page.locator('form img').first().getAttribute('src'), first.image)
+  assert.equal(await field(page, 'name').inputValue(), 'Sačuvaj naziv')
+})
+
+test('repeated photo deletion shows the refreshed gallery and a Croatian message', async (t) => {
+  const vessel = companyVessel(53)
+  const page = await setupPhotos(t, vessel, 1)
+  await page.goto(fleet + '/53')
+  await button(page, 'Ukloni fotografiju 1').click()
+  const modal = page.getByRole('dialog')
+  await modal.getByText('Neće ostati nijedna fotografija.').waitFor()
+  await page.route('**/vessels/53/photos/501/', (route) => {
+    vessel.photos = []
+    return route.fulfill({
+      status: 404,
+      json: { code: 'not_found', detail: 'No Photo matches the given query.' },
+    })
+  })
+  await button(modal, 'Ukloni').click()
+  await page.getByText('Fotografija više nije u galeriji. Popis je osvježen.').waitFor()
+  await page.getByText('Fotografije (0/10)').waitFor()
+  assert.equal(await page.getByText(/No Photo/).count(), 0)
+})
+
+test('a lost upload and failed gallery refresh block new changes until the gallery is verified', async (t) => {
+  const vessel = companyVessel(54)
+  const page = await setupPhotos(t, vessel, 1)
+  await page.goto(fleet + '/54')
+  await field(page, 'name').fill('Nacrt prije prekida')
+  const uploaded = { id: 900, image: '/media/900.png', thumbnail: null, sort_order: 1 }
+  await page.route('**/vessels/54/photos/', (route) => {
+    vessel.photos.push(uploaded)
+    return route.abort('connectionreset')
+  })
+  await page.route(
+    '**/vessels/54/',
+    (route) => route.fulfill({ status: 429, json: { code: 'busy', detail: 'Pokušajte poslije' } }),
+    { times: 1 },
+  )
+  await page.locator('input[type=file]').setInputFiles(photoFile('krma.png'))
+  const check = button(page, 'Osvježi galeriju')
+  await check.waitFor()
+  assert(await button(page, 'Ukloni fotografiju 1').isDisabled())
+  assert(await button(page, 'Prenesi fotografije').isDisabled())
+  await check.click()
+  await page.getByText('Galerija je osvježena.').waitFor()
+  await page.getByText('Fotografije (2/10)').waitFor()
+  assert(await button(page, 'Ukloni fotografiju 2').isEnabled())
+  assert.equal(await field(page, 'name').inputValue(), 'Nacrt prije prekida')
+})
+
+test('a new home port created since opening the form is usable when accepting a conflict', async (t) => {
+  const original = companyVessel(55)
+  const sent = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([original])),
+    [api + '55/']: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(original)
+      sent.push(route.request().postDataJSON())
+      if (sent.length === 1)
+        return send(
+          {
+            code: 'vessel_changed',
+            detail: 'Promjena',
+            current: { home_port: 99 },
+            current_labels: { home_port: 'Luka Krk' },
+          },
+          409,
+        )
+      return send({ ...original, name: 'Novo ime', home_port: { id: 99, name: 'Luka Krk' } })
+    },
+  })
+  await page.goto(fleet + '/55')
+  await field(page, 'home_port').selectOption('8')
+  await field(page, 'name').fill('Novo ime')
+  await button(page, 'Spremi promjene').click()
+  await button(page, 'Preuzmi spremljeno').click()
+  assert.equal(await field(page, 'home_port').inputValue(), '99')
+  assert.equal(await field(page, 'home_port').locator('option:checked').innerText(), 'Luka Krk')
+  await button(page, 'Spremi promjene').click()
+  await page.waitForURL(fleet)
+  assert.deepEqual(sent[1], { name: 'Novo ime', expected: { name: 'Adria 55' } })
+})
+
+test('a reverted price still conflicts after a lost response and another edit', async (t) => {
+  const current = companyVessel(1)
+  const patches = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    [api + '1/']: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      const body = route.request().postDataJSON()
+      patches.push(body)
+      if (patches.length === 1) {
+        current.daily_price = '225.00'
+        return route.abort('connectionreset')
+      }
+      current.daily_price = body.daily_price
+      return send(current)
+    },
+  })
+  await page.goto(fleet + '/1')
+  await field(page, 'daily_price').fill('215,50')
+  await button(page, 'Spremi promjene').click()
+  await page.getByText(/Ne možemo potvrditi jesu li promjene/).waitFor()
+  await field(page, 'daily_price').fill('190,00')
+  for (let i = 0; i < 2; i++) {
+    await button(page, 'Spremi promjene').click()
+    await page.getByText('Spremljeno: 225,00 €').waitFor()
+    await page.getByText('Vaš unos: 190,00 €').waitFor()
+    assert.equal(patches.length, 1)
+    if (!i) {
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    }
+  }
+  await button(page, 'Spremi moje vrijednosti').click()
+  await page.waitForURL(fleet)
+  assert.deepEqual(patches[1], { daily_price: '190.00', expected: { daily_price: '225.00' } })
 })

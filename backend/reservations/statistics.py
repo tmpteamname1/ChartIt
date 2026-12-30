@@ -10,7 +10,7 @@ from .models import Reservation
 def company_statistics(company, start, end):
     """Razdoblje uključuje oba datuma (from i to), od 1 do 366 dana.
 
-    Broj rezervacija, prihod (zbroj spremljenih total_price u EUR kao tekst),
+    Broj rezervacija, ugovorena vrijednost (zbroj spremljenih total_price u EUR kao tekst),
     broj odabira po usluzi i broj rezervacija po kategoriji odnose se na potvrđene
     i završene najmove tvrtke s početkom u razdoblju, uključujući naknadno deaktivirana
     plovila. Istoimene usluge broje se odvojeno. Popisi su poredani silazno po broju.
@@ -78,6 +78,9 @@ def company_statistics(company, start, end):
     return {
         'from': start.isoformat(),
         'to': end.isoformat(),
+        'active_vessels': active,
+        'occupied_days': int(occupied),
+        'period_days': (end - start).days + 1,
         'occupancy_percent': int(percent.quantize(1, rounding=ROUND_HALF_UP)),
         'reservation_count': count,
         'revenue': format(revenue, '.2f'),
@@ -86,13 +89,18 @@ def company_statistics(company, start, end):
     }
 
 
-def write_statistics_csv(output, report):
+def _csv_name(name):
+    # Prevent names from being interpreted as formulas by a spreadsheet.
+    return "'" + name if name.lstrip().startswith(('=', '+', '-', '@')) else name
+
+
+def write_statistics_csv(output, report, company):
     output.write('\ufeff')
     writer = csv.writer(output, delimiter=';')
     writer.writerow(['Pokazatelj', 'Vrijednost'])
     writer.writerow(['Zauzetost plovila (%)', report['occupancy_percent']])
-    writer.writerow(['Broj rezervacija', report['reservation_count']])
-    writer.writerow(['Ostvareni prihod (EUR)', report['revenue'].replace('.', ',')])
+    writer.writerow(['Početci najma', report['reservation_count']])
+    writer.writerow(['Ugovorena vrijednost (EUR)', report['revenue'].replace('.', ',')])
     for key, header in [
         ('services', ['Usluga', 'Broj odabira']),
         ('categories', ['Kategorija', 'Broj rezervacija']),
@@ -100,8 +108,16 @@ def write_statistics_csv(output, report):
         writer.writerow([])
         writer.writerow(header)
         for row in report[key]:
-            name = row['name']
-            # Spriječi tumačenje naziva kao formule pri otvaranju u tabličnom kalkulatoru.
-            if name.lstrip().startswith(('=', '+', '-', '@')):
-                name = "'" + name
-            writer.writerow([name, row['count']])
+            writer.writerow([_csv_name(row['name']), row['count']])
+    writer.writerow([])
+    writer.writerow(['Tvrtka', _csv_name(company.name)])
+    writer.writerow(['ID tvrtke', company.pk])
+    writer.writerow(['Od', report['from']])
+    writer.writerow(['Do (uključivo)', report['to']])
+    writer.writerow(['Plovila u ponudi', report['active_vessels']])
+    writer.writerow(['Dani razdoblja', report['period_days']])
+    writer.writerow(['Zauzeti dani plovila', report['occupied_days']])
+    writer.writerow(['Ukupni dani plovila', report['active_vessels'] * report['period_days']])
+    writer.writerow(['Zauzetost', 'Uključuje i ranije započete najmove, bez dana povrata.'])
+    writer.writerow(['Ostali pokazatelji', 'Potvrđeni i završeni najmovi s početkom u razdoblju.'])
+    writer.writerow(['Usluge', 'Jedan najam može uključiti više usluga.'])

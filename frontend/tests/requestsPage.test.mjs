@@ -107,6 +107,10 @@ async function setup(t, options = {}) {
     const method = route.request().method()
     const body = method === 'POST' ? route.request().postDataJSON() : null
     calls.push({ method, path, search: url.search, body })
+    if (path === '/api/company/reservations/452/' && method === 'GET') {
+      if (options.linked) return options.linked(send)
+      return send(secondRequest)
+    }
     if (path === '/api/auth/me/') {
       return send({
         id: sessionUserId,
@@ -229,6 +233,130 @@ async function setup(t, options = {}) {
     },
   }
 }
+
+test('a late detail response cannot interrupt an employee already reviewing another request', async (t) => {
+  const held = Promise.withResolvers()
+  t.after(() => held.resolve())
+  const { page } = await setup(t, {
+    linked: async (send) => {
+      await held.promise
+      return send(secondRequest)
+    },
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page.getByRole('row', { name: /#451/ }).getByRole('button', { name: 'Pregled' }).click()
+  const original = page.getByRole('dialog', { name: 'Pregled zahtjeva #451' })
+  await original.waitFor()
+  held.resolve()
+  await page.getByText('Pregledaj zahtjev #452', { exact: true }).waitFor()
+  assert(await original.isVisible())
+})
+
+test('a denial for the directly linked request also hides the list of guests', async (t) => {
+  const held = Promise.withResolvers()
+  t.after(() => held.resolve())
+  const { page } = await setup(t, {
+    linked: async (send) => {
+      await held.promise
+      return send({ detail: 'Nemate pristup.', code: 'permission_denied' }, 403)
+    },
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+  held.resolve()
+  await page
+    .getByText(/Nemate pristup/)
+    .first()
+    .waitFor()
+  assert.equal(await page.getByText('Ana Horvat').count(), 0)
+})
+
+test('a stale list cannot reopen an already processed request by ID', async (t) => {
+  const { page } = await setup(t, {
+    firstRequests: [secondRequest],
+    linked: (send) => send({ ...secondRequest, status: 'CONFIRMED' }),
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page.getByText(/Zahtjev #452 više nije na čekanju/).waitFor()
+  await page.getByText('Učitavanje podataka…').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('row', { name: /#452/ }).count(), 0)
+})
+
+test('a late schedule response cannot reveal guests after a decision returns 403', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  const path = '**/api/company/schedule/**'
+  const release = Promise.withResolvers()
+  await page.route(path, async (route) => {
+    const date = new URL(route.request().url()).searchParams.get('from')
+    const reservation = {
+      ...firstRequest,
+      status: 'CONFIRMED',
+      start_date: date,
+      vessel: { ...firstRequest.vessel, home_port: firstRequest.pickup_port },
+    }
+    await release.promise
+    await route.fulfill({ json: [{ date, type: 'pickup', reservation }] })
+  })
+  await page.goto('/tvrtka/zahtjevi')
+  app.pauseNextAction()
+  app.failNextAction({ code: 'permission_denied', detail: 'Nemate pristup.' }, 403)
+  await page.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
+  await app.waitForAction()
+  const denied = page.getByRole('heading', { name: 'Nemate pristup' })
+  try {
+    const started = page.waitForRequest(path)
+    await page.getByRole('link', { name: 'Raspored' }).click()
+    await started
+    await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+    app.releaseAction()
+    await denied.waitFor()
+  } finally {
+    release.resolve()
+  }
+  await page.waitForLoadState('networkidle')
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
+  assert(await denied.isVisible())
+  assert.equal(await page.getByText('Ana Horvat').count(), 0)
+  assert.equal(await page.getByText('Jugo', { exact: true }).count(), 0)
+})
+
+test('a linked dialog lets the employee retry a failed refresh without losing the rejection draft', async (t) => {
+  let fail = false
+  const { page } = await setup(t, {
+    linked: (send) => (fail ? send({ code: 'error', detail: 'Greška' }, 500) : send(secondRequest)),
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev/ })
+  const reason = dialog.getByRole('textbox')
+  await reason.fill('Potreban je hitan servis')
+  fail = true
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  const retry = dialog.getByRole('button', { name: 'Pokušaj ponovno' })
+  await retry.waitFor()
+  assert(await dialog.getByRole('button', { name: /Odbij zahtjev/ }).isDisabled())
+  fail = false
+  await retry.click()
+  await retry.waitFor({ state: 'hidden' })
+  assert.equal(await reason.inputValue(), 'Potreban je hitan servis')
+  assert(await dialog.getByRole('button', { name: /Odbij zahtjev/ }).isEnabled())
+})
+
+test('a direct request opens its own decision even outside the first page', async (t) => {
+  const { page } = await setup(t)
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  const dialog = page.getByRole('dialog', { name: 'Pregled zahtjeva #452' })
+  await dialog.getByText('Ivan Marić').waitFor()
+  await dialog.getByRole('button', { name: 'Odbij' }).click()
+  await page
+    .getByRole('dialog', { name: /Odbiti zahtjev/ })
+    .getByRole('textbox')
+    .waitFor()
+})
 
 test('switching employee accounts closes the old company request dialog and clears old details', async (t) => {
   const app = await setup(t)
@@ -851,6 +979,68 @@ test('switching request pages offline shows the paused notice and disables stale
   assert.equal(await paused.count(), 0)
 })
 
+for (const decision of ['Potvrdi', 'Odbij'])
+  test('decision denied and both reads fail: ' + decision, async (t) => {
+    let denied = false
+    const app = await setup(t, {
+      firstRequests: [firstRequest, secondRequest],
+      linked: (send) =>
+        denied ? send({ code: 'error', detail: 'Greška' }, 500) : send(secondRequest),
+    })
+    const { page } = app
+    await page.goto('/tvrtka/zahtjevi?request=452')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('Ivan Marić').waitFor()
+    if (decision === 'Odbij') {
+      await dialog.getByRole('button', { name: 'Odbij' }).click()
+      await dialog.getByRole('textbox').fill('Servis')
+    }
+    denied = true
+    app.setListUnavailable(true)
+    app.failNextAction({ code: 'permission_denied', detail: 'Nemate pristup.' }, 403)
+    await dialog
+      .getByRole('button', {
+        name: decision === 'Odbij' ? 'Odbij zahtjev' : 'Potvrdi',
+        exact: true,
+      })
+      .click()
+    await page.getByText(/Nemate pristup/).waitFor()
+    await dialog.waitFor({ state: 'hidden' })
+    const reads = ['/api/company/reservations/', '/api/company/reservations/452/'].map((path) =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === path && r.status() === 500),
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await Promise.all(reads)
+    await page
+      .getByText(/Podatke nije moguće učitati/)
+      .first()
+      .waitFor()
+    assert.doesNotMatch(
+      await page.locator('body').innerText(),
+      /Ana Horvat|Ivan Marić|ana@example|ivan@example/,
+    )
+    assert.equal(await dialog.count(), 0)
+    app.setListUnavailable(false)
+    denied = false
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await page.getByRole('row', { name: /#451/ }).waitFor()
+    assert.equal(app.calls.filter((c) => c.method === 'POST').length, 1)
+  })
+
+test('linked detail failure keeps the last page accessible', async (t) => {
+  const { page } = await setup(t, {
+    firstRequests: twoPages,
+    linked: (send) => send({ code: 'error', detail: 'Greška' }, 500),
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page
+    .getByText(/Podatke nije moguće učitati/)
+    .first()
+    .waitFor()
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  await page.getByRole('row', { name: /#471/ }).waitFor()
+})
+
 test('rejection drafts stay with their own request and the navigation count follows a decision', async (t) => {
   const { page } = await setup(t, { firstRequests: [firstRequest, secondRequest] })
   await page.goto('/tvrtka/zahtjevi')
@@ -960,4 +1150,35 @@ test('the final rejection label and keyboard focus fit at 320px with double text
       ),
   )
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
+test('a denied decision clears rejection drafts for every request even after access returns', async (t) => {
+  const app = await setup(t, { firstRequests: [firstRequest, secondRequest] })
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  const reason = page.getByLabel('Razlog odbijanja')
+  async function open(id) {
+    await page
+      .getByRole('row', { name: new RegExp('#' + id) })
+      .getByRole('button', { name: 'Pregled' })
+      .click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+    await reason.waitFor()
+  }
+  await open(451)
+  await reason.fill('Prvi nacrt')
+  await page.keyboard.press('Escape')
+  await reason.waitFor({ state: 'hidden' })
+  await open(452)
+  await reason.fill('Drugi nacrt')
+  app.failNextAction({ code: 'permission_denied', detail: 'Nemate pristup.' }, 403)
+  await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
+  await page.getByText(/Nemate pristup/).waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  for (const id of [451, 452]) {
+    await open(id)
+    assert.equal(await reason.inputValue(), '')
+    await page.keyboard.press('Escape')
+    await reason.waitFor({ state: 'hidden' })
+  }
 })

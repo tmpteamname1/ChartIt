@@ -214,6 +214,9 @@ class StatisticsCountSerializer(serializers.Serializer):
 
 
 class CompanyStatisticsSerializer(StatisticsPeriodSerializer):
+    active_vessels = serializers.IntegerField()
+    occupied_days = serializers.IntegerField()
+    period_days = serializers.IntegerField()
     occupancy_percent = serializers.IntegerField()
     reservation_count = serializers.IntegerField()
     revenue = serializers.CharField()

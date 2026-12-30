@@ -29,6 +29,7 @@ import {
 import { useAuth } from '../../auth/AuthContext'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
+import { UnsavedChanges } from '../../components/UnsavedChanges'
 import styles from './CompanyProfilePage.module.css'
 
 type EditableField = 'address' | 'email' | 'phone'
@@ -282,6 +283,12 @@ function CompanyProfileForm({
         </a>{' '}
         · Polja označena zvjezdicom (*) obvezna su.
       </Text>
+      <UnsavedChanges
+        isDirty={() =>
+          !isPending &&
+          (address !== profile.address || email !== profile.email || phone !== profile.phone)
+        }
+      />
       {isBackgroundPaused && !formErrorIsOffline && <PausedLoad previousResults />}
       {!isBackgroundPaused && refreshError}
       {notice && (

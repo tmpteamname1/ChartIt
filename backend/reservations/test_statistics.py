@@ -82,6 +82,9 @@ class StatisticsTests(StatisticsFixtures, TestCase):
             self.client.get(URL, {**PERIOD, 'company': self.other.pk}).json(),
             {
                 **PERIOD,
+                'active_vessels': 2,
+                'occupied_days': 4,
+                'period_days': 5,
                 'occupancy_percent': 40,
                 'reservation_count': 2,
                 'revenue': '210.50',
@@ -108,13 +111,16 @@ class StatisticsTests(StatisticsFixtures, TestCase):
             rows[1:4],
             [
                 ['Zauzetost plovila (%)', '40'],
-                ['Broj rezervacija', '2'],
-                ['Ostvareni prihod (EUR)', '210,50'],
+                ['Početci najma', '2'],
+                ['Ugovorena vrijednost (EUR)', '210,50'],
             ],
         )
         self.boat.is_active = False
         self.boat.save()
-        self.assertEqual(self.client.get(URL, PERIOD).json(), {**report, 'occupancy_percent': 0})
+        self.assertEqual(
+            self.client.get(URL, PERIOD).json(),
+            {**report, 'occupancy_percent': 0, 'active_vessels': 0, 'occupied_days': 0},
+        )
 
     def test_separate_services_with_identical_names(self):
         second = Service.objects.create(company=self.company, name=self.service.name, price=15)
@@ -164,12 +170,12 @@ class StatisticsTests(StatisticsFixtures, TestCase):
         self.assertTrue(response.content.startswith(b'\xef\xbb\xbf'))
         rows = list(csv.reader(StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
         self.assertEqual(
-            rows,
+            rows[:11],
             [
                 ['Pokazatelj', 'Vrijednost'],
                 ['Zauzetost plovila (%)', str(report['occupancy_percent'])],
-                ['Broj rezervacija', str(report['reservation_count'])],
-                ['Ostvareni prihod (EUR)', report['revenue'].replace('.', ',')],
+                ['Početci najma', str(report['reservation_count'])],
+                ['Ugovorena vrijednost (EUR)', report['revenue'].replace('.', ',')],
                 [],
                 ['Usluga', 'Broj odabira'],
                 [self.service.name, '2'],
@@ -180,6 +186,26 @@ class StatisticsTests(StatisticsFixtures, TestCase):
             ],
         )
 
+    def test_week_inside_rental_explains_occupancy_in_both_formats(self):
+        for i in range(5):
+            self.vessel(self.company, f'Brod {i}')
+        self.reserve(8, 20)
+        self.company.name = ' =Brodska tvrtka'
+        self.company.save()
+        week = {**PERIOD, 'to': '2027-06-16'}
+        report = self.client.get(URL, week).json()
+        self.assertEqual(report['reservation_count'], 0)
+        self.assertEqual(report['occupancy_percent'], 17)
+        self.assertEqual(report['occupied_days'], 7)
+        response = self.client.get(EXPORT, week)
+        rows = list(csv.reader(StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
+        self.assertIn(['Tvrtka', "' =Brodska tvrtka"], rows)
+        self.assertIn(['Od', week['from']], rows)
+        self.assertIn(['Do (uključivo)', week['to']], rows)
+        self.assertIn(['Zauzeti dani plovila', '7'], rows)
+        self.assertIn(['Ukupni dani plovila', '42'], rows)
+        self.assertIn(['Početci najma', '0'], rows)
+
     def test_empty_and_no_active_vessels(self):
         self.reserve(8, 10)
         self.reserve(15, 16)
@@ -188,6 +214,9 @@ class StatisticsTests(StatisticsFixtures, TestCase):
             self.client.get(URL, PERIOD).json(),
             {
                 **PERIOD,
+                'active_vessels': 0,
+                'occupied_days': 0,
+                'period_days': 5,
                 'occupancy_percent': 0,
                 'reservation_count': 0,
                 'revenue': '0.00',
@@ -334,6 +363,9 @@ class StatisticsSnapshotTests(StatisticsFixtures, TransactionTestCase):
             response.json(),
             {
                 **PERIOD,
+                'active_vessels': 1,
+                'occupied_days': 0,
+                'period_days': 5,
                 'reservation_count': 0,
                 'revenue': '0.00',
                 'occupancy_percent': 0,
@@ -345,6 +377,9 @@ class StatisticsSnapshotTests(StatisticsFixtures, TransactionTestCase):
             self.client.get(URL, PERIOD).json(),
             {
                 **PERIOD,
+                'active_vessels': 1,
+                'occupied_days': 5,
+                'period_days': 5,
                 'reservation_count': 1,
                 'revenue': '105.25',
                 'occupancy_percent': 100,

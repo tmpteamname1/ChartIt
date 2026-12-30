@@ -9,6 +9,7 @@ import {
   Flex,
   Group,
   Loader,
+  Modal,
   NativeSelect,
   SimpleGrid,
   Stack,
@@ -40,6 +41,8 @@ import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import PageTitle from '../../layouts/PageTitle'
 import VesselPhotos from './VesselPhotos'
 import { usePhotoUpload } from './photoUpload'
+import { UnsavedChanges } from '../../components/UnsavedChanges'
+import { formatPrice } from '../../utils/format'
 import styles from './Fleet.module.css'
 
 const fleetPath = '/tvrtka/flota'
@@ -70,9 +73,13 @@ function readReturnTo(state: unknown): string {
 }
 
 function readVesselForm(form: HTMLFormElement) {
-  const data = new FormData(form)
   const errors: Partial<Record<keyof VesselCreate, string>> = {}
-  const read = (field: keyof VesselCreate) => String(data.get(field) ?? '').trim()
+  // A photo upload temporarily disables the fieldset. FormData would then omit
+  // every field, including the values used to check unsaved changes.
+  const read = (field: keyof VesselCreate) => {
+    const input = form.elements.namedItem(field)
+    return input && 'value' in input ? String(input.value).trim() : ''
+  }
 
   function required(field: keyof VesselCreate) {
     const value = read(field)
@@ -162,6 +169,7 @@ function readVesselForm(form: HTMLFormElement) {
     description: read('description'),
     equipment: read('equipment'),
   }
+  if (Array.from(values.name).length > 255) errors.name = 'Unesite najviše 255 znakova.'
   return { values, errors }
 }
 
@@ -291,10 +299,12 @@ function VesselFormView({
 
   return (
     <Stack maw={840}>
-      <Stack gap="xs">
+      <Stack gap="xs" style={{ overflowWrap: 'anywhere' }}>
         <Title order={1}>{title}</Title>
         <Text size="sm" c="dimmed">
           Polja označena zvjezdicom (*) obvezna su.
+          {initialVessel &&
+            ' Fotografije se spremaju odmah. Odustajanjem odbacujete samo nespremljene podatke obrasca.'}
         </Text>
       </Stack>
       {loadingOptions &&
@@ -358,12 +368,22 @@ function VesselFormView({
                     defaultValue={initialVessel?.manufacturer ?? ''}
                     error={fieldErrors.manufacturer}
                   />
-                  <TextInput
-                    name="model_name"
-                    label="Model"
-                    defaultValue={initialVessel?.model_name ?? ''}
-                    error={fieldErrors.model_name}
-                  />
+                  <SimpleGrid cols={{ base: 1, md: 2 }}>
+                    <TextInput
+                      name="model_name"
+                      label="Model"
+                      defaultValue={initialVessel?.model_name ?? ''}
+                      error={fieldErrors.model_name}
+                    />
+                    <TextInput
+                      name="year_built"
+                      label="Godina proizvodnje"
+                      inputMode="numeric"
+                      required
+                      defaultValue={initialVessel ? String(initialVessel.year_built) : ''}
+                      error={fieldErrors.year_built}
+                    />
+                  </SimpleGrid>
                   <NativeSelect
                     name="home_port"
                     label="Matična luka"
@@ -427,14 +447,6 @@ function VesselFormView({
                     inputMode="numeric"
                     defaultValue={initialVessel?.berths != null ? String(initialVessel.berths) : ''}
                     error={fieldErrors.berths}
-                  />
-                  <TextInput
-                    name="year_built"
-                    label="Godina izgradnje"
-                    inputMode="numeric"
-                    required
-                    defaultValue={initialVessel ? String(initialVessel.year_built) : ''}
-                    error={fieldErrors.year_built}
                   />
                 </SimpleGrid>
                 <Divider />
@@ -656,6 +668,47 @@ function NewVesselForm() {
   )
 }
 
+type VesselConflict = {
+  current: Partial<VesselCreate>
+  fields: { key: string; label: string; stored: string; draft: string }[]
+}
+
+type CatalogueField = 'category' | 'home_port'
+
+function withCurrentOption(options: NamedRef[], id: number | undefined, name: string | undefined) {
+  if (!id || !name) return options
+  return [...options.filter((option) => option.id !== id), { id, name }]
+}
+
+function describeConflict(
+  form: HTMLFormElement,
+  current: Partial<VesselCreate>,
+  labels: Partial<Record<CatalogueField, string>>,
+): VesselConflict {
+  const fields = Object.entries(current).flatMap(([key, value]) => {
+    const input = form.elements.namedItem(key)
+    if (!(
+      input instanceof HTMLInputElement ||
+      input instanceof HTMLTextAreaElement ||
+      input instanceof HTMLSelectElement
+    ))
+      return []
+    function show(raw: unknown) {
+      if (input instanceof HTMLSelectElement)
+        return Array.from(input.options).find((o) => o.value === String(raw))?.text ?? 'Nova stavka'
+      const text = String(raw ?? '')
+      if (key === 'daily_price') return formatPrice(text.replace(',', '.'))
+      if (key === 'length_m') return formatDecimalInput(text)
+      return text || 'Nije uneseno'
+    }
+    const label = input.labels?.[0]?.textContent?.replace(/\s*\*$/, '') ?? 'Podatak plovila'
+    const stored =
+      key === 'home_port' || key === 'category' ? (labels[key] ?? show(value)) : show(value)
+    return [{ key, label, stored, draft: show(input.value) }]
+  })
+  return { current, fields }
+}
+
 function EditVesselForm({
   vessel,
   categories,
@@ -674,14 +727,26 @@ function EditVesselForm({
   const [photosBusy, setPhotosBusy] = useState(false)
   const submitting = useRef(false)
   const baselineRef = useRef<VesselCreate>(toVesselFormValues(vessel))
-  const uncertainFieldsRef = useRef<Set<keyof VesselCreate>>(new Set())
+  const uncertainFieldsRef = useRef<Partial<VesselCreate>>({})
+  const saved = useRef(false)
+  const [conflicts, setConflicts] = useState<VesselConflict | null>(null)
+  const [portOptions, setPortOptions] = useState(ports)
+  const [categoryOptions, setCategoryOptions] = useState(categories)
+  function isDirty() {
+    if (!formRef.current || saved.current) return false
+    const { values, errors } = readVesselForm(formRef.current)
+    return (
+      Object.keys(errors).length > 0 ||
+      Object.keys(diffVesselUpdate(baselineRef.current, values)).length > 0
+    )
+  }
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof VesselCreate, string>>>({})
   const [formError, setFormError] = useState<ReactNode>(null)
   const [errorSeq, setErrorSeq] = useState(0)
 
   const { mutate, isPending } = useMutation({
     mutationFn: async (values: VesselCreate) => {
-      if (uncertainFieldsRef.current.size > 0) {
+      if (Object.keys(uncertainFieldsRef.current).length > 0) {
         let fresh: CompanyVessel
         try {
           fresh = await getCompanyVessel(vessel.id)
@@ -690,24 +755,43 @@ function EditVesselForm({
         }
         const freshValues = toVesselFormValues(fresh)
         const nextBaseline: VesselCreate = { ...baselineRef.current }
-        // Only reconcile fields from prior uncertain PATCH requests so concurrent edits to
-        // untouched fields elsewhere are not accidentally overwritten.
-        for (const key of uncertainFieldsRef.current) {
-          Object.assign(nextBaseline, { [key]: freshValues[key] })
+        const conflicts: Partial<VesselCreate> = {}
+        // Only reconcile fields from the uncertain PATCH. An intentional return to
+        // the original value would otherwise disappear from the next diff.
+        for (const key of Object.keys(uncertainFieldsRef.current) as (keyof VesselCreate)[]) {
+          if (freshValues[key] === uncertainFieldsRef.current[key]) {
+            Object.assign(nextBaseline, { [key]: freshValues[key] })
+          } else if (
+            freshValues[key] !== baselineRef.current[key] &&
+            freshValues[key] !== values[key]
+          ) {
+            Object.assign(conflicts, { [key]: freshValues[key] })
+          }
         }
         baselineRef.current = nextBaseline
-        uncertainFieldsRef.current = new Set()
         queryClient.setQueryData(companyKeys.vessel(fresh.id), fresh)
+        if (Object.keys(conflicts).length) {
+          // Keep the uncertain fields until the owner actually makes a choice.
+          throw new ApiError(409, 'Podaci plovila su promijenjeni.', 'vessel_changed', null, {
+            current: conflicts,
+            current_labels: { home_port: fresh.home_port.name, category: fresh.category.name },
+          })
+        }
+        uncertainFieldsRef.current = {}
       }
 
       const patch = diffVesselUpdate(baselineRef.current, values)
       try {
-        return await updateVessel(vessel.id, patch)
+        const expected = Object.fromEntries(
+          (Object.keys(patch) as (keyof VesselCreate)[]).map((key) => [
+            key,
+            baselineRef.current[key],
+          ]),
+        )
+        return await updateVessel(vessel.id, patch, expected)
       } catch (error) {
         if (isUncertainOutcome(error)) {
-          for (const key of Object.keys(patch) as (keyof VesselCreate)[]) {
-            uncertainFieldsRef.current.add(key)
-          }
+          uncertainFieldsRef.current = patch
         }
         throw error
       }
@@ -750,8 +834,9 @@ function EditVesselForm({
     submitting.current = true
     mutate(values, {
       onSuccess: (updated) => {
+        saved.current = true
         baselineRef.current = toVesselFormValues(updated)
-        uncertainFieldsRef.current = new Set()
+        uncertainFieldsRef.current = {}
         queryClient.setQueryData(companyKeys.vessel(updated.id), (current: unknown) =>
           current && typeof current === 'object' ? { ...current, ...updated } : updated,
         )
@@ -784,6 +869,26 @@ function EditVesselForm({
           setErrorSeq((n) => n + 1)
           return
         }
+        if (
+          actualError instanceof ApiError &&
+          actualError.code === 'vessel_changed' &&
+          actualError.data.current &&
+          formRef.current
+        ) {
+          const current = actualError.data.current as Partial<VesselCreate>
+          const labels = (actualError.data.current_labels ?? {}) as Partial<
+            Record<CatalogueField, string>
+          >
+          // A port or category created in another tab may not be among the frozen options.
+          setPortOptions((previous) =>
+            withCurrentOption(previous, current.home_port, labels.home_port),
+          )
+          setCategoryOptions((previous) =>
+            withCurrentOption(previous, current.category, labels.category),
+          )
+          setConflicts(describeConflict(formRef.current, current, labels))
+          return
+        }
         if (!isReconcileError && actualError instanceof ApiError && actualError.status === 400) {
           const { fieldMessages, generalMessages } = mapServerErrors(actualError, values)
           setFieldErrors(fieldMessages)
@@ -797,28 +902,78 @@ function EditVesselForm({
     })
   }
 
+  function resolveConflict(keepMine: boolean) {
+    if (!conflicts || !formRef.current) return
+    const form = formRef.current
+    if (!keepMine) {
+      for (const [key, value] of Object.entries(conflicts.current)) {
+        const input = form.elements.namedItem(key)
+        if (
+          input instanceof HTMLInputElement ||
+          input instanceof HTMLTextAreaElement ||
+          input instanceof HTMLSelectElement
+        ) {
+          input.value =
+            key === 'daily_price' || key === 'length_m'
+              ? formatDecimalInput(String(value))
+              : String(value ?? '')
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+      }
+    }
+    uncertainFieldsRef.current = {}
+    baselineRef.current = { ...baselineRef.current, ...conflicts.current }
+    setConflicts(null)
+    if (keepMine) form.requestSubmit()
+  }
+
   return (
-    <VesselFormView
-      title="Izmjena plovila"
-      submitLabel="Spremi promjene"
-      returnTo={returnTo}
-      photos={<VesselPhotos vessel={vessel} busy={photosBusy} onBusy={setPhotosBusy} />}
-      initialVessel={vessel}
-      categories={categories}
-      ports={ports}
-      loadingOptions={false}
-      optionsError={false}
-      optionsPaused={false}
-      optionsFetching={false}
-      onRetryOptions={() => {}}
-      isPending={isPending}
-      photosBusy={photosBusy}
-      fieldErrors={fieldErrors}
-      formError={formError}
-      formRef={formRef}
-      formErrorRef={formErrorRef}
-      onSubmit={submit}
-    />
+    <>
+      <UnsavedChanges isDirty={isDirty} photos />
+      <Modal
+        opened={!!conflicts}
+        onClose={() => setConflicts(null)}
+        title="Podaci plovila u međuvremenu su promijenjeni"
+        classNames={{ title: styles.dialogTitle }}
+        closeButtonProps={{ 'aria-label': 'Nastavi uređivati' }}
+      >
+        <Stack>
+          <Text>Provjerite što je trenutačno spremljeno prije zamjene.</Text>
+          {conflicts?.fields.map(({ key, label, stored, draft }) => (
+            <div key={key} style={{ overflowWrap: 'anywhere' }}>
+              <Text fw={700}>{label}</Text>
+              <Text>Spremljeno: {stored}</Text>
+              <Text>Vaš unos: {draft}</Text>
+            </div>
+          ))}
+          <Button data-autofocus variant="default" onClick={() => resolveConflict(false)}>
+            Preuzmi spremljeno
+          </Button>
+          <Button onClick={() => resolveConflict(true)}>Spremi moje vrijednosti</Button>
+        </Stack>
+      </Modal>
+      <VesselFormView
+        title={`Izmjena plovila – ${vessel.name}`}
+        submitLabel="Spremi promjene"
+        returnTo={returnTo}
+        photos={<VesselPhotos vessel={vessel} busy={photosBusy} onBusy={setPhotosBusy} />}
+        initialVessel={vessel}
+        categories={categoryOptions}
+        ports={portOptions}
+        loadingOptions={false}
+        optionsError={false}
+        optionsPaused={false}
+        optionsFetching={false}
+        onRetryOptions={() => {}}
+        isPending={isPending}
+        photosBusy={photosBusy}
+        fieldErrors={fieldErrors}
+        formError={formError}
+        formRef={formRef}
+        formErrorRef={formErrorRef}
+        onSubmit={submit}
+      />
+    </>
   )
 }
 

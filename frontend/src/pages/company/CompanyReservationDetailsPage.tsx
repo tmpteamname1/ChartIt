@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Button,
   Card,
   Container,
@@ -30,6 +31,8 @@ import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
 import { formatDate, formatDateTime, formatPrice } from '../../utils/format'
 import { ReservationBadge } from '../../components/ReservationBadge'
+import { todayInZagreb } from '../../utils/rentalPeriod'
+import { cents, rentalDays } from '../../utils/quote'
 import styles from './CompanyReservationDetailsPage.module.css'
 
 type HandoffAction = 'pickup' | 'return'
@@ -62,7 +65,12 @@ function isUnknownOutcome(error: unknown) {
 }
 
 function canRecord(reservation: CompanyReservation, action: HandoffAction) {
-  if (reservation.status !== 'CONFIRMED' || reservation.returned_at) return false
+  if (
+    reservation.status !== 'CONFIRMED' ||
+    reservation.returned_at ||
+    reservation.start_date > todayInZagreb()
+  )
+    return false
   return action === 'pickup' ? !reservation.picked_up_at : !!reservation.picked_up_at
 }
 
@@ -130,36 +138,66 @@ function checkedFeedback(
   }
 }
 
-function HandoffDetails({ reservation }: { reservation: CompanyReservation }) {
-  const canRecordPickup = canRecord(reservation, 'pickup')
-  const canRecordReturn = canRecord(reservation, 'return')
+function formatCents(amount: bigint) {
+  return formatPrice(`${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`)
+}
 
+function HandoffDetails({
+  reservation,
+  children,
+}: {
+  reservation: CompanyReservation
+  children: ReactNode
+}) {
+  const panel = useRef<HTMLDivElement>(null)
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#primopredaja') {
+      panel.current?.focus({ preventScroll: true })
+      panel.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash])
   return (
-    <Card withBorder>
+    <Card
+      withBorder
+      id="primopredaja"
+      ref={panel}
+      tabIndex={-1}
+      className={styles.feedback}
+      aria-label="Primopredaja"
+    >
       <Stack gap="sm">
         <Title order={2} size="h3">
           Preuzimanje i povrat
         </Title>
-        <Text fw={700} size="lg">
-          {statusText(reservation)}
-        </Text>
-        <Text>
-          Preuzimanje:{' '}
-          {reservation.picked_up_at
-            ? formatDateTime(reservation.picked_up_at)
-            : 'nije evidentirano'}
-        </Text>
-        <Text>
-          Povrat:{' '}
-          {reservation.returned_at ? formatDateTime(reservation.returned_at) : 'nije evidentiran'}
-        </Text>
-        {canRecordPickup && (
-          <Text c="dimmed">Evidentirajte preuzimanje kada korisnik preuzme plovilo.</Text>
+        <Text fw={700}>{statusText(reservation)}</Text>
+        <SimpleGrid cols={{ base: 1, md: 2 }}>
+          <div>
+            <Text c="dimmed">Datum preuzimanja: {formatDate(reservation.start_date)}</Text>
+            <Text>
+              Preuzimanje:{' '}
+              {reservation.picked_up_at
+                ? formatDateTime(reservation.picked_up_at)
+                : 'nije evidentirano'}
+            </Text>
+          </div>
+          <div>
+            <Text c="dimmed">Datum povrata: {formatDate(reservation.end_date)}</Text>
+            <Text>
+              Povrat:{' '}
+              {reservation.returned_at
+                ? formatDateTime(reservation.returned_at)
+                : 'nije evidentiran'}
+            </Text>
+          </div>
+        </SimpleGrid>
+        {reservation.status === 'CONFIRMED' && reservation.start_date > todayInZagreb() && (
+          <Text>Evidencija je moguća od {formatDate(reservation.start_date)}</Text>
         )}
-        {canRecordReturn && <Text c="dimmed">Evidentiranjem povrata završavate najam.</Text>}
-        {!canRecordPickup && !canRecordReturn && (
-          <Text c="dimmed">Za ovu rezervaciju nisu dostupne radnje preuzimanja i povrata.</Text>
+        {canRecord(reservation, 'return') && (
+          <Text c="dimmed">Evidentiranjem povrata završavate najam.</Text>
         )}
+        {children}
       </Stack>
     </Card>
   )
@@ -320,6 +358,10 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
     )
   }
 
+  const days = (Date.parse(reservation.end_date) - Date.parse(reservation.start_date)) / 86400000
+  const rent = BigInt(days) * cents(reservation.daily_price)
+  const extras = reservation.services.reduce((sum, item) => sum + cents(item.price_at_booking), 0n)
+  const handoff = reservation.status === 'CONFIRMED' || reservation.status === 'COMPLETED'
   return (
     <Stack gap="md" className={styles.page}>
       {query.isPaused && <PausedLoad previousResults />}
@@ -343,6 +385,9 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
           <Group gap="sm" align="center" wrap="wrap">
             <Title order={1}>Detalji rezervacije #{reservation.id}</Title>
             <ReservationBadge status={reservation.status} />
+            {reservation.status === 'CONFIRMED' && (
+              <Text fw={600}>{reservation.picked_up_at ? 'Preuzeto' : 'Čeka preuzimanje'}</Text>
+            )}
           </Group>
 
           {(reservation.status === 'REJECTED' || reservation.status === 'CANCELLED') &&
@@ -356,7 +401,44 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
               </Alert>
             )}
 
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+          {handoff && (
+            <HandoffDetails reservation={reservation}>
+              {(canRecord(reservation, 'pickup') || canRecord(reservation, 'return')) && (
+                <Group gap="sm" wrap="wrap">
+                  {canRecord(reservation, 'pickup') && (
+                    <Button
+                      mih={44}
+                      loading={busy && action.variables?.kind === 'pickup'}
+                      disabled={busy || query.isError || !idle}
+                      onClick={() => startHandoff('pickup')}
+                    >
+                      {busy && action.variables?.kind !== 'pickup'
+                        ? 'Radnja se obrađuje…'
+                        : 'Evidentiraj preuzimanje'}
+                    </Button>
+                  )}
+                  {canRecord(reservation, 'return') && (
+                    <Button
+                      mih={44}
+                      loading={busy && action.variables?.kind === 'return'}
+                      disabled={busy || query.isError || !idle}
+                      onClick={() => startHandoff('return')}
+                    >
+                      {busy && action.variables?.kind !== 'return'
+                        ? 'Radnja se obrađuje…'
+                        : 'Evidentiraj povrat'}
+                    </Button>
+                  )}
+                </Group>
+              )}
+            </HandoffDetails>
+          )}
+          {reservation.status === 'REQUESTED' && (
+            <Button component={Link} to={`/tvrtka/zahtjevi?request=${reservation.id}`}>
+              Obradi zahtjev #{reservation.id}
+            </Button>
+          )}
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
             <Card withBorder>
               <Stack gap="sm">
                 <Title order={2} size="h3">
@@ -381,18 +463,23 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                       Današnji naziv luke: {reservation.pickup_port.current_name}
                     </Text>
                   )}
-                <Text>
-                  <Text component="span" c="dimmed">
-                    Datum preuzimanja:{' '}
-                  </Text>
-                  {formatDate(reservation.start_date)}
-                </Text>
-                <Text>
-                  <Text component="span" c="dimmed">
-                    Datum povrata:{' '}
-                  </Text>
-                  {formatDate(reservation.end_date)}
-                </Text>
+
+                {!handoff && (
+                  <>
+                    <Text>
+                      <Text component="span" c="dimmed">
+                        Datum preuzimanja:{' '}
+                      </Text>
+                      {formatDate(reservation.start_date)}
+                    </Text>
+                    <Text>
+                      <Text component="span" c="dimmed">
+                        Datum povrata:{' '}
+                      </Text>
+                      {formatDate(reservation.end_date)}
+                    </Text>
+                  </>
+                )}
               </Stack>
             </Card>
 
@@ -404,11 +491,14 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                 <Text fw={600} className={styles.value}>
                   {[reservation.customer.first_name, reservation.customer.last_name]
                     .filter(Boolean)
-                    .join(' ') || reservation.customer.email}
+                    .join(' ')}
                 </Text>
-                {[reservation.customer.first_name, reservation.customer.last_name].some(
-                  Boolean,
-                ) && <Text className={styles.value}>{reservation.customer.email}</Text>}
+                <Anchor
+                  className={styles.value}
+                  href={`mailto:${encodeURIComponent(reservation.customer.email).replace('%40', '@')}`}
+                >
+                  {reservation.customer.email}
+                </Anchor>
                 <Text>Broj putnika: {reservation.number_of_people}</Text>
               </Stack>
             </Card>
@@ -438,8 +528,14 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                 Iznos rezervacije
               </Title>
               <Group justify="space-between" gap="sm" wrap="wrap">
-                <Text>Dnevna cijena</Text>
-                <Text fw={600}>{formatPrice(reservation.daily_price)}</Text>
+                <Text>
+                  {rentalDays(days)} × {formatPrice(reservation.daily_price)}
+                </Text>
+                <Text fw={600}>{formatCents(rent)}</Text>
+              </Group>
+              <Group justify="space-between">
+                <Text>Dodatne usluge</Text>
+                <Text fw={600}>{formatCents(extras)}</Text>
               </Group>
               <Group justify="space-between" gap="sm" wrap="wrap">
                 <Text fw={700}>Ukupno</Text>
@@ -452,37 +548,6 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
               </Text>
             </Stack>
           </Card>
-
-          <HandoffDetails reservation={reservation} />
-
-          {(canRecord(reservation, 'pickup') || canRecord(reservation, 'return')) && (
-            <Group gap="sm" wrap="wrap">
-              {canRecord(reservation, 'pickup') && (
-                <Button
-                  mih={44}
-                  loading={busy && action.variables?.kind === 'pickup'}
-                  disabled={busy || query.isError || !idle}
-                  onClick={() => startHandoff('pickup')}
-                >
-                  {busy && action.variables?.kind !== 'pickup'
-                    ? 'Radnja se obrađuje…'
-                    : 'Evidentiraj preuzimanje'}
-                </Button>
-              )}
-              {canRecord(reservation, 'return') && (
-                <Button
-                  mih={44}
-                  loading={busy && action.variables?.kind === 'return'}
-                  disabled={busy || query.isError || !idle}
-                  onClick={() => startHandoff('return')}
-                >
-                  {busy && action.variables?.kind !== 'return'
-                    ? 'Radnja se obrađuje…'
-                    : 'Evidentiraj povrat'}
-                </Button>
-              )}
-            </Group>
-          )}
         </>
       )}
     </Stack>
@@ -502,11 +567,9 @@ export default function CompanyReservationDetailsPage() {
   const reservationId = Number(id)
   const valid = /^[1-9]\d*$/.test(id ?? '') && Number.isSafeInteger(reservationId)
   const state = location.state as DetailsLocationState | null
-  const fromSchedule = state?.from === 'schedule'
-  const scheduleFrom =
-    state?.scheduleFrom && /^\d{4}-\d{2}-\d{2}$/.test(state.scheduleFrom)
-      ? state.scheduleFrom
-      : null
+  const week = new URLSearchParams(location.search).get('scheduleFrom') ?? state?.scheduleFrom
+  const scheduleFrom = week && formatDate(week) ? week : null
+  const fromSchedule = Boolean(scheduleFrom) || state?.from === 'schedule'
   const reservationSearch =
     state?.from === 'reservations' && state.reservationSearch ? `?${state.reservationSearch}` : ''
   const backTo = fromSchedule
@@ -515,12 +578,13 @@ export default function CompanyReservationDetailsPage() {
   const backLabel = fromSchedule ? 'Povratak na raspored' : 'Povratak na rezervacije'
 
   useEffect(() => {
-    window.scrollTo({ top: 0 })
-  }, [id])
+    if (location.hash !== '#primopredaja') window.scrollTo({ top: 0 })
+  }, [id, location.hash])
 
   return (
     <Container size="md" px={0} className={styles.page}>
       <Button
+        className={styles.back}
         component={Link}
         to={backTo}
         state={fromSchedule ? undefined : { focusReservation: reservationId }}

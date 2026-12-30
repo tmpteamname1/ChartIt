@@ -76,7 +76,7 @@ async function setup(t, options = {}) {
     assert.deepEqual(errors, [])
   })
   await page.setViewportSize({ width: options.width ?? 1280, height: options.height ?? 900 })
-  await page.clock.setFixedTime(new Date('2027-06-05T12:00:00Z'))
+  await page.clock.setFixedTime(new Date('2027-06-12T12:00:00Z'))
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname
@@ -130,7 +130,7 @@ async function setup(t, options = {}) {
           409,
         )
       }
-      booking = reservation({ picked_up_at: '2027-06-05T12:00:00Z' })
+      booking = reservation({ picked_up_at: '2027-06-12T12:00:00Z' })
       if (losePickupResponse) {
         losePickupResponse = false
         if (options.pickupNotSaved) booking = reservation()
@@ -584,7 +584,7 @@ test('an unreadable success response is checked before another attempt is allowe
     pickupReply: {
       status: 200,
       body: '{"id": 829, "status":',
-      saved: reservation({ picked_up_at: '2027-06-05T12:00:00Z' }),
+      saved: reservation({ picked_up_at: '2027-06-12T12:00:00Z' }),
     },
     statusAfterReply: 500,
   })
@@ -607,7 +607,7 @@ test('an unreadable success response is checked before another attempt is allowe
 })
 
 test('a later refresh that confirms the action replaces the failure message', async (t) => {
-  const pickedUp = { picked_up_at: '2027-06-05T12:00:00Z' }
+  const pickedUp = { picked_up_at: '2027-06-12T12:00:00Z' }
   for (const [kind, before, after, failed, confirmed] of [
     [
       'pickup',
@@ -684,9 +684,13 @@ test('non-confirmed and completed reservations have no handoff actions', async (
       })
       const { page } = app
       await page.goto(detailPath)
-      await page
-        .getByText('Za ovu rezervaciju nisu dostupne radnje preuzimanja i povrata.')
-        .waitFor()
+      await page.getByText('Cijena pri rezerviranju').waitFor()
+      assert.equal(await page.locator('#primopredaja').count(), status === 'COMPLETED' ? 1 : 0)
+      if (status === 'REQUESTED')
+        assert.equal(
+          await page.getByRole('link', { name: 'Obradi zahtjev #829' }).getAttribute('href'),
+          '/tvrtka/zahtjevi?request=829',
+        )
       assert.equal(await page.getByRole('button', { name: /Evidentiraj/ }).count(), 0)
       assert.deepEqual(app.posts, { pickup: 0, return: 0 })
     })
@@ -725,4 +729,22 @@ test('a customer email is shown only once when the name is missing', async (t) =
   await page.goto(detailPath)
   await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
   assert.equal(await page.getByText('eva@example.com', { exact: true }).count(), 1)
+})
+
+test('future rental has no action and large text wraps on a phone', async (t) => {
+  const { page, posts } = await setup(t, {
+    width: 390,
+    height: 840,
+    booking: reservation({ start_date: '2027-07-12', end_date: '2027-07-15' }),
+  })
+  await page.goto(detailPath)
+  await page.getByText(/Evidencija je moguća od/).waitFor()
+  await page.addStyleTag({ content: 'html {font-size:32px!important}' })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.equal(await page.getByRole('button', { name: /Evidentiraj/ }).count(), 0)
+  assert.equal(
+    await page.getByRole('link', { name: 'eva@example.com' }).getAttribute('href'),
+    'mailto:eva@example.com',
+  )
+  assert.deepEqual(posts, { pickup: 0, return: 0 })
 })

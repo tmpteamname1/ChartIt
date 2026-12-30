@@ -16,7 +16,7 @@ import { IconCalendarEvent, IconChevronLeft, IconChevronRight } from '@tabler/ic
 import 'dayjs/locale/hr'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import {
   getSchedule,
@@ -90,7 +90,7 @@ function eventStatus(event: ScheduleEvent) {
     }
     return `${event.type === 'pickup' ? 'Preuzeto' : 'Vraćeno'} u ${timeFormat.format(new Date(timestamp))}`
   }
-  return event.type === 'pickup' ? 'Preuzimanje nije evidentirano' : 'Povrat nije evidentiran'
+  return 'Čeka evidenciju'
 }
 
 function customerName(event: ScheduleEvent) {
@@ -102,15 +102,31 @@ function ReservationLink({ id, scheduleFrom }: { id: number; scheduleFrom: strin
   return (
     <Button
       component={Link}
-      to={`/tvrtka/rezervacije/${id}`}
-      state={{ from: 'schedule', scheduleFrom }}
+      to={`/tvrtka/rezervacije/${id}?scheduleFrom=${scheduleFrom}#primopredaja`}
       variant="subtle"
-      size="compact-sm"
+      className={styles.open}
+      rightSection={<span aria-hidden="true">→</span>}
       mih={44}
       aria-label={`Otvori rezervaciju #${id}`}
     >
-      #{id} <span aria-hidden="true">→</span>
+      Otvori #{id}
     </Button>
+  )
+}
+
+function EventInfo({ event }: { event: ScheduleEvent }) {
+  const pickup = event.type === 'pickup'
+  return (
+    <div>
+      <Text fw={700}>{eventName(event.type)}</Text>
+      <Text size="sm" c="dimmed">
+        {eventStatus(event)}
+      </Text>
+      <Text size="sm">
+        {pickup ? 'Povrat' : 'Početak'}{' '}
+        {formatDate(pickup ? event.reservation.end_date : event.reservation.start_date)}
+      </Text>
+    </div>
   )
 }
 
@@ -123,80 +139,100 @@ function ScheduleEventCard({
 }) {
   return (
     <Card withBorder className={styles.eventCard}>
-      <Stack gap="xs">
-        <Group justify="space-between" align="start" gap="xs" wrap="wrap">
-          <Text fw={700}>{eventName(event.type)}</Text>
-          <Text size="sm" c="dimmed" className={styles.value}>
-            {eventStatus(event)}
-          </Text>
-        </Group>
-        <div>
-          <Text size="xs" c="dimmed">
-            Plovilo
-          </Text>
-          <Text fw={600} className={styles.value}>
-            {event.reservation.vessel.name}
-          </Text>
-        </div>
-        <div>
-          <Text size="xs" c="dimmed">
-            Korisnik
-          </Text>
-          <Text className={styles.value}>{customerName(event)}</Text>
-        </div>
-        <div>
-          <Text size="xs" c="dimmed">
-            Luka
-          </Text>
-          <Text className={styles.value}>{event.reservation.vessel.home_port.name}</Text>
-        </div>
-        <ReservationLink id={event.reservation.id} scheduleFrom={scheduleFrom} />
-      </Stack>
+      <EventInfo event={event} />
+      <div>
+        <Text size="xs" c="dimmed">
+          Plovilo
+        </Text>
+        <Text fw={600} className={styles.value}>
+          {event.reservation.vessel.name}
+        </Text>
+      </div>
+      <div>
+        <Text size="xs" c="dimmed">
+          Korisnik
+        </Text>
+        <Text className={styles.value}>{customerName(event)}</Text>
+      </div>
+      <div>
+        <Text size="xs" c="dimmed">
+          Luka
+        </Text>
+        <Text className={styles.value}>{event.reservation.vessel.home_port.name}</Text>
+      </div>
+      <ReservationLink id={event.reservation.id} scheduleFrom={scheduleFrom} />
     </Card>
   )
 }
 
-function ScheduleEventTable({
-  events,
-  scheduleFrom,
+function WeekEvents({
+  days,
+  from,
+  to,
 }: {
-  events: ScheduleEvent[]
-  scheduleFrom: string
+  days: [string, ScheduleEvent[]][]
+  from: string
+  to: string
 }) {
+  const today = todayInZagreb()
+  function heading(date: string) {
+    return `${date === today ? 'Danas · ' : ''}${dayHeading(date)}${from.slice(0, 4) !== to.slice(0, 4) ? ' ' + date.slice(0, 4) + '.' : ''}`
+  }
+
   return (
-    <div className={styles.desktopTable}>
-      <Table striped highlightOnHover withTableBorder withColumnBorders>
+    <>
+      <Table className={styles.desktopTable} aria-label="Tjedni raspored">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>Događaj</Table.Th>
-            <Table.Th>Plovilo</Table.Th>
-            <Table.Th>Korisnik</Table.Th>
-            <Table.Th>Luka</Table.Th>
-            <Table.Th>Rezervacija</Table.Th>
+            {['Događaj', 'Plovilo', 'Korisnik', 'Luka', 'Rezervacija'].map((label) => (
+              <Table.Th key={label} scope="col">
+                {label}
+              </Table.Th>
+            ))}
           </Table.Tr>
         </Table.Thead>
-        <Table.Tbody>
-          {events.map((event) => (
-            <Table.Tr key={`${event.reservation.id}-${event.type}`}>
-              <Table.Td>
-                <Text fw={600}>{eventName(event.type)}</Text>
-                <Text size="sm" c="dimmed">
-                  {eventStatus(event)}
-                </Text>
-              </Table.Td>
-              <Table.Td className={styles.value}>{event.reservation.vessel.name}</Table.Td>
-              <Table.Td className={styles.value}>{customerName(event)}</Table.Td>
-              <Table.Td className={styles.value}>
-                {event.reservation.vessel.home_port.name}
-              </Table.Td>
-              <Table.Td>
-                <ReservationLink id={event.reservation.id} scheduleFrom={scheduleFrom} />
-              </Table.Td>
+        {days.map(([date, events]) => (
+          <Table.Tbody key={date}>
+            <Table.Tr>
+              <Table.Th scope="rowgroup" colSpan={5} className={styles.day}>
+                <Title order={2} size="h3">
+                  {heading(date)}
+                </Title>
+              </Table.Th>
             </Table.Tr>
-          ))}
-        </Table.Tbody>
+            {events.map((event) => (
+              <Table.Tr key={`${event.reservation.id}-${event.type}`}>
+                <Table.Td>
+                  <EventInfo event={event} />
+                </Table.Td>
+                <Table.Td>{event.reservation.vessel.name}</Table.Td>
+                <Table.Td>{customerName(event)}</Table.Td>
+                <Table.Td>{event.reservation.vessel.home_port.name}</Table.Td>
+                <Table.Td>
+                  <ReservationLink id={event.reservation.id} scheduleFrom={from} />
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        ))}
       </Table>
-    </div>
+      {days.map(([date, events]) => (
+        <section key={date} aria-labelledby={`schedule-day-${date}`} className={styles.mobileCards}>
+          <Title id={`schedule-day-${date}`} order={2} size="h3">
+            {heading(date)}
+          </Title>
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            {events.map((event) => (
+              <ScheduleEventCard
+                key={`${event.reservation.id}-${event.type}`}
+                event={event}
+                scheduleFrom={from}
+              />
+            ))}
+          </SimpleGrid>
+        </section>
+      ))}
+    </>
   )
 }
 
@@ -207,6 +243,7 @@ export default function SchedulePage() {
   const pickedInCalendar = useRef(false)
   const queryClient = useQueryClient()
   const requestedFrom = searchParams.get('from')
+  const invalidLink = useLocation().state?.invalidScheduleDate === true
   const from = weekStartFor(isDate(requestedFrom) ? requestedFrom : todayInZagreb())
   const to = addDays(from, 6)
   const query = useQuery({
@@ -227,11 +264,13 @@ export default function SchedulePage() {
     if (requestedFrom !== from || searchParams.getAll('from').length > 1) {
       const nextParams = new URLSearchParams(searchParams)
       nextParams.set('from', from)
-      setSearchParams(nextParams, { replace: true })
+      setSearchParams(nextParams, {
+        replace: true,
+        state: { invalidScheduleDate: requestedFrom !== null && !isDate(requestedFrom) },
+      })
     }
   }, [from, requestedFrom, searchParams, setSearchParams])
 
-  // The calendar disappears with the empty week it belongs to, so focus moves to the new period.
   useEffect(() => {
     if (pickedInCalendar.current) periodRef.current?.focus()
     pickedInCalendar.current = false
@@ -267,16 +306,58 @@ export default function SchedulePage() {
   return (
     <Container size="xl" px={0} className={styles.page}>
       <Stack gap="md">
-        <Title order={1} className={styles.title}>
+        <Title order={1} style={{ overflowWrap: 'anywhere' }}>
           Raspored preuzimanja i povrata
         </Title>
 
+        {invalidLink && (
+          <Text role="status">Datum u poveznici nije valjan. Prikazan je tekući tjedan.</Text>
+        )}
         <Paper withBorder p="md">
           <Group className={styles.weekControls} justify="space-between" align="center" gap="sm">
             <div ref={periodRef} tabIndex={-1} className={styles.weekRange}>
               <Text fw={600}>Razdoblje</Text>
               <Text>{formatDateRange(from, to)}</Text>
             </div>
+            <Popover
+              opened={pickerOpened}
+              onChange={setPickerOpened}
+              position="bottom-start"
+              trapFocus
+              returnFocus
+              middlewares={{ shift: { crossAxis: true } }}
+            >
+              <Popover.Target>
+                <Button
+                  mih={44}
+                  variant="light"
+                  leftSection={<IconCalendarEvent size={18} aria-hidden />}
+                  onClick={() => setPickerOpened((opened) => !opened)}
+                >
+                  Promijeni razdoblje
+                </Button>
+              </Popover.Target>
+              <Popover.Dropdown className={calendarDropdownClass}>
+                <DatePicker
+                  // A new week must also reset the displayed month.
+                  key={from}
+                  {...inlineCalendarProps}
+                  role="group"
+                  aria-label="Odaberi datum u tjednu"
+                  withCellSpacing={false}
+                  defaultDate={from}
+                  maxDate={LAST_SUNDAY}
+                  value={from}
+                  getDayProps={(date) => ({ 'data-autofocus': date === from || undefined })}
+                  onChange={(value) => {
+                    if (!value) return
+                    const picked = weekStartFor(value)
+                    pickedInCalendar.current = picked !== from
+                    changeWeek(picked)
+                  }}
+                />
+              </Popover.Dropdown>
+            </Popover>
             <Button
               mih={44}
               variant="light"
@@ -322,68 +403,15 @@ export default function SchedulePage() {
               <Title order={2} size="h3">
                 Nema preuzimanja ni povrata
               </Title>
-              <Text>Za odabrano razdoblje nema rezervacija.</Text>
-              <Popover
-                opened={pickerOpened}
-                onChange={setPickerOpened}
-                position="bottom-start"
-                trapFocus
-                returnFocus
-                middlewares={{ shift: { crossAxis: true } }}
-              >
-                <Popover.Target>
-                  <Button
-                    mih={44}
-                    variant="light"
-                    leftSection={<IconCalendarEvent size={18} aria-hidden />}
-                    onClick={() => setPickerOpened((opened) => !opened)}
-                  >
-                    Promijeni razdoblje
-                  </Button>
-                </Popover.Target>
-                <Popover.Dropdown className={calendarDropdownClass}>
-                  <DatePicker
-                    // A new week must also reset the displayed month.
-                    key={from}
-                    {...inlineCalendarProps}
-                    role="group"
-                    aria-label="Odaberi datum u tjednu"
-                    withCellSpacing={false}
-                    defaultDate={from}
-                    maxDate={LAST_SUNDAY}
-                    value={from}
-                    getDayProps={(date) => ({ 'data-autofocus': date === from || undefined })}
-                    onChange={(value) => {
-                      if (!value) return
-                      const picked = weekStartFor(value)
-                      pickedInCalendar.current = picked !== from
-                      changeWeek(picked)
-                    }}
-                  />
-                </Popover.Dropdown>
-              </Popover>
+              <Text>
+                Prikazuju se samo dani preuzimanja i povrata. Plovilo može biti u najmu cijeli
+                tjedan.
+              </Text>
             </Stack>
           </Paper>
         )}
 
-        {query.data &&
-          days.map(([date, events]) => (
-            <section key={date} aria-labelledby={`schedule-day-${date}`} className={styles.day}>
-              <Title id={`schedule-day-${date}`} order={2} size="h3">
-                {dayHeading(date)}
-              </Title>
-              <ScheduleEventTable events={events} scheduleFrom={from} />
-              <SimpleGrid className={styles.mobileCards} cols={{ base: 1, sm: 2 }} spacing="sm">
-                {events.map((event) => (
-                  <ScheduleEventCard
-                    key={`${event.reservation.id}-${event.type}`}
-                    event={event}
-                    scheduleFrom={from}
-                  />
-                ))}
-              </SimpleGrid>
-            </section>
-          ))}
+        {days.length > 0 && <WeekEvents days={days} from={from} to={to} />}
       </Stack>
     </Container>
   )

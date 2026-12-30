@@ -3,6 +3,9 @@ import { apiGet, apiGetCsv, toQueryString } from './client'
 export interface CompanyStatistics {
   from: string
   to: string
+  active_vessels: number
+  occupied_days: number
+  period_days: number
   occupancy_percent: number
   reservation_count: number
   revenue: string

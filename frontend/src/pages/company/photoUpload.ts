@@ -30,6 +30,8 @@ export async function validatePhoto(file: File) {
 }
 
 export function photoError(error: unknown) {
+  if (error instanceof ApiError && error.status === 404)
+    return 'Plovilo ili fotografija više nisu dostupni.'
   if (error instanceof ApiError && error.code !== 'error')
     return (
       Object.values(error.errors ?? {})
@@ -53,7 +55,11 @@ export function usePhotoUpload() {
         uploaded.push(await uploadVesselPhoto(id, file))
       } catch (error) {
         failures.push(`${file.name} – ${photoError(error)}`)
-        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        if (
+          !(error instanceof ApiError) ||
+          error.status >= 500 ||
+          [401, 403, 404].includes(error.status)
+        ) {
           for (const skipped of files.slice(index + 1))
             failures.push(`${skipped.name} – prijenos nije pokrenut.`)
           break

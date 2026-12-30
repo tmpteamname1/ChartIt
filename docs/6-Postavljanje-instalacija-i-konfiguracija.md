@@ -595,6 +595,12 @@ Promjene ulaze u `main` kroz pull request. Pravilo grane traži odobrenje drugog
 
 Push u `main` automatski pokreće postavljanje na Renderu. Izvode se build i migracije, a nova verzija prima promet nakon uspješnog health checka. Projekti GitHub Actions i Render izvode vlastite provjere, pri čemu Render pokreće postavljanje čim se promijeni glavna grana. Ručno ponovno postavljanje pokreće se u Render > `chartit` > Manual Deploy.
 
+#### Provjera ranije evidentiranih preuzimanja
+
+Pri uvođenju provjere primopredaje iz direktorija `backend` pokrenite `python manage.py check_early_pickups`. Bez argumenata naredba samo ispisuje potvrđene najmove bez povrata kod kojih je datum preuzimanja u Zagrebu prije početka najma. Takav zapis može blokirati predaju drugom gostu.
+
+S tvrtkom provjerite je li plovilo stvarno predano. Ako jest ili to nije moguće utvrditi, zadržite zapis i provjerite stvarni povrat. Samo za potvrđen pogrešan unos sačuvajte izvorni redak izvještaja i razlog ispravka te pokrenite `python manage.py check_early_pickups --clear ID --expected-pickup VRIJEME`. Zamijenite ID brojem rezervacije i VRIJEME cijelom vrijednošću iza `preuzeto=`, uključujući vremensku zonu. Naredba pod zaključavanjem ponovno provjerava uvjete i uklanja samo pogrešno vrijeme preuzimanja. Status, datumi i zauzeće ostaju sačuvani. Ponovite pregled i provjerite obje rezervacije u panelu.
+
 #### Sigurnosne kopije
 
 Sigurnosne kopije baze nisu postavljene. Besplatna baza na Renderu nema automatske sigurnosne kopije, a demo podaci mogu se ponovno stvoriti naredbom `seed_catalog`. Fotografije u spremniku R2 nemaju zasebnu kopiju.

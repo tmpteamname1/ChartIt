@@ -1,7 +1,9 @@
 import threading
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import Client, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
@@ -478,6 +480,77 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(reservation.status, Status.CONFIRMED)
 
     # --- pickup and return ---
+
+    def test_future_rental_stays_booked_even_with_an_old_invalid_pickup(self):
+        self.client.force_login(self.owner)
+        reservation = self.reserve(self.vessel, 1, status=Status.CONFIRMED)
+        url = f'{BASE}{reservation.id}/'
+        self.assertEqual(self.post(url + 'pickup/').status_code, 409)
+        reservation.refresh_from_db()
+        self.assertIsNone(reservation.picked_up_at)
+        reservation.picked_up_at = timezone.now()
+        reservation.save()
+        self.assertEqual(self.post(url + 'return/').status_code, 409)
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, Status.CONFIRMED)
+        self.assertIsNone(reservation.returned_at)
+
+    def test_review_and_correct_legacy_pickup_without_releasing_either_rental(self):
+        today = self.reserve(self.vessel, 0, nights=1, status=Status.CONFIRMED)
+        at = timezone.now()
+        future = self.reserve(self.vessel, 1, status=Status.CONFIRMED, picked_up_at=at)
+        self.client.force_login(self.owner)
+        pickup = f'{BASE}{today.pk}/pickup/'
+        self.assertEqual(self.post(pickup).status_code, 409)
+        report = StringIO()
+        call_command('check_early_pickups', stdout=report)
+        self.assertIn(f'ID={future.pk} ', report.getvalue())
+        self.assertIn(at.isoformat(), report.getvalue())
+        with self.assertRaises(CommandError):
+            call_command(
+                'check_early_pickups',
+                clear=future.pk,
+                expected_pickup=(at - timedelta(seconds=1)).isoformat(),
+            )
+        future.refresh_from_db()
+        self.assertEqual(future.picked_up_at, at)
+        call_command(
+            'check_early_pickups',
+            clear=future.pk,
+            expected_pickup=at.isoformat(),
+            stdout=StringIO(),
+        )
+        future.refresh_from_db()
+        self.assertIsNone(future.picked_up_at)
+        self.assertEqual(future.status, Status.CONFIRMED)
+        self.assertEqual(self.post(pickup).status_code, 200)
+        self.assertEqual(self.post(f'{BASE}{future.pk}/pickup/').status_code, 409)
+        today.refresh_from_db()
+        with self.assertRaises(CommandError):
+            call_command(
+                'check_early_pickups',
+                clear=today.pk,
+                expected_pickup=today.picked_up_at.isoformat(),
+            )
+        self.assertEqual(self.post(f'{BASE}{today.pk}/return/').status_code, 200)
+        periods = self.client.get(f'/api/vessels/{self.vessel.pk}/busy-periods/').json()
+        self.assertIn(
+            {'start_date': future.start_date.isoformat(), 'end_date': future.end_date.isoformat()},
+            periods,
+        )
+
+    def test_turnaround_requires_return_but_not_a_day_between_rentals(self):
+        earlier = self.reserve(
+            self.vessel, -2, status=Status.CONFIRMED, picked_up_at=timezone.now()
+        )
+        later = self.reserve(self.vessel, 0, status=Status.CONFIRMED)
+        other = self.reserve(self.second_vessel, 0, status=Status.CONFIRMED)
+        self.client.force_login(self.employee)
+        self.assertEqual(self.post(f'{BASE}{later.id}/pickup/').status_code, 409)
+        self.assertEqual(self.post(f'{BASE}{other.id}/pickup/').status_code, 200)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.post(f'{BASE}{earlier.id}/return/').status_code, 200)
+        self.assertEqual(self.post(f'{BASE}{later.id}/pickup/').status_code, 200)
 
     def test_pickup_time_is_set_by_server(self):
         reservation = self.reserve(self.vessel, 0, nights=3, status=Status.CONFIRMED)
@@ -989,16 +1062,17 @@ class ConcurrentCompanyReservationTests(TransactionTestCase):
             total_price='200.00',
         )
 
-    def run_concurrently(self, calls):
+    def run_concurrently(self, calls, reservation_ids=None):
         """Svaki poziv (djelatnik, radnja, tijelo) ide u svojoj dretvi s vlastitim klijentom."""
         barrier = threading.Barrier(len(calls))
         results = {}
 
         def send(employee, client, action, payload):
+            reservation_id = (reservation_ids or {}).get(employee.pk, self.reservation.id)
             try:
                 barrier.wait(timeout=10)
                 response = client.post(
-                    f'{BASE}{self.reservation.id}/{action}/',
+                    f'{BASE}{reservation_id}/{action}/',
                     payload,
                     content_type='application/json',
                 )
@@ -1051,9 +1125,28 @@ class ConcurrentCompanyReservationTests(TransactionTestCase):
             ]
         )
 
+    def test_concurrent_pickups_of_two_rentals_on_one_vessel(self):
+        today = timezone.localdate()
+        self.reservation.status = Status.CONFIRMED
+        self.reservation.start_date = today - timedelta(days=2)
+        self.reservation.end_date = today
+        self.reservation.save()
+        later = Reservation.objects.get(pk=self.reservation.pk)
+        later.pk = None
+        later.start_date = today
+        later.end_date = today + timedelta(days=2)
+        later.save()
+        results = self.run_concurrently(
+            [(user, 'pickup', {}) for user in self.employees],
+            {self.employees[1].pk: later.pk},
+        )
+        self.assertCountEqual(results.values(), [(200, None), (409, 'invalid_status_transition')])
+        self.assertEqual(Reservation.objects.filter(picked_up_at__isnull=False).count(), 1)
+
     def test_concurrent_pickups_and_returns_each_succeed_once(self):
         self.reservation.status = Status.CONFIRMED
-        self.reservation.save(update_fields=['status'])
+        self.reservation.start_date = timezone.localdate()
+        self.reservation.save(update_fields=['status', 'start_date'])
 
         self.assert_exactly_one_succeeds([(user, 'pickup', {}) for user in self.employees])
         self.assertEqual(self.reservation.status, Status.CONFIRMED)

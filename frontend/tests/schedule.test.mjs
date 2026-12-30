@@ -164,7 +164,7 @@ test('week is stored in the URL, events are grouped with status, and detail retu
   await firstTable.getByRole('columnheader', { name: 'Korisnik' }).waitFor()
   await firstTable.getByText('Ana Kovač').waitFor()
   await firstTable.getByText('Split', { exact: true }).waitFor()
-  assert.equal(await page.getByText('Povrat nije evidentiran').count(), 0)
+  assert.equal(await page.getByText('Čeka evidenciju').count(), 0)
 
   await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).first().click()
   await page.getByRole('heading', { name: 'Detalji rezervacije #241' }).waitFor()
@@ -173,7 +173,7 @@ test('week is stored in the URL, events are grouped with status, and detail retu
   assert.match(page.url(), /from=2027-05-31/)
   await page.getByRole('button', { name: 'Sljedeći tjedan' }).click()
   await page.getByRole('heading', { name: 'Četvrtak, 10. lipnja' }).waitFor()
-  await page.getByRole('table').getByText('Povrat nije evidentiran').waitFor()
+  await page.getByRole('table').getByText('Čeka evidenciju').waitFor()
   assert.equal(await page.getByText('Preuzeto u 09:03').count(), 0)
   assert.match(page.url(), /from=2027-06-07/)
   assert(
@@ -185,7 +185,7 @@ test('week is stored in the URL, events are grouped with status, and detail retu
     ),
   )
   await page.reload()
-  await page.getByRole('table').getByText('Povrat nije evidentiran').waitFor()
+  await page.getByRole('table').getByText('Čeka evidenciju').waitFor()
   assert.match(page.url(), /from=2027-06-07/)
 })
 
@@ -199,7 +199,7 @@ test('an owner sees the completed return on the mobile schedule in Zagreb time',
     await route.fulfill({ json: booking })
   })
   await page.goto(`${schedulePath}?from=2027-06-07`)
-  await page.getByText('Povrat nije evidentiran').filter({ visible: true }).waitFor()
+  await page.getByText('Čeka evidenciju').filter({ visible: true }).waitFor()
   await page.getByRole('link', { name: 'Otvori rezervaciju #241' }).click()
   await page.getByRole('button', { name: 'Evidentiraj povrat' }).click()
   await page.getByText('Povrat je evidentiran. Najam je završen.').waitFor()
@@ -207,7 +207,7 @@ test('an owner sees the completed return on the mobile schedule in Zagreb time',
   await page.getByText('Vraćeno u 00:15').filter({ visible: true }).waitFor()
   assert.match(page.url(), /from=2027-06-07/)
   assert.equal(await page.getByRole('table').count(), 0)
-  assert.equal(await page.getByText('Povrat nije evidentiran').count(), 0)
+  assert.equal(await page.getByText('Čeka evidenciju').count(), 0)
 })
 
 test('empty schedule can change week on a narrow screen', async (t) => {
@@ -216,7 +216,11 @@ test('empty schedule can change week on a narrow screen', async (t) => {
   await page.goto(`${schedulePath}?from=2027-06-07`)
 
   await page.getByText('Nema preuzimanja ni povrata').waitFor()
-  await page.getByText('Za odabrano razdoblje nema rezervacija.').waitFor()
+  await page
+    .getByText(
+      'Prikazuju se samo dani preuzimanja i povrata. Plovilo može biti u najmu cijeli tjedan.',
+    )
+    .waitFor()
   await page.getByRole('button', { name: 'Promijeni razdoblje' }).click()
   const calendar = page.getByRole('group', { name: 'Odaberi datum u tjednu' })
   await calendar.getByRole('button', { name: 'Sljedeći mjesec' }).waitFor()
@@ -308,6 +312,8 @@ test('a missing, invalid or midweek date in the URL becomes the Monday of a week
       const { page } = await setup(subtest, { events: [] })
       await page.goto(schedulePath + query)
       await page.waitForURL(`**${schedulePath}?from=${monday}`)
+      if (query === '?from=2027-02-30')
+        await page.getByText(/Datum u poveznici nije valjan/).waitFor()
       await page.getByText('Nema preuzimanja ni povrata').waitFor()
     })
   }
@@ -495,4 +501,28 @@ test('long names fit beside the side menu at every breakpoint', async (t) => {
     assert.equal(await page.getByRole('table').count(), width < 992 ? 0 : 1, String(width))
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), width)
   }
+})
+
+test('week links keep their date in a fresh navigation and controls wrap with large type', async (t) => {
+  const { page } = await setup(t, { width: 390, height: 860 })
+  await page.goto(schedulePath + '?from=2027-06-05')
+  const link = page.getByRole('link', { name: 'Otvori rezervaciju #241' })
+  const url = await link.getAttribute('href')
+  assert.match(url, /scheduleFrom=2027-05-31#primopredaja/)
+  await page.addStyleTag({ content: 'html {font-size:32px!important}' })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  for (const name of ['Prethodni tjedan', 'Sljedeći tjedan', 'Promijeni razdoblje']) {
+    const label = page.getByRole('button', { name }).locator('.mantine-Button-label')
+    assert(
+      await label.evaluate(
+        (el) => el.clientWidth >= el.scrollWidth && el.clientHeight >= el.scrollHeight,
+      ),
+    )
+  }
+  await page.goto(url)
+  await page.locator('#primopredaja:focus').waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: 'Povratak na raspored' }).getAttribute('href'),
+    schedulePath + '?from=2027-05-31',
+  )
 })

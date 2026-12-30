@@ -16,7 +16,7 @@ import { useMediaQuery } from '@mantine/hooks'
 import { IconSailboat } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 import { authKeys, type CurrentUser } from '../../api/auth'
 import { catalogKeys } from '../../api/catalog'
 import { ApiError } from '../../api/client'
@@ -118,7 +118,7 @@ function PeriodList({ periods }: { periods: Unavailability[] }) {
       <Card>
         <Text fw={600}>Nema razdoblja nedostupnosti</Text>
         <Text size="sm" c="dimmed">
-          Plovilo je u ponudi u svim slobodnim terminima.
+          Za ovo plovilo nije unesen servis ni drugi razlog nedostupnosti.
         </Text>
       </Card>
     )
@@ -130,17 +130,17 @@ function PeriodList({ periods }: { periods: Unavailability[] }) {
         <Table tabularNums aria-label="Razdoblja nedostupnosti">
           <Table.Thead bg="blue.0">
             <Table.Tr>
+              <Table.Th w="48%">Razlog</Table.Th>
               <Table.Th>Početak</Table.Th>
-              <Table.Th>Kraj</Table.Th>
-              <Table.Th w="55%">Razlog</Table.Th>
+              <Table.Th>Ponovno dostupno od</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
             {periods.map((period) => (
               <Table.Tr key={period.id}>
+                <Table.Td className={styles.wrap}>{period.reason || '–'}</Table.Td>
                 <Table.Td>{formatDate(period.start_date)}</Table.Td>
                 <Table.Td>{formatDate(period.end_date)}</Table.Td>
-                <Table.Td className={styles.wrap}>{period.reason || '–'}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
@@ -162,7 +162,7 @@ function PeriodList({ periods }: { periods: Unavailability[] }) {
               </div>
               <div>
                 <Text size="xs" c="dimmed">
-                  Kraj
+                  Ponovno dostupno od
                 </Text>
                 <Text fw={600}>{formatDate(period.end_date)}</Text>
               </div>
@@ -293,6 +293,7 @@ function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: st
             <DatePickerInput
               {...calendarProps('Početak', mobile)}
               {...startField}
+              placeholder="Početak servisa"
               getDayAriaLabel={formatDate}
               required
               minDate={today}
@@ -305,6 +306,7 @@ function PeriodForm({ vesselId, vesselName }: { vesselId: number; vesselName: st
             <DatePickerInput
               {...calendarProps('Kraj', mobile)}
               {...endField}
+              placeholder="Prvi slobodan dan"
               getDayAriaLabel={formatDate}
               required
               minDate={earliestEnd}
@@ -370,6 +372,7 @@ function VesselNotFound() {
 }
 
 function VesselUnavailability({ id }: { id: number }) {
+  const { search } = useLocation()
   const retry = (count: number, error: Error) =>
     count < 3 && !(error instanceof ApiError && error.status < 500)
   const client = useQueryClient()
@@ -411,6 +414,9 @@ function VesselUnavailability({ id }: { id: number }) {
     <Stack>
       <div>
         <Title order={1}>Nedostupnost plovila</Title>
+        <Button component={Link} to={`/tvrtka/flota${search}`} variant="subtle">
+          Povratak na flotu
+        </Button>
         {vessel.data && (
           <Text fw={600} className={styles.wrap}>
             {vessel.data.name} · {vessel.data.home_port.name}
