@@ -2,7 +2,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Container,
   EmptyState,
   Group,
@@ -19,7 +18,6 @@ import {
   TextInput,
   Textarea,
   Title,
-  VisuallyHidden,
 } from '@mantine/core'
 import { DatePickerInput } from '@mantine/dates'
 import { useMediaQuery } from '@mantine/hooks'
@@ -31,7 +29,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '../../auth/AuthContext'
 import { PAGE_SIZE } from '../../api/catalog'
@@ -61,10 +59,16 @@ import { calendarProps } from '../../components/calendarProps'
 import { useClearableField } from '../../components/useClearableField'
 import { PausedLoad } from '../../components/PageLoader'
 import { LoadError } from '../../components/LoadError'
-import { formatDateRange, formatPrice } from '../../utils/format'
+import { rememberReservation, useReservationFocus } from '../../components/useReservationFocus'
+import { OfferReview } from '../../components/OfferReview'
+import { offerConflict, reviewedOffer, useOfferReview } from '../../components/useOfferReview'
+import { useReservationLayout } from './useReservationLayout'
+import { DecisionSummary } from './DecisionSummary'
+import { formatDate, formatDateRange, formatPrice } from '../../utils/format'
 import { rentalDays, servicePricesMatch } from '../../utils/quote'
 import { todayInZagreb } from '../../utils/rentalPeriod'
 import ForbiddenPage from '../errors/ForbiddenPage'
+import styles from './CompanyReservationsPage.module.css'
 
 const STATUS_OPTIONS = Object.entries(RESERVATION_STATUS_LABELS).map(([value, label]) => ({
   value,
@@ -82,7 +86,7 @@ function positiveInteger(value: string | null): number | undefined {
 }
 
 function isDate(value: string | null): value is string {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  if (!value || value.startsWith('0000-') || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const parsed = new Date(`${value}T00:00:00Z`)
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
@@ -120,6 +124,7 @@ function readFilters(params: URLSearchParams): CompanyReservationFilters {
   const reversed = from && to && from > to
 
   return {
+    search: params.get('search')?.trim() || undefined,
     status: isReservationStatus(statusValue) ? statusValue : undefined,
     vessel: positiveInteger(params.get('vessel')),
     start_date_from: reversed ? undefined : from,
@@ -144,145 +149,106 @@ function feedbackFor(error: unknown, fields: string[]): string | undefined {
   return undefined
 }
 
-function cancellationUnavailable({ status, picked_up_at }: CompanyReservation) {
-  if (status === 'COMPLETED') return 'Najam je završen i više se ne može otkazati.'
-  if (status === 'CANCELLED') return 'Rezervacija je već otkazana.'
-  if (status === 'REJECTED') return 'Odbijeni zahtjev nije moguće otkazati.'
-  if (picked_up_at) return 'Otkazivanje nije dostupno nakon preuzimanja.'
-  return 'Otkazivanje nije dostupno.'
-}
-
 type ReservationListProps = {
   reservations: CompanyReservation[]
-  selectedId: number | null
-  onSelect: (id: number) => void
-  cancelAction: ReactNode
+  onCancel: (reservation: CompanyReservation) => void
+  disabled: boolean
   reservationSearch: string
+  columns: number
 }
 
-function ReservationRows({
+function ReservationList({
   reservations,
-  selectedId,
-  onSelect,
-  cancelAction,
+  onCancel,
+  disabled,
   reservationSearch,
+  columns,
 }: ReservationListProps) {
-  return (
-    <Table highlightOnHover aria-label="Rezervacije tvrtke">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>
-            <VisuallyHidden>Odabir</VisuallyHidden>
-          </Table.Th>
-          <Table.Th>Rezervacija</Table.Th>
-          <Table.Th>Plovilo</Table.Th>
-          <Table.Th>Korisnik</Table.Th>
-          <Table.Th>Termin najma</Table.Th>
-          <Table.Th>Status</Table.Th>
-          <Table.Th ta="right">Detalji</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {reservations.map((reservation) => (
-          <Fragment key={reservation.id}>
-            <Table.Tr bg={selectedId === reservation.id ? 'blue.0' : undefined}>
-              <Table.Td>
-                <Checkbox
-                  checked={selectedId === reservation.id}
-                  aria-label={`Odaberi rezervaciju #${reservation.id}`}
-                  onChange={() => onSelect(reservation.id)}
-                />
-              </Table.Td>
-              <Table.Th scope="row">#{reservation.id}</Table.Th>
-              <Table.Td>{reservation.vessel.name}</Table.Td>
-              <Table.Td>{customerName(reservation.customer)}</Table.Td>
-              <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                {formatDateRange(reservation.start_date, reservation.end_date)}
-              </Table.Td>
-              <Table.Td>
-                <ReservationBadge status={reservation.status} />
-              </Table.Td>
-              <Table.Td ta="right">
-                <Button
-                  component={Link}
-                  to={`/tvrtka/rezervacije/${reservation.id}`}
-                  state={{ from: 'reservations', reservationSearch }}
-                  variant="subtle"
-                  mih={44}
-                  aria-label={`Otvori rezervaciju #${reservation.id}`}
-                >
-                  Otvori →
-                </Button>
-              </Table.Td>
-            </Table.Tr>
-            {selectedId === reservation.id && cancelAction && (
-              <Table.Tr bg="blue.0">
-                <Table.Td colSpan={7}>{cancelAction}</Table.Td>
-              </Table.Tr>
-            )}
-          </Fragment>
-        ))}
-      </Table.Tbody>
-    </Table>
-  )
-}
-
-function ReservationCards({
-  reservations,
-  selectedId,
-  onSelect,
-  cancelAction,
-  reservationSearch,
-}: ReservationListProps) {
-  return (
-    <SimpleGrid cols={{ base: 1, sm: 2 }}>
-      {reservations.map((reservation) => (
-        <Card
-          key={reservation.id}
-          withBorder
-          bg={selectedId === reservation.id ? 'blue.0' : undefined}
+  const cards = columns > 0
+  const rows = reservations.map((reservation) => {
+    const { id, vessel, customer, status, start_date, end_date } = reservation
+    const dates = formatDateRange(start_date, end_date)
+    const badge = <ReservationBadge status={status} />
+    const actions = (
+      <Group
+        justify={cards ? 'start' : 'end'}
+        gap="xs"
+        role="group"
+        aria-label={`Rezervacija #${id}`}
+      >
+        <Button
+          component={Link}
+          to={`/tvrtka/rezervacije/${id}`}
+          id={'reservation-' + id}
+          state={{ from: 'reservations', reservationSearch }}
+          onClick={() => rememberReservation(id)}
+          variant="light"
+          px="sm"
+          aria-label={`Otvori rezervaciju #${id}`}
         >
-          <Stack gap="sm">
-            <Group justify="space-between" align="flex-start" wrap="wrap">
-              <Text fw={700}>
-                {selectedId === reservation.id ? 'Odabrano' : 'Rezervacija'} #{reservation.id}
-              </Text>
-              <ReservationBadge status={reservation.status} />
-            </Group>
-            <div>
-              <Text>{reservation.vessel.name}</Text>
-              <Text size="sm" c="dimmed">
-                {customerName(reservation.customer)}
-              </Text>
-              <Text size="sm" c="dimmed">
-                {formatDateRange(reservation.start_date, reservation.end_date)}
-              </Text>
-            </div>
-            <Group grow role="group" aria-label={`Rezervacija #${reservation.id}`}>
-              <Button
-                variant={selectedId === reservation.id ? 'filled' : 'light'}
-                aria-pressed={selectedId === reservation.id}
-                onClick={() => onSelect(reservation.id)}
-                mih={44}
-              >
-                {selectedId === reservation.id ? 'Odabrano' : 'Odaberi'}
-              </Button>
-              <Button
-                component={Link}
-                to={`/tvrtka/rezervacije/${reservation.id}`}
-                state={{ from: 'reservations', reservationSearch }}
-                variant="subtle"
-                mih={44}
-                aria-label={`Otvori rezervaciju #${reservation.id}`}
-              >
-                Otvori →
-              </Button>
-            </Group>
-            {selectedId === reservation.id && cancelAction}
-          </Stack>
-        </Card>
-      ))}
-    </SimpleGrid>
+          Otvori
+        </Button>
+        {reservation.can_cancel && (
+          <Button
+            variant="subtle"
+            color="red.9"
+            disabled={disabled}
+            px="sm"
+            aria-label={`Otkaži rezervaciju #${id}`}
+            onClick={() => onCancel(reservation)}
+          >
+            Otkaži
+          </Button>
+        )}
+      </Group>
+    )
+    return cards ? (
+      <Card key={id} component="article" aria-label={`Rezervacija #${id}`}>
+        <Stack gap="sm" h="100%">
+          <Group justify="space-between">
+            <Text fw={700}>Rezervacija #{id}</Text>
+            {badge}
+          </Group>
+          <div>
+            <Text fw={600}>{vessel.name}</Text>
+            <Text>{customerName(customer)}</Text>
+            <Text size="sm" c="dimmed">
+              {dates}
+            </Text>
+          </div>
+          <div style={{ marginTop: 'auto' }}>{actions}</div>
+        </Stack>
+      </Card>
+    ) : (
+      <Table.Tr key={id}>
+        <Table.Th scope="row">#{id}</Table.Th>
+        <Table.Td>{vessel.name}</Table.Td>
+        <Table.Td>{customerName(customer)}</Table.Td>
+        <Table.Td>{dates}</Table.Td>
+        <Table.Td>{badge}</Table.Td>
+        <Table.Td>{actions}</Table.Td>
+      </Table.Tr>
+    )
+  })
+  if (cards) return <SimpleGrid cols={columns}>{rows}</SimpleGrid>
+  return (
+    <Paper withBorder>
+      <Table layout="fixed" highlightOnHover aria-label="Rezervacije tvrtke">
+        <Table.Thead style={{ overflowWrap: 'normal' }}>
+          <Table.Tr>
+            <Table.Th w="6rem">Broj</Table.Th>
+            <Table.Th>Plovilo</Table.Th>
+            <Table.Th>Korisnik</Table.Th>
+            <Table.Th w="14rem">Termin najma</Table.Th>
+            <Table.Th w="11rem">Status</Table.Th>
+            <Table.Th w="13rem" ta="right">
+              Radnje
+            </Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>{rows}</Table.Tbody>
+      </Table>
+    </Paper>
   )
 }
 
@@ -293,12 +259,11 @@ export default function CompanyReservationsPage() {
 
 function CompanyReservationsContent({ userId }: { userId: number }) {
   const mobile = useMediaQuery('(width < 48em)', undefined, { getInitialValueInEffect: false })
-  const cards = useMediaQuery('(width < 62em)', undefined, { getInitialValueInEffect: false })
+  const { ref: layoutRef, table, columns, measured } = useReservationLayout(61)
   const [searchParams, setSearchParams] = useSearchParams()
-  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [addOpened, setAddOpened] = useState(false)
   const [checkingList, setCheckingList] = useState(false)
-  const [cancelForId, setCancelForId] = useState<number | null>(null)
+  const [cancelFor, setCancelFor] = useState<Pick<CompanyReservation, 'id' | 'status'> | null>(null)
   const [cancelReason, setCancelReason] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
   const [customer, setCustomer] = useState<CustomerLookup | null>(null)
@@ -306,6 +271,9 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const [people, setPeople] = useState<string | number>(1)
   const [rentalPeriod, setRentalPeriod] = useState<[string | null, string | null]>([null, null])
   const [serviceIds, setServiceIds] = useState<number[]>([])
+  const [createdId, setCreatedId] = useState<number | null>(null)
+  const lookupEmail = useRef<HTMLInputElement>(null)
+  const vesselInput = useRef<HTMLInputElement>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [cancelFeedback, setCancelFeedback] = useState<string | null>(null)
   const lookupSequence = useRef(0)
@@ -333,6 +301,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   const filters = readFilters(searchParams)
   const page = readPage(searchParams)
+  const [searchText, setSearchText] = useState(filters.search ?? '')
+  const [appliedSearch, setAppliedSearch] = useState(filters.search)
+  if (appliedSearch !== filters.search) {
+    setAppliedSearch(filters.search)
+    setSearchText(filters.search ?? '')
+  }
   const listQuery = useQuery({
     queryKey: reservationKeys.companyList(filters, page),
     queryFn: ({ signal }) => getCompanyReservations(filters, page, signal).catch(handleAccessError),
@@ -345,6 +319,22 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     retry: false,
   })
 
+  // Booking options contain only active vessels. A saved history link can refer to a retired one.
+  const historyId =
+    filters.vessel && vesselsQuery.data && !vesselsQuery.data.some((v) => v.id === filters.vessel)
+      ? filters.vessel
+      : undefined
+  const matchingRow =
+    !listQuery.isPlaceholderData &&
+    listQuery.data?.results.find((row) => row.vessel.id === historyId)
+  const history = useQuery({
+    queryKey: [...reservationKeys.companyVessels(), 'including-inactive'],
+    queryFn: ({ signal }) => getCompanyReservationVessels(signal, true).catch(handleAccessError),
+    enabled: !!historyId && !matchingRow && listQuery.isSuccess && !listQuery.isPlaceholderData,
+    retry: false,
+  })
+  const historyVessel =
+    (matchingRow && matchingRow.vessel) || history.data?.find((v) => v.id === historyId)
   const vesselId = vesselValue ? Number(vesselValue) : undefined
   const selectedVessel = vesselsQuery.data?.find((vessel) => vessel.id === vesselId)
   const missingVessel = vesselsQuery.isSuccess && vesselId !== undefined && !selectedVessel
@@ -425,6 +415,15 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     },
     onError: (error, variables) => {
       if (recheckAccess(error)) return
+      if (error instanceof ApiError && error.errors?.customer_email) setCustomer(null)
+      if (offerConflict(error) || (error instanceof ApiError && error.errors?.services)) {
+        for (const queryKey of [
+          reservationKeys.companyVessels(),
+          reservationKeys.vesselServices(variables.vessel),
+          reservationKeys.quotes(variables.vessel),
+        ])
+          void queryClient.invalidateQueries({ queryKey })
+      }
       if (
         isUnknownOutcome(error) ||
         (error instanceof ApiError && error.code === 'period_unavailable')
@@ -435,9 +434,18 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   })
   const cancel = useMutation({
     mutationKey,
-    mutationFn: async ({ id, reason }: { id: number; reason: string; vesselId: number }) => {
+    mutationFn: async ({
+      id,
+      status,
+      reason,
+    }: {
+      id: number
+      status: CompanyReservation['status']
+      reason: string
+      vesselId: number
+    }) => {
       if (!navigator.onLine) throw new OfflineError()
-      return cancelCompanyReservation(id, reason)
+      return cancelCompanyReservation(id, status, reason)
     },
     networkMode: 'always',
     retry: false,
@@ -453,10 +461,10 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     },
   })
 
-  const selectedReservation = listQuery.data?.results.find((item) => item.id === selectedId)
   const accessDenied =
     listQuery.data === null ||
     vesselsQuery.data === null ||
+    (!!historyId && history.data === null) ||
     [lookup.error, create.error, cancel.error].some(
       (error) => error instanceof ApiError && error.status === 403,
     )
@@ -474,8 +482,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     // oxlint-disable-next-line react/set-state-in-effect -- losing company access must discard all cached UI state and drafts
     setAddOpened(false)
     setCheckingList(false)
-    setSelectedId(null)
-    setCancelForId(null)
+    setCancelFor(null)
     setCancelReason('')
     setCustomerEmail('')
     setCustomer(null)
@@ -489,20 +496,30 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   const cancellationTarget = accessDenied
     ? undefined
-    : listQuery.data?.results.find((item) => item.id === cancelForId)
+    : listQuery.data?.results.find((item) => item.id === cancelFor?.id)
   useEffect(() => {
-    if (cancelForId === null || cancellationTarget?.can_cancel) return
+    if (
+      !cancelFor ||
+      (cancellationTarget?.can_cancel && cancellationTarget.status === cancelFor.status)
+    )
+      return
+    if (cancellationTarget?.can_cancel && cancellationTarget.status !== cancelFor.status) {
+      // oxlint-disable-next-line react/set-state-in-effect -- report a status change from the refreshed list
+      setCancelFeedback(
+        'Status rezervacije se promijenio. Ponovno provjerite rezervaciju prije otkazivanja.',
+      )
+    }
     // The refreshed API data invalidated this target, so discard its local cancellation draft.
     // oxlint-disable-next-line react/set-state-in-effect -- server refresh must close this stale dialog
-    setCancelForId(null)
+    setCancelFor(null)
     setCancelReason('')
     resetCancel()
-  }, [cancelForId, cancellationTarget?.can_cancel, resetCancel])
+  }, [cancelFor, cancellationTarget?.can_cancel, cancellationTarget?.status, resetCancel])
 
   useEffect(() => {
     if (!create.isError) return
     const invalid = addFormRef.current?.querySelector<HTMLElement>(
-      '[aria-invalid="true"]:not(:disabled)',
+      '[aria-invalid="true"]:not(:disabled), [data-feedback]',
     )
     const target =
       invalid?.getAttribute('role') === 'group'
@@ -569,7 +586,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     !bookingPending
 
   function updateFilters(next: CompanyReservationFilters) {
-    setSelectedId(null)
     setSearchParams(toQueryString(next))
   }
 
@@ -579,10 +595,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       start_date_from: value[0] ?? undefined,
       start_date_to: value[1] ?? undefined,
     })
-  }
-
-  function chooseReservation(id: number) {
-    setSelectedId((current) => (current === id ? null : id))
   }
 
   function clearAddForm() {
@@ -597,7 +609,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   }
 
   function openAddDialog() {
-    if (!checkingList) clearAddForm()
+    setCreatedId(null)
     setCheckingList(false)
     setFeedback(null)
     setAddOpened(true)
@@ -626,17 +638,18 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
 
   function closeCancelDialog() {
     if (cancel.isPending) return
-    setCancelForId(null)
+    setCancelFor(null)
     setCancelReason('')
     cancel.reset()
   }
 
-  function openCancelDialog() {
+  function openCancelDialog(selectedReservation: CompanyReservation) {
+    setCreatedId(null)
     if (!selectedReservation?.can_cancel || !listReady || bookingPending) return
     setCancelReason('')
     setFeedback(null)
     cancel.reset()
-    setCancelForId(selectedReservation.id)
+    setCancelFor({ id: selectedReservation.id, status: selectedReservation.status })
   }
 
   function stopCustomerLookup() {
@@ -647,6 +660,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   }
 
   function searchCustomer() {
+    if (!emailLooksValid || lookup.isPending || create.isPending) return
     const email = customerEmail.trim()
     lookupAbort.current?.abort()
     const controller = new AbortController()
@@ -659,8 +673,14 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       { email, signal: controller.signal },
       {
         onSuccess: (result) => {
-          if (lookupSequence.current === requestId && !controller.signal.aborted)
+          if (lookupSequence.current === requestId && !controller.signal.aborted) {
             setCustomer(result)
+            requestAnimationFrame(() => vesselInput.current?.focus())
+          }
+        },
+        onError: () => {
+          if (lookupSequence.current === requestId)
+            requestAnimationFrame(() => lookupEmail.current?.focus())
         },
       },
     )
@@ -672,12 +692,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       !customer ||
       vesselId === undefined ||
       !quote ||
+      !offer ||
       queryClient.isMutating({ mutationKey })
     )
       return
     create.mutate(
       {
+        expected_total: quote.total,
+        expected_offer: offer,
         customer_email: customer.email,
+        expected_customer_id: customer.id,
         vessel: vesselId,
         number_of_people: peopleNumber,
         start_date: startDate!,
@@ -686,8 +710,9 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       },
       {
         onSuccess: (reservation) => {
+          setCreatedId(reservation.id)
           setFeedback(
-            `Rezervacija #${reservation.id} je spremljena. Korisnik će primiti obavijest e-poštom.`,
+            `Rezervacija #${reservation.id} je spremljena. Sustav će pokušati poslati obavijest e-poštom.`,
           )
           setAddOpened(false)
           clearAddForm()
@@ -699,6 +724,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   function cancelReservation() {
     if (
       !cancellationTarget?.can_cancel ||
+      cancellationTarget.status !== cancelFor?.status ||
       cancel.isPending ||
       !listReady ||
       queryClient.isMutating({ mutationKey }) > 0
@@ -708,17 +734,17 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     cancel.mutate(
       {
         id: cancellationTarget.id,
+        status: cancelFor.status,
         reason: cancelReason.trim(),
         vesselId: cancellationTarget.vessel.id,
       },
       {
         onSuccess: (reservation) => {
           setFeedback(
-            `Rezervacija #${reservation.id} je otkazana. Korisnik će primiti obavijest e-poštom.`,
+            `Rezervacija #${reservation.id} je otkazana. Sustav će pokušati poslati obavijest e-poštom.`,
           )
           setCancelFeedback(null)
-          if (selectedId === reservation.id) setSelectedId(null)
-          setCancelForId(null)
+          setCancelFor(null)
           setCancelReason('')
         },
         onError: (error) => {
@@ -733,6 +759,18 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     )
   }
 
+  useReservationFocus(listReady && measured)
+  const offer =
+    quoteReady && selectedVessel && quote?.available
+      ? reviewedOffer(selectedVessel, quote, selectedServices)
+      : undefined
+  const { baseline, changed: offerUpdated } = useOfferReview(
+    vesselId,
+    offer ??
+      (selectedVessel ? reviewedOffer(selectedVessel, undefined, selectedServices) : undefined),
+  )
+  const changed = !!offer && (offerUpdated || offerConflict(createError))
+
   if (accessDenied) {
     return <ForbiddenPage />
   }
@@ -746,8 +784,29 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     return <Navigate replace to={'/tvrtka/rezervacije' + toQueryString(filters)} />
   }
 
+  if (
+    historyId &&
+    !historyVessel &&
+    listQuery.isSuccess &&
+    !listQuery.isPlaceholderData &&
+    history.isSuccess &&
+    !history.isFetching &&
+    history.data
+  ) {
+    return (
+      <Navigate
+        replace
+        to={'/tvrtka/rezervacije' + toQueryString({ ...filters, vessel: undefined })}
+      />
+    )
+  }
+  const normalized = toQueryString({ ...filters, page: page > 1 ? page : undefined })
+  if (normalized.slice(1) !== searchParams.toString()) {
+    return <Navigate replace to={'/tvrtka/rezervacije' + normalized} />
+  }
   const data = listQuery.data
   const hasFilters = Boolean(
+    filters.search ||
     filters.status ||
     filters.vessel !== undefined ||
     filters.start_date_from ||
@@ -814,33 +873,15 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
       pending={listQuery.isFetching}
     />
   ) : null
-  const cancelAction =
-    selectedReservation &&
-    (selectedReservation.can_cancel ? (
-      <Group justify="flex-end">
-        <Button
-          color="red.9"
-          variant="outline"
-          onClick={openCancelDialog}
-          disabled={!listReady || bookingPending}
-        >
-          Otkaži rezervaciju
-        </Button>
-      </Group>
-    ) : (
-      <Text role="status" size="sm" c="gray.8">
-        {cancellationUnavailable(selectedReservation)}
-      </Text>
-    ))
-  const listProps = {
-    selectedId,
-    onSelect: chooseReservation,
-    cancelAction,
-    reservationSearch: searchParams.toString(),
-  }
   const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())
   return (
-    <Container size="xl" px={0} style={{ overflowWrap: 'anywhere' }}>
+    <Container
+      className={styles.actions}
+      ref={layoutRef}
+      size="xl"
+      px={0}
+      style={{ overflowWrap: 'anywhere' }}
+    >
       <Stack gap="lg">
         <Group justify="space-between" align="center" gap="sm" wrap="wrap">
           <Title order={1}>Rezervacije tvrtke</Title>
@@ -875,6 +916,19 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             onClose={() => setFeedback(null)}
           >
             {feedback}
+            {createdId && (
+              <div>
+                <Button
+                  component={Link}
+                  to={`/tvrtka/rezervacije/${createdId}`}
+                  state={{ from: 'reservations', reservationSearch: searchParams.toString() }}
+                  variant="light"
+                  mt="xs"
+                >
+                  Otvori spremljenu rezervaciju #{createdId}
+                </Button>
+              </div>
+            )}
           </Alert>
         )}
         {cancelFeedback && (
@@ -889,7 +943,36 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           </Alert>
         )}
 
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            updateFilters({ ...filters, search: searchText.trim() || undefined })
+          }}
+        >
+          <Group align="end" gap="xs">
+            <TextInput
+              label="Broj rezervacije, ime ili prikazana e-pošta korisnika"
+              style={{ flex: '1 1 16rem' }}
+              value={searchText}
+              onChange={(event) => setSearchText(event.currentTarget.value)}
+            />
+            <Button type="submit" variant="light">
+              Pretraži
+            </Button>
+            {hasFilters && (
+              <Button
+                variant="subtle"
+                onClick={() => {
+                  setSearchText('')
+                  setSearchParams({})
+                }}
+              >
+                Poništi filtre
+              </Button>
+            )}
+          </Group>
+        </form>
+        <SimpleGrid cols={columns}>
           <Select
             label="Status"
             data={[{ value: '', label: 'Svi statusi' }, ...STATUS_OPTIONS]}
@@ -903,6 +986,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             label="Plovilo"
             data={[
               { value: '', label: 'Sva plovila' },
+              ...(historyId
+                ? [
+                    {
+                      value: String(historyId),
+                      label: historyVessel
+                        ? historyVessel.name + ' · #' + historyId
+                        : 'Plovilo #' + historyId,
+                    },
+                  ]
+                : []),
               ...(vesselsQuery.data ?? []).map((vessel) => ({
                 value: String(vessel.id),
                 label: `${vessel.name} · ${vessel.home_port.name}`,
@@ -917,6 +1010,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             type="range"
             {...calendarProps('Razdoblje početka najma', mobile)}
             {...periodFilterField}
+            style={{ gridColumn: '1 / -1' }}
+            valueFormatter={() =>
+              filters.start_date_from && filters.start_date_to
+                ? formatDateRange(filters.start_date_from, filters.start_date_to)
+                : filters.start_date_from
+                  ? 'Od ' + formatDate(filters.start_date_from)
+                  : filters.start_date_to
+                    ? 'Do ' + formatDate(filters.start_date_to)
+                    : ''
+            }
             placeholder="Odaberite datume"
             allowSingleDateInRange
             value={[filters.start_date_from ?? null, filters.start_date_to ?? null]}
@@ -951,7 +1054,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 <Button
                   mih={44}
                   onClick={() => {
-                    setSelectedId(null)
                     setSearchParams({})
                   }}
                 >
@@ -966,22 +1068,22 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               <Text role="status">Aktualizacija popisa rezervacija…</Text>
             )}
             <div style={{ opacity: listQuery.isPlaceholderData ? 0.6 : 1 }}>
-              {cards ? (
-                <ReservationCards reservations={data.results} {...listProps} />
-              ) : (
-                <Paper withBorder style={{ overflow: 'auto' }}>
-                  <ReservationRows reservations={data.results} {...listProps} />
-                </Paper>
-              )}
+              <ReservationList
+                reservations={data.results}
+                columns={table ? 0 : columns}
+                disabled={!listReady || bookingPending}
+                onCancel={openCancelDialog}
+                reservationSearch={searchParams.toString()}
+              />
             </div>
             {pageCount > 1 && (
               <Pagination
                 role="navigation"
                 aria-label="Stranice rezervacija tvrtke"
+                withEdges
                 total={pageCount}
                 value={page}
                 onChange={(nextPage) => {
-                  setSelectedId(null)
                   setSearchParams(
                     toQueryString({ ...filters, page: nextPage > 1 ? nextPage : undefined }),
                   )
@@ -994,13 +1096,17 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         ) : null}
 
         <Modal
-          opened={cancellationTarget?.can_cancel === true}
+          opened={
+            cancellationTarget?.can_cancel === true &&
+            cancellationTarget.status === cancelFor?.status
+          }
           returnFocus={!feedback}
           onClose={closeCancelDialog}
           title="Otkazati rezervaciju?"
           closeButtonProps={{ 'aria-label': 'Zatvori', mih: 44, miw: 44 }}
           centered
           size="lg"
+          classNames={{ body: styles.actions }}
           styles={{ body: { overflowWrap: 'anywhere' } }}
           closeOnEscape={!cancel.isPending}
           closeOnClickOutside={!cancel.isPending}
@@ -1008,19 +1114,20 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         >
           {cancellationTarget && (
             <Stack gap="md">
-              <div>
-                <Text fw={600}>
-                  #{cancellationTarget.id} · {cancellationTarget.vessel.name} ·{' '}
-                  {customerName(cancellationTarget.customer)}
-                </Text>
+              <DecisionSummary reservation={cancellationTarget} />
+              {cancellationTarget.status === 'REQUESTED' && (
                 <Text>
-                  {formatDateRange(cancellationTarget.start_date, cancellationTarget.end_date)}
+                  Ako odbijate zahtjev, u izborniku Zahtjevi navedite razlog odbijanja. Otkazivanjem
+                  bilježite odustajanje od najma.
                 </Text>
-              </div>
-              <Text>Termin će se osloboditi. Korisnik će primiti obavijest.</Text>
+              )}
+              <Text>
+                Termin će se osloboditi. Nakon odluke sustav će pokušati poslati obavijest e-poštom.
+              </Text>
               <Textarea
                 ref={cancelReasonRef}
                 label="Razlog otkazivanja"
+                description="Razlog otkazivanja nije obvezan."
                 placeholder="Upišite razlog"
                 value={cancelReason}
                 error={cancelReasonError}
@@ -1069,6 +1176,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
           closeButtonProps={{ 'aria-label': 'Zatvori', mih: 44, miw: 44 }}
           centered
           size="lg"
+          classNames={{ body: styles.actions }}
           styles={{ body: { overflowWrap: 'anywhere' } }}
           closeOnEscape={!create.isPending}
           closeOnClickOutside={!create.isPending}
@@ -1076,11 +1184,18 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
         >
           <Stack ref={addFormRef} gap="md">
             <Text size="sm" c="dimmed">
-              Za spremanje rezervacije mora biti odabran registrirani korisnik.
+              Polja označena zvjezdicom su obvezna. Pronađite registriranog korisnika.
             </Text>
             <Group align="flex-end" gap="sm" wrap="wrap">
               <TextInput
                 data-autofocus
+                ref={lookupEmail}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    if (!event.repeat) searchCustomer()
+                  }
+                }}
                 label="Adresa e-pošte korisnika"
                 placeholder="ime@primjer.hr"
                 type="email"
@@ -1119,6 +1234,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             )}
 
             <Select
+              ref={vesselInput}
+              required
               label="Plovilo"
               placeholder="Odaberite plovilo"
               data={(vesselsQuery.data ?? []).map((vessel) => ({
@@ -1162,12 +1279,8 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 Učitavanje plovila…
               </Text>
             )}
-            {selectedVessel && (
-              <Text size="sm" c="dimmed">
-                Matična luka: {selectedVessel.home_port.name}
-              </Text>
-            )}
             <NumberInput
+              required
               label="Broj putnika"
               min={1}
               max={selectedVessel?.max_people}
@@ -1189,6 +1302,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             <DatePickerInput
               type="range"
               {...calendarProps('Razdoblje najma', mobile)}
+              required
               {...rentalPeriodField}
               placeholder="Odaberite datume"
               minDate={todayInZagreb()}
@@ -1205,6 +1319,13 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               Dan povrata može biti dan preuzimanja sljedećeg najma.
             </Text>
 
+            {!uncertainCreate && (periodConflict || (quoteReady && !quote?.available)) && (
+              <Alert color="red" role="alert" data-feedback tabIndex={-1}>
+                {periodConflict
+                  ? 'Novi termin se preklapa s drugom rezervacijom. Odaberite drugi termin. Ostali uneseni podaci su sačuvani.'
+                  : 'Termin nije slobodan. Odaberite drugi termin.'}
+              </Alert>
+            )}
             <Stack
               gap="xs"
               role="group"
@@ -1275,12 +1396,6 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               )}
             </Stack>
 
-            {periodConflict && (
-              <Alert color="red" role="alert">
-                Novi termin se preklapa s drugom rezervacijom. Odaberite drugi termin. Ostali
-                uneseni podaci su sačuvani.
-              </Alert>
-            )}
             {quoteQuery.isError &&
               !quotePeriodError &&
               !quoteServicesError &&
@@ -1288,11 +1403,14 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 <LoadError retry={quoteQuery.refetch} pending={quoteQuery.isFetching} />
               )}
             {listRecovery}
-            {create.isError && !periodConflict && createError?.status !== 400 && (
-              <Alert color="red" role="alert">
-                {reservationActionError(create.error, 'save')}
-              </Alert>
-            )}
+            {create.isError &&
+              !periodConflict &&
+              !offerConflict(createError) &&
+              createError?.status !== 400 && (
+                <Alert color="red" role="alert">
+                  {reservationActionError(create.error, 'save')}
+                </Alert>
+              )}
             {(otherCreateErrors || (createError?.status === 400 && !hasCreateFieldError)) && (
               <Alert color="red" role="alert">
                 {otherCreateErrors ||
@@ -1302,6 +1420,17 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
               </Alert>
             )}
 
+            {changed && offer && (
+              <OfferReview
+                current={offer}
+                previous={
+                  (offerConflict(createError) ? create.variables?.expected_offer : undefined) ??
+                  baseline ??
+                  offer
+                }
+                focusOnMount={offerConflict(createError)}
+              />
+            )}
             <Paper withBorder p="md" bg="gray.0">
               <Stack gap="xs">
                 {quote?.available && quoteReady ? (
@@ -1309,6 +1438,11 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                     <Text>
                       Najam: {rentalDays(quote.days)} × {formatPrice(quote.daily_price)} / dan
                     </Text>
+                    {selectedServices.map((service) => (
+                      <Text key={service.id}>
+                        {service.name} · {formatPrice(service.price)}
+                      </Text>
+                    ))}
                     <Text>Dodatne usluge: {formatPrice(quote.services_total)}</Text>
                     <Text size="sm" c="dimmed">
                       Iznosi su za cijeli najam.
@@ -1336,7 +1470,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                       <Text size="sm" c="red.9" role="status">
                         {uncertainCreate
                           ? 'Termin je zauzet. Provjerite je li rezervacija spremljena na popisu.'
-                          : 'Termin nije slobodan. Odaberite drugi termin.'}
+                          : 'Iznos nije dostupan za zauzeti termin.'}
                       </Text>
                     ) : quoteQuery.isFetching || servicesQuery.isFetching ? (
                       <Text size="sm" c="dimmed" role="status">
@@ -1358,9 +1492,12 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 variant="default"
                 mih={44}
                 disabled={create.isPending}
-                onClick={closeAddDialog}
+                onClick={() => {
+                  closeAddDialog()
+                  clearAddForm()
+                }}
               >
-                Odustani
+                Odbaci unos
               </Button>
               {uncertainCreate && (
                 <Button variant="light" onClick={checkReservationList}>
@@ -1373,7 +1510,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
                 disabled={!canSave}
                 onClick={saveReservation}
               >
-                Spremi rezervaciju
+                {changed ? 'Potvrdi ponudu i spremi' : 'Spremi rezervaciju'}
               </Button>
             </Group>
           </Stack>

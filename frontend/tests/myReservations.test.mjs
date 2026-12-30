@@ -112,7 +112,7 @@ test('mobile cards, stored prices and contacts, dialog focus, single POST and re
   await card.getByRole('link').click()
   await open(p).waitFor()
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320)
-  await p.getByText('3 dana × 100,00 €').waitFor()
+  await p.getByText('3 dana × 100,00 € = 300,00 €').waitFor()
   const content = await p.getByRole('main').innerText()
   assert.doesNotMatch(content, /Cijena po danu|Datum izrade/)
   for (const value of [
@@ -180,8 +180,9 @@ test('a concurrent rejection displays the server message and refetches the reser
   })
   await p.goto(detail)
   await p.getByText(/Zahtjev čeka odluku tvrtke/).waitFor()
-  await open(p).click()
-  await button(p, 'Da, otkaži').click()
+  await button(p, 'Povuci zahtjev').click()
+  await p.getByRole('dialog', { name: 'Povuci zahtjev' }).waitFor()
+  await button(p, 'Da, povuci').click()
   await p.getByText('Odbijena', { exact: true }).waitFor()
   await p.getByText(message).waitFor()
   await p.getByText('Kvar motora').waitFor()
@@ -288,7 +289,7 @@ test('a dialog left open until Zagreb midnight closes without submitting a cance
   await button(p, 'Da, otkaži').waitFor()
   canCancel = false
   await p.clock.fastForward(35_000)
-  await p.getByText(/Najam je već počeo/).waitFor()
+  await p.getByText(/Počelo je ugovoreno razdoblje/).waitFor()
   await p.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(await open(p).count(), 0)
   assert.equal(posts, 0)
@@ -298,7 +299,7 @@ test('pickup day, collected vessel and terminal states have no cancellation butt
   let booking = { ...reservation, start_date: '2027-06-05', can_cancel: false, services: [] }
   const p = await customer(t, { [item]: (send) => send(booking) })
   await p.goto(detail)
-  await p.getByText(/Najam je već počeo/).waitFor()
+  await p.getByText(/Počelo je ugovoreno razdoblje/).waitFor()
   await p.getByText('Nema odabranih usluga.').waitFor()
   assert.equal(await open(p).count(), 0)
   booking = { ...booking, picked_up_at: '2027-06-05T11:00:00Z' }
@@ -322,7 +323,7 @@ test('pickup day, collected vessel and terminal states have no cancellation butt
   }
   await p.reload()
   await p.getByText('Promjena plana').waitFor()
-  await p.getByText('Otkazivanje nije dostupno.').waitFor()
+  assert.equal(await p.getByText('Otkazivanje nije dostupno.').count(), 0)
   assert.equal(await open(p).count(), 0)
 })
 
@@ -528,4 +529,87 @@ test('a late first list response cannot overwrite a cancellation', async (t) => 
     oldList.resolve()
   }
   assert.equal(await p.getByRole('row', { name: /Potvrđena/ }).count(), 0)
+})
+
+test('details restore focus to the same entry and a rejected rental offers a valid search', async (t) => {
+  const booking = {
+    ...reservation,
+    status: 'REJECTED',
+    can_cancel: false,
+    vessel: { ...reservation.vessel, current_name: 'Maestral' },
+  }
+  const p = await customer(t, {
+    [api]: (send) => send(result([booking])),
+    [item]: (send) => send(booking),
+  })
+  await p.goto(list + '?status=REJECTED')
+  const openRow = p.getByRole('link', { name: /Detalji rezervacije #829/ })
+  await openRow.click()
+  await p.getByText(/Današnji naziv: Maestral/).waitFor()
+  await p.getByText('Iznos iz zahtjeva').waitFor()
+  assert.equal(
+    await p.getByRole('link', { name: 'Pronađi drugo plovilo' }).getAttribute('href'),
+    '/?start_date=2027-06-12&end_date=2027-06-15',
+  )
+  await p.getByRole('main').getByRole('link', { name: 'Moje rezervacije' }).click()
+  await openRow.and(p.locator(':focus')).waitFor()
+  assert.equal(new URL(p.url()).search, '?status=REJECTED')
+})
+
+test('a stale withdrawal leaves the confirmed booking until a separate cancellation', async (t) => {
+  let booking = { ...reservation, status: 'REQUESTED' }
+  const statuses = []
+  const p = await customer(t, {
+    [item]: (send) => send(booking),
+    [cancel]: (send, _, route) => {
+      statuses.push(route.request().postDataJSON().expected_status)
+      if (statuses.length === 1) {
+        booking = reservation
+        return send(
+          {
+            code: 'invalid_status_transition',
+            current_status: 'CONFIRMED',
+            detail: 'Tvrtka je u međuvremenu potvrdila zahtjev. Rezervacija nije otkazana.',
+          },
+          409,
+        )
+      }
+      booking = { ...booking, status: 'CANCELLED', withdrawn: false, can_cancel: false }
+      return send(booking)
+    },
+  })
+  await p.goto(detail)
+  await button(p, 'Povuci zahtjev').click()
+  await button(p, 'Da, povuci').click()
+  await p.getByText(/Rezervacija nije otkazana/).waitFor()
+  await p.getByText('Potvrđena', { exact: true }).waitFor()
+  assert.deepEqual(statuses, ['REQUESTED'])
+  assert.equal(await p.getByText('Zahtjev je povučen.').count(), 0)
+  await open(p).click()
+  await button(p, 'Da, otkaži').click()
+  await p.getByText('Rezervacija je otkazana.').waitFor()
+  assert.deepEqual(statuses, ['REQUESTED', 'CONFIRMED'])
+})
+
+test('background confirmation closes a withdrawal dialog without reusing the decision', async (t) => {
+  let booking = { ...reservation, status: 'REQUESTED' }
+  let posts = 0
+  const p = await customer(t, {
+    [item]: (send) => send(booking),
+    [cancel]: (send) => {
+      posts++
+      return send({}, 409)
+    },
+  })
+  await p.goto(detail)
+  await button(p, 'Povuci zahtjev').click()
+  await button(p, 'Da, povuci').waitFor()
+  await p.context().setOffline(true)
+  await p.waitForFunction(() => !navigator.onLine)
+  booking = reservation
+  await p.context().setOffline(false)
+  await p.getByText('Potvrđena', { exact: true }).waitFor()
+  await p.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(posts, 0)
+  assert.ok(await open(p).isEnabled())
 })

@@ -121,7 +121,7 @@ class FakeServiceTests(TestCase):
         self.vessel = Vessel(
             pk=12,
             company=self.company,
-            home_port_id=7,
+            home_port=Port(pk=7, name='Split'),
             name='Bura',
             max_people=6,
             daily_price=Decimal('100.00'),
@@ -130,7 +130,7 @@ class FakeServiceTests(TestCase):
         self.other_vessel = Vessel(
             pk=13,
             company=self.other_company,
-            home_port_id=7,
+            home_port=Port(pk=7, name='Split'),
             name='Jugo',
             max_people=6,
             daily_price=Decimal('80.00'),

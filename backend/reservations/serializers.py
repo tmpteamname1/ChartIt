@@ -8,22 +8,58 @@ from fleet.models import Port, Vessel
 from .domain import can_customer_cancel, can_staff_cancel
 from .models import Reservation, SelectedService
 
+MAX_ID = 2**63 - 1
 
-class ReservationRequestSerializer(serializers.Serializer):
-    """Tijelo POST /api/reservation-requests/. Provjerava samo oblik; pravila su u servisu."""
 
-    vessel = serializers.IntegerField(min_value=1)
+class OfferedServiceSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    name = serializers.CharField(trim_whitespace=False, max_length=255)
+    description = serializers.CharField(trim_whitespace=False, allow_blank=True)
+    price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+
+
+class ExpectedOfferSerializer(serializers.Serializer):
+    vessel_name = serializers.CharField(trim_whitespace=False, max_length=255)
+    pickup_port = serializers.IntegerField(min_value=1, max_value=MAX_ID)
+    port_name = serializers.CharField(trim_whitespace=False, max_length=100)
+    daily_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+    services = OfferedServiceSerializer(many=True)
+
+
+def _field_errors(errors, prefix=''):
+    # Nested serializers and lists report paths such as expected_offer.services.0.description.
+    if isinstance(errors, dict):
+        items = errors.items()
+    elif isinstance(errors, list) and any(isinstance(item, (list, dict)) for item in errors):
+        items = enumerate(errors)
+    else:
+        yield prefix, errors if isinstance(errors, list) else [errors]
+        return
+    for key, value in items:
+        if value:
+            yield from _field_errors(value, f'{prefix}.{key}' if prefix else str(key))
+
+
+class ReservationCreateSerializer(serializers.Serializer):
+    vessel = serializers.IntegerField(min_value=1, max_value=MAX_ID)
     start_date = serializers.DateField()
     end_date = serializers.DateField()
     number_of_people = serializers.IntegerField(min_value=1)
     services = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
+        child=serializers.IntegerField(min_value=1, max_value=MAX_ID), required=False, default=list
     )
     expected_total = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+    expected_offer = ExpectedOfferSerializer()
+
+    def to_internal_value(self, data):
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(dict(_field_errors(exc.detail))) from exc
 
 
-# Largest id the database can hold; a bigger number must be a 400, not a database error.
-MAX_ID = 2**63 - 1
+class ReservationRequestSerializer(ReservationCreateSerializer):
+    expected_customer_id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
 
 
 class ReservationQuoteQuerySerializer(serializers.Serializer):
@@ -57,6 +93,10 @@ class ReservationQuoteSerializer(serializers.Serializer):
     total = serializers.DecimalField(max_digits=10, decimal_places=2)
 
 
+class PendingRequestCountSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=0)
+
+
 class CustomerLookupQuerySerializer(serializers.Serializer):
     email = serializers.EmailField()
 
@@ -72,12 +112,20 @@ class CustomerLookupSerializer(serializers.ModelSerializer):
 
 class CancelReservationSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default='')
+    expected_status = serializers.ChoiceField(
+        choices=(Reservation.Status.REQUESTED, Reservation.Status.CONFIRMED)
+    )
 
 
-class ReservationVesselSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Vessel
-        fields = ['id', 'name']
+class BookedVesselSerializer(serializers.Serializer):
+    id = serializers.IntegerField(source='vessel_id')
+    name = serializers.CharField(source='vessel_name_at_booking')
+    current_name = serializers.CharField(source='vessel.name')
+
+
+class BookedPortSerializer(serializers.Serializer):
+    id = serializers.IntegerField(source='pickup_port_id')
+    name = serializers.CharField(source='port_name_at_booking')
 
 
 class ReservationPortSerializer(serializers.ModelSerializer):
@@ -102,7 +150,7 @@ class ReservationCompanySerializer(serializers.ModelSerializer):
 
 class ReservationServiceSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source='service_id')
-    name = serializers.CharField(source='service.name')
+    name = serializers.CharField(source='name_at_booking')
 
     class Meta:
         model = SelectedService
@@ -110,8 +158,8 @@ class ReservationServiceSerializer(serializers.ModelSerializer):
 
 
 class ReservationSerializer(serializers.ModelSerializer):
-    vessel = ReservationVesselSerializer(read_only=True)
-    pickup_port = ReservationPortSerializer(read_only=True)
+    vessel = BookedVesselSerializer(source='*', read_only=True)
+    pickup_port = BookedPortSerializer(source='*', read_only=True)
     company = ReservationCompanySerializer(source='vessel.company', read_only=True)
     services = ReservationServiceSerializer(source='selected_services', many=True, read_only=True)
     can_cancel = serializers.SerializerMethodField()
@@ -127,6 +175,7 @@ class ReservationSerializer(serializers.ModelSerializer):
             'daily_price',
             'total_price',
             'status_note',
+            'withdrawn',
             'created_at',
             'picked_up_at',
             'returned_at',
@@ -182,9 +231,14 @@ class PersonNameSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class CompanyBookedPortSerializer(BookedPortSerializer):
+    current_name = serializers.CharField(source='pickup_port.name')
+
+
 class CompanyReservationSerializer(ReservationSerializer):
     """Rezervacija u panelu tvrtke: isti oblik kao #157 plus korisnik i tko je obradio."""
 
+    pickup_port = CompanyBookedPortSerializer(source='*', read_only=True)
     customer = CustomerLookupSerializer(read_only=True)
     processed_by = PersonNameSerializer(read_only=True, allow_null=True)
 
@@ -203,19 +257,9 @@ class RejectReservationSerializer(serializers.Serializer):
     reason = serializers.CharField(allow_blank=False)
 
 
-class CompanyReservationCreateSerializer(serializers.Serializer):
-    """Tijelo POST /api/company/reservations/. Tvrtka se ne prima, uzima se iz korisnika."""
-
+class CompanyReservationCreateSerializer(ReservationCreateSerializer):
+    expected_customer_id = serializers.IntegerField(min_value=1, max_value=MAX_ID)
     customer_email = serializers.EmailField()
-    vessel = serializers.IntegerField(min_value=1, max_value=MAX_ID)
-    start_date = serializers.DateField()
-    end_date = serializers.DateField()
-    number_of_people = serializers.IntegerField(min_value=1)
-    services = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
-        required=False,
-        default=list,
-    )
 
 
 class ScheduleQuerySerializer(serializers.Serializer):

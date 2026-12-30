@@ -44,14 +44,13 @@ class EmailReservationNotifier:
                 return
             context = {
                 'reservation': reservation,
-                'vessel': reservation.vessel,
                 'company': reservation.vessel.company,
-                'selected_services': reservation.selected_services.select_related('service'),
+                'selected_services': reservation.selected_services.all(),
                 'link': f'{settings.SITE_URL.rstrip("/")}/moje-rezervacije/{reservation.pk}',
                 **extra,
             }
             send_mail(
-                subject=SUBJECTS[kind].format(vessel=reservation.vessel.name),
+                subject=SUBJECTS[kind].format(vessel=reservation.vessel_name_at_booking),
                 message=render_to_string(f'reservations/email/{kind}.txt', context),
                 from_email=None,  # DEFAULT_FROM_EMAIL
                 recipient_list=[recipient],

@@ -42,6 +42,7 @@ import { searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
 import { readPublicSelection } from '../../utils/reservationDraft'
 import { searchFilters } from '../../utils/vesselSearch'
 import { VesselGallery } from './VesselGallery'
+import { useAuth } from '../../auth/AuthContext'
 import { VesselRental } from './VesselRental'
 import styles from './VesselDetailsPage.module.css'
 
@@ -269,6 +270,7 @@ function VesselInformation({
 }
 
 function VesselDetailsPage() {
+  const { user } = useAuth()
   const { id } = useParams()
   const { key: locationKey, pathname, search, state } = useLocation()
   const navigationType = useNavigationType()
@@ -312,7 +314,7 @@ function VesselDetailsPage() {
   }
   const hasSelectedPeriod = Boolean(selectedPeriod.start_date && selectedPeriod.end_date)
   // Two visits to the same URL can have different saved selections.
-  const rentalKey = `rental-${vesselId}-${locationKey}`
+  const rentalKey = `rental-${vesselId}-${locationKey}-${user?.id}`
 
   return (
     <Container className={styles.page} size="lg" px={0}>
@@ -425,10 +427,7 @@ function VesselDetailsPage() {
               <VesselRental
                 headingRef={rentalHeading}
                 key={rentalKey}
-                vesselId={vessel.id}
-                vesselName={vessel.name}
-                portName={vessel.home_port.name}
-                dailyPrice={vessel.daily_price}
+                vessel={vessel}
                 originSearch={originSearch}
                 onPeriodChange={setSelectedPeriod}
                 onServicesChange={setSelectedServices}

@@ -15,7 +15,7 @@ import {
 import { useMediaQuery } from '@mantine/hooks'
 import { IconCalendarEvent, IconChevronRight } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { rememberReservation, useReservationFocus } from '../../components/useReservationFocus'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { PAGE_SIZE } from '../../api/catalog'
 import { ApiError, toQueryString } from '../../api/client'
@@ -48,6 +48,8 @@ function ReservationList({ rows, search }: { rows: MyReservation[]; search: stri
     const badge = <ReservationBadge status={status} />
     const link = (
       <Button
+        id={'reservation-' + id}
+        onClick={() => rememberReservation(id)}
         component={Link}
         to={`/moje-rezervacije/${id}${search}`}
         variant="light"
@@ -148,9 +150,7 @@ export default function MyReservationsPage() {
   })
   const pages = Math.ceil((query.data?.count ?? 0) / PAGE_SIZE)
 
-  useEffect(() => {
-    window.scrollTo({ top: 0 })
-  }, [status, page])
+  useReservationFocus(query.isSuccess)
 
   // Cancelling the last match can remove the page the customer came from.
   if (page > 1 && query.error instanceof ApiError && query.error.status === 404) {
@@ -162,16 +162,18 @@ export default function MyReservationsPage() {
       <Stack gap="lg">
         <Group justify="space-between" gap="sm">
           <Title order={1}>Moje rezervacije</Title>
-          <NativeSelect
-            label="Filtriraj prema statusu"
-            w={{ base: '100%', sm: 240 }}
-            size="md"
-            data={[{ value: '', label: 'Svi statusi' }, ...statuses]}
-            value={status ?? ''}
-            onChange={({ currentTarget }) =>
-              setParams(toQueryString({ status: currentTarget.value }))
-            }
-          />
+          {(status || query.data?.count !== 0) && (
+            <NativeSelect
+              label="Filtriraj prema statusu"
+              w={{ base: '100%', sm: 240 }}
+              size="md"
+              data={[{ value: '', label: 'Svi statusi' }, ...statuses]}
+              value={status ?? ''}
+              onChange={({ currentTarget }) =>
+                setParams(toQueryString({ status: currentTarget.value }))
+              }
+            />
+          )}
         </Group>
         {query.isPending ? (
           <PageLoader />

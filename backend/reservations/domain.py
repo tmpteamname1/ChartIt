@@ -110,7 +110,7 @@ def build_reservation(
     reservation = Reservation(
         customer=customer,
         vessel=vessel,
-        pickup_port_id=vessel.home_port_id,  # always the vessel's home port
+        pickup_port=vessel.home_port,  # always the vessel's home port
         start_date=period.start_date,
         end_date=period.end_date,
         number_of_people=number_of_people,
@@ -124,7 +124,11 @@ def build_reservation(
 
 def confirm(reservation, employee):
     if reservation.status != Status.REQUESTED:
-        raise InvalidStatusTransition('Rezervaciju više nije moguće potvrditi.')
+        raise InvalidStatusTransition(
+            'Rezervaciju više nije moguće potvrditi.',
+            current_status=reservation.status,
+            withdrawn=reservation.withdrawn,
+        )
     reservation.status = Status.CONFIRMED
     reservation.processed_by = employee
 
@@ -134,7 +138,11 @@ def reject(reservation, employee, reason):
     if not reason:
         raise invalid('reason', 'Unesite razlog odbijanja.')
     if reservation.status != Status.REQUESTED:
-        raise InvalidStatusTransition('Rezervaciju više nije moguće odbiti.')
+        raise InvalidStatusTransition(
+            'Rezervaciju više nije moguće odbiti.',
+            current_status=reservation.status,
+            withdrawn=reservation.withdrawn,
+        )
     reservation.status = Status.REJECTED
     reservation.processed_by = employee
     reservation.status_note = reason
@@ -152,11 +160,33 @@ def can_customer_cancel(reservation, today):
     )
 
 
-def cancel_by_customer(reservation, today, reason=''):
+def _check_cancel_status(reservation, expected_status):
+    # The caller has locked this row. A withdrawal must never turn into a cancellation.
+    if expected_status is not None and reservation.status != expected_status:
+        message = {
+            Status.CONFIRMED: 'Tvrtka je u međuvremenu potvrdila zahtjev. Rezervacija nije otkazana.',
+            Status.REJECTED: 'Tvrtka je u međuvremenu odbila zahtjev.',
+            Status.CANCELLED: 'Zahtjev je već povučen.'
+            if reservation.withdrawn
+            else 'Rezervacija je već otkazana.',
+            Status.COMPLETED: 'Najam je već završen.',
+        }.get(reservation.status, 'Status se promijenio. Ponovno provjerite rezervaciju.')
+        raise InvalidStatusTransition(
+            message,
+            current_status=reservation.status,
+            withdrawn=reservation.withdrawn,
+        )
+
+
+def cancel_by_customer(reservation, today, reason='', *, expected_status=None):
+    _check_cancel_status(reservation, expected_status)
     if not can_customer_cancel(reservation, today):
         if reservation.status in ACTIVE_STATUSES:
-            raise InvalidStatusTransition('Najam je već počeo. Za otkazivanje se obratite tvrtki.')
+            raise InvalidStatusTransition(
+                'Počelo je ugovoreno razdoblje. Za otkaz se obratite tvrtki.'
+            )
         raise InvalidStatusTransition('Rezervaciju više nije moguće otkazati.')
+    reservation.withdrawn = reservation.status == Status.REQUESTED
     _cancel(reservation, reason)
 
 
@@ -165,8 +195,9 @@ def can_staff_cancel(reservation):
     return reservation.status in ACTIVE_STATUSES and reservation.picked_up_at is None
 
 
-def cancel_by_staff(reservation, reason=''):
+def cancel_by_staff(reservation, reason='', *, expected_status=None):
     """Employees and owners cancel until the pickup is recorded (UC-05, 4a)."""
+    _check_cancel_status(reservation, expected_status)
     if reservation.status not in ACTIVE_STATUSES:
         raise InvalidStatusTransition('Rezervaciju više nije moguće otkazati.')
     if reservation.picked_up_at is not None:

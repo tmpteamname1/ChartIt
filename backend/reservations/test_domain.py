@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
 from companies.models import Company
-from fleet.models import Service, Vessel
+from fleet.models import Port, Service, Vessel
 
 from . import domain
 from .domain import RentalPeriod
@@ -26,7 +26,7 @@ def make_vessel(**kwargs):
     fields = {
         'pk': 1,
         'company': company,
-        'home_port_id': 7,
+        'home_port': Port(pk=7, name='Split'),
         'name': 'Bura',
         'max_people': 6,
         'daily_price': Decimal('100.00'),
@@ -140,6 +140,7 @@ class BuildReservationTests(SimpleTestCase):
     def test_pickup_port_is_home_port(self):
         reservation, _ = self.build()
         self.assertEqual(reservation.pickup_port_id, 7)
+        self.assertIs(reservation.pickup_port, reservation.vessel.home_port)
 
     def test_without_services(self):
         reservation, selected = self.build(services=[])
@@ -238,7 +239,7 @@ class TransitionTests(SimpleTestCase):
         self.assertEqual(reservation.status, Status.CANCELLED)
 
         on_start_day = make_reservation(Status.CONFIRMED)
-        with self.assertRaisesMessage(InvalidStatusTransition, 'Najam je već počeo'):
+        with self.assertRaisesMessage(InvalidStatusTransition, 'Počelo je ugovoreno razdoblje'):
             domain.cancel_by_customer(on_start_day, date(2027, 7, 10))
         self.assertEqual(on_start_day.status, Status.CONFIRMED)
 

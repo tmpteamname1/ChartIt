@@ -98,11 +98,22 @@ class CompanyReservationApiTests(TestCase):
         start = self.today + timedelta(days=30)
         data = {
             'customer_email': self.customer.email,
+            'expected_customer_id': self.customer.pk,
             'vessel': self.vessel.id,
             'start_date': start.isoformat(),
             'end_date': (start + timedelta(days=7)).isoformat(),
             'number_of_people': 4,
             'services': [self.service.id],
+            'expected_offer': {
+                'vessel_name': 'Burin',
+                'pickup_port': self.vessel.home_port_id,
+                'port_name': 'Split',
+                'daily_price': '100.00',
+                'services': [
+                    {'id': self.service.id, 'name': 'Skiper', 'description': '', 'price': '50.00'}
+                ],
+            },
+            'expected_total': '750.00',
         }
         data.update(overrides)
         return data
@@ -136,6 +147,14 @@ class CompanyReservationApiTests(TestCase):
         self.assertEqual(
             [row['id'] for row in self.client.get(VESSELS).json()], [self.other_vessel.pk]
         )
+
+    def test_history_options_include_only_own_retired_vessels(self):
+        Vessel.objects.filter(pk__in=[self.vessel.pk, self.other_vessel.pk]).update(is_active=False)
+        self.client.force_login(self.employee)
+        history = self.client.get(VESSELS, {'include_inactive': 'true'}).json()
+        self.assertEqual([row['id'] for row in history], [self.vessel.pk, self.second_vessel.pk])
+        active = self.client.get(VESSELS).json()
+        self.assertEqual([row['id'] for row in active], [self.second_vessel.pk])
 
     def test_reservation_vessels_require_active_company_staff(self):
         self.assertEqual(self.client.get(VESSELS).status_code, 401)
@@ -355,12 +374,57 @@ class CompanyReservationApiTests(TestCase):
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.CONFIRMED)
 
+    def test_overdue_unreturned_rental_precedes_future_bookings_on_both_lists(self):
+        late = self.reserve(self.vessel, -7, status=Status.CONFIRMED, picked_up_at=timezone.now())
+        for offset in range(1, 67, 3):
+            self.reserve(self.vessel, offset, status=Status.CONFIRMED)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.ids(self.client.get(BASE))[0], late.pk)
+        self.client.force_login(self.customer)
+        self.assertEqual(self.ids(self.client.get('/api/my-reservations/'))[0], late.pk)
+
+    def test_customer_lookup_must_still_match_when_booking(self):
+        self.client.force_login(self.employee)
+        payload = self.create_payload()
+        email = payload['customer_email']
+        lookup = self.client.get('/api/company/customers/lookup/', {'email': email}).json()
+        self.assertEqual(lookup['id'], payload['expected_customer_id'])
+        User.objects.filter(pk=self.customer.pk).update(email='nova@example.com')
+        User.objects.filter(pk=self.other_customer.pk).update(email=email)
+        response = self.post(BASE, payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('customer_email', response.json()['errors'])
+        del payload['expected_customer_id']
+        self.assertEqual(self.post(BASE, payload).status_code, 400)
+        self.assertFalse(Reservation.objects.exists())
+
+    def test_staff_must_reopen_cancellation_after_confirmation(self):
+        booking = self.reserve(self.vessel, 7)
+        url = f'{BASE}{booking.pk}/'
+        self.client.force_login(self.employee)
+        old = self.client.get(url).json()['status']
+        self.client.force_login(self.second_employee)
+        self.assertEqual(self.post(url + 'confirm/').status_code, 200)
+        self.client.force_login(self.employee)
+        self.assertEqual(self.post(url + 'cancel/').status_code, 400)
+        response = self.post(url + 'cancel/', {'expected_status': old})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['current_status'], 'CONFIRMED')
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Status.CONFIRMED)
+        self.assertEqual(
+            self.post(url + 'cancel/', {'expected_status': 'CONFIRMED'}).status_code, 200
+        )
+
     # --- cancel ---
 
     def test_staff_cancels_confirmed_reservation(self):
         reservation = self.reserve(self.vessel, 10, status=Status.CONFIRMED)
         self.client.force_login(self.owner)
-        response = self.post(f'{BASE}{reservation.id}/cancel/', {'reason': 'Kvar na plovilu'})
+        response = self.post(
+            f'{BASE}{reservation.id}/cancel/',
+            {'expected_status': 'CONFIRMED', 'reason': 'Kvar na plovilu'},
+        )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'CANCELLED')
         self.assertEqual(response.json()['status_note'], 'Kvar na plovilu')
@@ -368,7 +432,9 @@ class CompanyReservationApiTests(TestCase):
     def test_cancel_of_cancelled_reservation_gets_409(self):
         reservation = self.reserve(self.vessel, 10, status=Status.CANCELLED)
         self.client.force_login(self.owner)
-        response = self.post(f'{BASE}{reservation.id}/cancel/', {'reason': 'Opet'})
+        response = self.post(
+            f'{BASE}{reservation.id}/cancel/', {'expected_status': 'CONFIRMED', 'reason': 'Opet'}
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'invalid_status_transition')
 
@@ -394,7 +460,7 @@ class CompanyReservationApiTests(TestCase):
     def test_staff_can_cancel_on_start_day_without_reason(self):
         reservation = self.reserve(self.vessel, 0, nights=1, status=Status.CONFIRMED)
         self.client.force_login(self.employee)
-        response = self.post(f'{BASE}{reservation.id}/cancel/')
+        response = self.post(f'{BASE}{reservation.id}/cancel/', {'expected_status': 'CONFIRMED'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['status'], 'CANCELLED')
         self.assertEqual(response.json()['status_note'], '')
@@ -404,7 +470,10 @@ class CompanyReservationApiTests(TestCase):
             self.vessel, -1, nights=3, status=Status.CONFIRMED, picked_up_at=timezone.now()
         )
         self.client.force_login(self.employee)
-        response = self.post(f'{BASE}{reservation.id}/cancel/', {'reason': 'Prekasno'})
+        response = self.post(
+            f'{BASE}{reservation.id}/cancel/',
+            {'expected_status': 'CONFIRMED', 'reason': 'Prekasno'},
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'invalid_status_transition')
         reservation.refresh_from_db()
@@ -564,6 +633,19 @@ class CompanyReservationApiTests(TestCase):
 
     # --- nova rezervacija ---
 
+    def test_offer_errors_are_lists_of_messages(self):
+        self.client.force_login(self.employee)
+        data = self.create_payload()
+        del data['expected_offer']['services'][0]['description']
+        response = self.client.post(BASE, data, content_type='application/json')
+        self.assertEqual(response.status_code, 400)
+        errors = response.json()['errors']
+        self.assertIn('expected_offer.services.0.description', errors)
+        for messages in errors.values():
+            self.assertIsInstance(messages, list)
+            self.assertTrue(messages)
+            self.assertTrue(all(isinstance(message, str) for message in messages))
+
     def test_employee_creates_confirmed_reservation_for_customer(self):
         self.client.force_login(self.employee)
         response = self.post(BASE, self.create_payload())
@@ -584,6 +666,86 @@ class CompanyReservationApiTests(TestCase):
         body = self.client.get('/api/my-reservations/').json()
         self.assertEqual([item['id'] for item in body['results']], [created['id']])
         self.assertEqual(body['results'][0]['status'], 'CONFIRMED')
+
+    def test_staff_must_review_price_and_terms_before_confirmation(self):
+        self.client.force_login(self.owner)
+        payload = self.create_payload()
+        Vessel.objects.filter(pk=self.vessel.pk).update(daily_price='120.00')
+        response = self.post(BASE, payload)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['new_total'], '890.00')
+        payload['expected_total'] = '890.00'
+        self.assertEqual(self.post(BASE, payload).json()['code'], 'offer_changed')
+        self.assertFalse(Reservation.objects.exists())
+        self.assertFalse(SelectedService.objects.exists())
+        payload['expected_offer']['daily_price'] = '120.00'
+        self.assertEqual(self.post(BASE, payload).status_code, 201)
+
+    def test_search_is_scoped_before_pagination(self):
+        self.client.force_login(self.employee)
+        other = self.reserve(self.other_vessel, 5)
+        first = self.reserve(self.vessel, -10, status=Status.COMPLETED)
+        last = self.reserve(self.vessel, 5, status=Status.CONFIRMED)
+        self.assertEqual(self.ids(self.client.get(BASE, {'search': f'#{first.pk}'})), [first.pk])
+        self.assertEqual(self.ids(self.client.get(BASE, {'search': other.pk})), [])
+        self.assertEqual(
+            self.ids(self.client.get(BASE, {'search': 'iva ivi'})), [last.pk, first.pk]
+        )
+        self.assertEqual(self.ids(self.client.get(BASE, {'search': '9' * 40})), [])
+
+    def test_search_trims_input_and_matches_only_displayed_emails(self):
+        self.client.force_login(self.employee)
+        named = self.reserve(self.vessel, 4)
+        unnamed = self.reserve(self.vessel, 10, customer=self.other_customer)
+        self.reserve(self.other_vessel, 10, customer=self.other_customer)
+        for value, expected in [
+            (f'  #{named.pk}  ', [named.pk]),
+            ('  iva  ', [named.pk]),
+            ('   ', [named.pk, unnamed.pk]),
+            (self.other_customer.email, [unnamed.pk]),
+            (self.customer.email, []),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(self.ids(self.client.get(BASE, {'search': value})), expected)
+
+    def test_staff_can_match_renamed_vessel_and_port_to_schedule(self):
+        booking = self.reserve(self.vessel, 5, status=Status.CONFIRMED)
+        Vessel.objects.filter(pk=self.vessel.pk).update(name='Maestral')
+        Port.objects.filter(pk=self.port.pk).update(name='Nova luka')
+        self.client.force_login(self.employee)
+        data = self.client.get(f'{BASE}{booking.pk}/').json()
+        self.assertEqual(data['vessel']['name'], 'Burin')
+        self.assertEqual(data['vessel']['current_name'], 'Maestral')
+        self.assertEqual(data['pickup_port']['name'], 'Split')
+        self.assertEqual(data['pickup_port']['current_name'], 'Nova luka')
+
+    def test_withdrawn_request_conflict_reports_the_actual_state(self):
+        reservation = self.reserve(self.vessel, 7)
+        self.client.force_login(self.customer)
+        self.assertEqual(
+            self.post(
+                f'/api/my-reservations/{reservation.id}/cancel/', {'expected_status': 'REQUESTED'}
+            ).status_code,
+            200,
+        )
+        self.client.force_login(self.employee)
+        for action in ['confirm', 'reject']:
+            response = self.post(f'{BASE}{reservation.id}/{action}/', {'reason': 'Razlog'})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()['current_status'], 'CANCELLED')
+            self.assertTrue(response.json()['withdrawn'])
+
+    def test_pending_count_is_company_scoped(self):
+        pending = self.reserve(self.vessel, 7)
+        self.reserve(self.other_vessel, 7)
+        self.reserve(self.second_vessel, 7, status=Status.CONFIRMED)
+        url = BASE + 'pending-count/'
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.employee)
+        self.assertEqual(self.client.get(url).json(), {'count': 1})
+        self.assertEqual(self.post(f'{BASE}{pending.id}/confirm/').status_code, 200)
+        self.assertEqual(self.client.get(url).json(), {'count': 0})
 
     def test_company_in_body_is_ignored(self):
         self.client.force_login(self.employee)
@@ -623,7 +785,13 @@ class CompanyReservationApiTests(TestCase):
     def test_taken_period_gets_409(self):
         self.client.force_login(self.employee)
         self.assertEqual(self.post(BASE, self.create_payload()).status_code, 201)
-        response = self.post(BASE, self.create_payload(customer_email=self.other_customer.email))
+        response = self.post(
+            BASE,
+            self.create_payload(
+                customer_email=self.other_customer.email,
+                expected_customer_id=self.other_customer.pk,
+            ),
+        )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()['code'], 'period_unavailable')
 

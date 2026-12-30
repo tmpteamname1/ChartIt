@@ -1,6 +1,6 @@
 {% autoescape off %}Poštovani,
 
-rezervacija plovila {{ vessel.name }} je otkazana.
+rezervacija plovila {{ reservation.vessel_name_at_booking }} je otkazana.
 
 Termin: od {{ reservation.start_date|date:"j. n. Y." }} do {{ reservation.end_date|date:"j. n. Y." }} (dan povratka)
 {% if by_customer %}Otkazali ste je vi.{% else %}Otkazala ju je charter tvrtka {{ company.name }}.{% endif %}{% if reservation.status_note %}
