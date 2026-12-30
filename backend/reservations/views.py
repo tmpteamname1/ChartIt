@@ -3,7 +3,12 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import GenericAPIView, ListAPIView
@@ -239,7 +244,14 @@ class ReservationQuoteView(APIView):
 
 @extend_schema_view(
     get=extend_schema(
-        summary='Aktivna plovila tvrtke za odabir pri rezervaciji',
+        summary='Plovila tvrtke za rezervacije',
+        parameters=[
+            OpenApiParameter(
+                'include_inactive',
+                bool,
+                description='Uključi deaktivirana plovila za filtar povijesti.',
+            )
+        ],
         responses={
             200: ReservationVesselOptionSerializer(many=True),
             401: OpenApiResponse(description='Potrebna je prijava.'),
@@ -252,9 +264,13 @@ class ReservationVesselListView(CompanyScopedMixin, ListAPIView):
     filter_backends = []
     serializer_class = ReservationVesselOptionSerializer
     pagination_class = None
-    queryset = (
-        Vessel.objects.filter(is_active=True).select_related('home_port').order_by('name', 'id')
-    )
+    queryset = Vessel.objects.select_related('home_port').order_by('name', 'id')
+
+    def get_queryset(self):
+        vessels = super().get_queryset()
+        if self.request.query_params.get('include_inactive') == 'true':
+            return vessels
+        return vessels.filter(is_active=True)
 
 
 class CustomerLookupView(APIView):

@@ -95,6 +95,19 @@ class CustomerApiTests(TestCase):
 
     # --- POST /api/reservation-requests/ ---
 
+    def test_offer_errors_are_lists_of_messages(self):
+        self.client.force_login(self.customer)
+        data = self.payload()
+        del data['expected_offer']['services'][0]['description']
+        response = self.post_request(**data)
+        self.assertEqual(response.status_code, 400)
+        errors = response.json()['errors']
+        self.assertIn('expected_offer.services.0.description', errors)
+        for messages in errors.values():
+            self.assertIsInstance(messages, list)
+            self.assertTrue(messages)
+            self.assertTrue(all(isinstance(message, str) for message in messages))
+
     def test_customer_creates_request_with_server_calculated_total(self):
         self.client.force_login(self.customer)
         response = self.post_request()

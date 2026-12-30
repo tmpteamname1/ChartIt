@@ -1562,3 +1562,30 @@ test('manual booking buttons fit a 320px screen with double text size', async (t
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })
+
+test('a retired vessel with no results for the current status is not a booking option', async (t) => {
+  const retired = { ...reservation(245, 'COMPLETED', false), vessel: { id: 7, name: 'Burin' } }
+  const { page } = await setup(t, { bookings: [retired, reservation(246)] })
+  await page.route('**/api/company/reservation-vessels/?include_inactive=true', (route) =>
+    route.fulfill({ json: [vessel, { ...vessel, id: 7, name: 'Burin' }] }),
+  )
+  await page.goto('/tvrtka/rezervacije?status=CONFIRMED&vessel=7')
+  await page.getByText('Nema rezervacija za odabrane filtre').waitFor()
+  await page.locator('input[value="Burin · #7"]').waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('vessel'), '7')
+  await page.getByRole('button', { name: 'Dodaj rezervaciju' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox', { name: 'Plovilo' }).click()
+  await page.getByRole('option', { name: /Adria 38/ }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /Burin/ }).count(), 0)
+})
+
+test('deactivated vessel keeps its history filter when absent from booking options', async (t) => {
+  const retired = { ...reservation(245, 'COMPLETED', false), vessel: { id: 7, name: 'Burin' } }
+  const { page } = await setup(t, { bookings: [retired, reservation(246, 'COMPLETED', false)] })
+  await page.goto('/tvrtka/rezervacije?status=COMPLETED&vessel=7')
+  await page.getByText('Burin', { exact: true }).first().waitFor()
+  await page.getByRole('combobox', { name: 'Plovilo' }).and(page.locator(':enabled')).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('vessel'), '7')
+  assert.equal(await page.getByText('#246', { exact: true }).count(), 0)
+})

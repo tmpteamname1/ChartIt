@@ -319,6 +319,22 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
     retry: false,
   })
 
+  // Booking options contain only active vessels. A saved history link can refer to a retired one.
+  const historyId =
+    filters.vessel && vesselsQuery.data && !vesselsQuery.data.some((v) => v.id === filters.vessel)
+      ? filters.vessel
+      : undefined
+  const matchingRow =
+    !listQuery.isPlaceholderData &&
+    listQuery.data?.results.find((row) => row.vessel.id === historyId)
+  const history = useQuery({
+    queryKey: [...reservationKeys.companyVessels(), 'including-inactive'],
+    queryFn: ({ signal }) => getCompanyReservationVessels(signal, true).catch(handleAccessError),
+    enabled: !!historyId && !matchingRow && listQuery.isSuccess && !listQuery.isPlaceholderData,
+    retry: false,
+  })
+  const historyVessel =
+    (matchingRow && matchingRow.vessel) || history.data?.find((v) => v.id === historyId)
   const vesselId = vesselValue ? Number(vesselValue) : undefined
   const selectedVessel = vesselsQuery.data?.find((vessel) => vessel.id === vesselId)
   const missingVessel = vesselsQuery.isSuccess && vesselId !== undefined && !selectedVessel
@@ -448,6 +464,7 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   const accessDenied =
     listQuery.data === null ||
     vesselsQuery.data === null ||
+    (!!historyId && history.data === null) ||
     [lookup.error, create.error, cancel.error].some(
       (error) => error instanceof ApiError && error.status === 403,
     )
@@ -768,9 +785,13 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
   }
 
   if (
-    filters.vessel &&
-    vesselsQuery.data &&
-    !vesselsQuery.data.some((v) => v.id === filters.vessel)
+    historyId &&
+    !historyVessel &&
+    listQuery.isSuccess &&
+    !listQuery.isPlaceholderData &&
+    history.isSuccess &&
+    !history.isFetching &&
+    history.data
   ) {
     return (
       <Navigate
@@ -965,6 +986,16 @@ function CompanyReservationsContent({ userId }: { userId: number }) {
             label="Plovilo"
             data={[
               { value: '', label: 'Sva plovila' },
+              ...(historyId
+                ? [
+                    {
+                      value: String(historyId),
+                      label: historyVessel
+                        ? historyVessel.name + ' · #' + historyId
+                        : 'Plovilo #' + historyId,
+                    },
+                  ]
+                : []),
               ...(vesselsQuery.data ?? []).map((vessel) => ({
                 value: String(vessel.id),
                 label: `${vessel.name} · ${vessel.home_port.name}`,

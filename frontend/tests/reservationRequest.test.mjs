@@ -1553,6 +1553,8 @@ test('two request history entries for one vessel keep independent edits through 
   const p = await customer(t)
   await p.goto(detail + dates)
   await continueToRequest(p).click()
+  await p.waitForURL(path)
+  await total(p, '150,00')
   await cleaning(p).check()
   await people(p).fill('2')
   await total(p, '185,00')
@@ -1612,3 +1614,94 @@ test('the mobile total stays visible when the header covers the upper estimate a
   const box = await p.getByText(/Ukupno 255/).boundingBox()
   assert.ok(box.y >= 60 && box.y + box.height <= 568)
 })
+
+for (const status of [201, 400]) {
+  test(
+    'linked drafts handle a late ' + status + ' after returning to the original form',
+    async (t) => {
+      const gate = Promise.withResolvers()
+      const p = await customer(t, {
+        [post]: async (send) => {
+          await gate.promise
+          return status === 201
+            ? send(saved, 201)
+            : send({ code: 'invalid', detail: 'Provjerite unos.' }, 400)
+        },
+      })
+      t.after(() => gate.resolve())
+      await restore(p)
+      await people(p).fill('4')
+      await resumeRequest(p)
+      const started = p.waitForRequest((req) => new URL(req.url()).pathname === post)
+      await action(p).click()
+      await started
+      await p.goBack()
+      await p.waitForURL(detail)
+      await p.goBack()
+      await p.waitForURL(path)
+      await p.getByText(/Nije poznato je li zahtjev spremljen/).waitFor()
+      gate.resolve()
+      if (status === 201) {
+        await p.getByRole('link', { name: 'Otvori zahtjev #92' }).waitFor()
+        assert.equal(
+          await p.evaluate(
+            () =>
+              Object.keys(sessionStorage).filter((key) => key.startsWith('chartit:request:862:5:'))
+                .length,
+          ),
+          0,
+        )
+      } else {
+        await action(p).and(p.locator(':enabled')).waitFor()
+        assert.equal(await people(p).inputValue(), '4')
+        assert.equal(await p.getByText(/Nije poznato je li zahtjev spremljen/).count(), 0)
+      }
+    },
+  )
+}
+
+for (const pending of [true, false]) {
+  const scenario = pending ? 'Back during submission' : 'Forward after 504'
+  test('linked drafts prevent duplicate submission on ' + scenario, async (t) => {
+    const posts = []
+    const gate = Promise.withResolvers()
+    const p = await customer(t, {
+      [post]: async (send, _, route) => {
+        posts.push(route.request().postDataJSON())
+        if (pending && posts.length === 1) await gate.promise
+        return send({ code: 'timeout', detail: 'Prekid' }, 504)
+      },
+    })
+    const warning = p.getByText(/Nije poznato je li zahtjev spremljen/)
+    async function moveTwice(direction) {
+      await p[direction]()
+      await p.waitForURL(detail)
+      await p[direction]()
+      await p.waitForURL(path)
+      await people(p).waitFor()
+    }
+    try {
+      await restore(p)
+      await people(p).fill('3')
+      await resumeRequest(p)
+      await total(p, '185,00')
+      if (!pending) await moveTwice('goBack')
+      const first = p.waitForRequest((req) => new URL(req.url()).pathname === post)
+      await action(p).click()
+      await first
+      if (!pending) await warning.waitFor()
+      await moveTwice(pending ? 'goBack' : 'goForward')
+      await p
+        .getByText(/Ukupno 185,00|Nije poznato je li zahtjev spremljen|Slanje zahtjeva…/)
+        .first()
+        .waitFor()
+      const submit = button(p, /Pošalji zahtjev|Slanje zahtjeva…/)
+      assert.ok(await submit.isDisabled(), scenario + ' re-enabled the linked draft')
+      if (!pending) await warning.waitFor()
+      if (await people(p).isEnabled()) await people(p).press('Enter')
+      assert.equal(posts.length, 1)
+    } finally {
+      gate.resolve()
+    }
+  })
+}

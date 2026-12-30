@@ -246,8 +246,9 @@ export function getCompanyReservations(
   )
 }
 
-export function getCompanyReservationVessels(signal?: AbortSignal) {
-  return apiGet<CompanyReservationVessel[]>('/api/company/reservation-vessels/', signal)
+export function getCompanyReservationVessels(signal?: AbortSignal, includeInactive = false) {
+  const query = includeInactive ? '?include_inactive=true' : ''
+  return apiGet<CompanyReservationVessel[]>('/api/company/reservation-vessels/' + query, signal)
 }
 
 export function getCompanyReservation(id: number, signal?: AbortSignal) {

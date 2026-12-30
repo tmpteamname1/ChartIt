@@ -521,6 +521,12 @@ Nakon promjene ponude klijent ponovno dohvaća podatke, prikazuje razlike i tra�
 
 Pri povlačenju zahtjeva ili otkazivanju najma `POST /api/my-reservations/{id}/cancel/` i `POST /api/company/reservations/{id}/cancel/` traže `expected_status` (`REQUESTED` ili `CONFIRMED`). Poslužitelj uspoređuje status nakon zaključavanja rezervacije. Ako je tvrtka u međuvremenu potvrdila najam, vraća 409 s kodom `invalid_status_transition` i trenutnim statusom. Rezervacija ostaje potvrđena do zasebne odluke korisnika ili djelatnika. U odgovoru na dohvat rezervacije `withdrawn` razlikuje povučeni zahtjev od otkazanog najma.
 
+Povezane kopije istog nacrta za isti račun, plovilo i termin dijele stanje slanja. Kretanje kroz povijest preglednika ne omogućuje novi pokušaj dok slanje traje ili je ishod nepoznat. Uspjeh uklanja povezane kopije, a odbijeni unos može se ispraviti. Ova zaštita vrijedi unutar kartice preglednika. Poslužitelj zasebno provjerava zauzeće pri upisu.
+
+Oba poziva za stvaranje rezervacije vraćaju pogreške ponude kao popise poruka uz putanju polja u objektu `errors`. Primjerice, `expected_offer.services.0.description` označava opis prve usluge.
+
+Poziv `GET /api/company/reservation-vessels/` zadano vraća aktivna plovila za novi upis. Parametar `include_inactive=true` uključuje i deaktivirana plovila iste tvrtke kako bi se mogao provjeriti filtar povijesti čak i kad odabrani status nema rezultata.
+
 Oba popisa zadano prikazuju aktualne najmove, uključujući preuzeta plovila bez evidentiranog povrata nakon ugovorenog roka, zatim buduće po datumu preuzimanja i na kraju povijest. Popis tvrtke prihvaća `search` za točan broj rezervacije (s oznakom `#` ili bez nje) ili dio imena i prezimena. Ako korisnik nema ime i prezime, pretražuje se adresa e-pošte prikazana u retku. `GET /api/company/reservations/pending-count/` vraća `count` zahtjeva u statusu `REQUESTED` unutar prijavljene tvrtke. Pri sukobu potvrde ili odbijanja odgovor 409 sadrži `current_status` i `withdrawn` koji označava povlačenje zahtjeva.
 
 Zajednička klasa `config.api.DomainError` prima poruku, kod i dodatna polja, primjerice `raise DomainError('Cijena se promijenila. Provjerite novi iznos.', 'price_changed', new_total=total)`. Nazivi `detail`, `code` i `errors` rezervirani su, a tip `Decimal` šalje se kao tekst. Klijentski `ApiError` (`frontend/src/api/client.ts`) čuva dodatna polja u `data`, npr. `error.data.new_total`.

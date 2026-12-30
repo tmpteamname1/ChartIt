@@ -225,9 +225,39 @@ export function requestDraftKey(userId: number, vesselId: number, entry: string)
 
 type RequestDraft = ReservationDraft & {
   people: string
-  sourceEntries?: string[]
+  draftId?: string
   uncertain?: boolean
   reviewRequired?: boolean
+}
+
+// A submission affects every history copy of the same draft, but not independent rentals.
+export function updateLinkedDrafts(
+  userId: number,
+  vesselId: number,
+  draftId: string,
+  period: Pick<ReservationDraft, 'start_date' | 'end_date'>,
+  state: 'uncertain' | 'editable' | 'sent',
+) {
+  const prefix = requestDraftKey(userId, vesselId, '')
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (!key.startsWith(prefix)) continue
+      const copy = loadRequestDraft(key, period.start_date)
+      if (
+        !copy ||
+        copy.draftId !== draftId ||
+        copy.start_date !== period.start_date ||
+        copy.end_date !== period.end_date
+      )
+        continue
+      storeRequestDraft(
+        key,
+        state === 'sent' ? null : { ...copy, uncertain: state === 'uncertain' },
+      )
+    }
+  } catch {
+    // Storage can be disabled.
+  }
 }
 
 export function storeRequestDraft(key: string, draft: RequestDraft | null) {
@@ -266,24 +296,14 @@ export function loadRequestDraft(key: string, today: string): RequestDraft | nul
   try {
     const raw = sessionStorage.getItem(key)
     if (!raw) return null
-    const {
-      start_date,
-      end_date,
-      services,
-      people,
-      uncertain,
-      offer,
-      reviewRequired,
-      sourceEntries,
-    } = JSON.parse(raw)
+    const { start_date, end_date, services, people, uncertain, offer, reviewRequired, draftId } =
+      JSON.parse(raw)
     const period = parsePartialDraft({ start_date, end_date, services }, today)
     if (!period || typeof people !== 'string') return null
     return {
       ...period,
       people,
-      sourceEntries: Array.isArray(sourceEntries)
-        ? sourceEntries.filter((entry): entry is string => typeof entry === 'string')
-        : [],
+      draftId: typeof draftId === 'string' && draftId ? draftId : undefined,
       uncertain: uncertain === true,
       reviewRequired: reviewRequired === true || !validOffer(offer),
       offer: validOffer(offer) ? offer : undefined,

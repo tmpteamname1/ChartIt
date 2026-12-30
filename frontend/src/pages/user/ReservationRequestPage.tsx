@@ -23,13 +23,21 @@ import {
   IconSailboat,
   IconUsers,
 } from '@tabler/icons-react'
-import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useIsFetching,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { type ComponentProps, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 import { authKeys } from '../../api/auth'
 import { catalogKeys, getVessel, type VesselDetail } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
+  type MyReservation,
+  type BusyPeriod,
   createReservationRequest,
   getBusyPeriods,
   getQuote,
@@ -51,6 +59,7 @@ import {
   requestDraftKey,
   loadRequestDraft,
   storeRequestDraft,
+  updateLinkedDrafts,
   parseReservationDraft,
   readReservationDraft,
 } from '../../utils/reservationDraft'
@@ -152,38 +161,41 @@ function UnknownOutcomeAlert() {
   )
 }
 
-function useSubmitReservation(
-  id: number,
-  draftKey: string,
-  userId: number,
-  sourceEntries?: string[],
-) {
+function useSubmitReservation(id: number, userId: number, draftId: string, period: BusyPeriod) {
   const client = useQueryClient()
-  // Browser Back can reopen any earlier entry in this chain. Leave independent drafts alone.
-  function updateSources(submitted: { start_date: string; end_date: string }, uncertain: boolean) {
-    for (const source of sourceEntries ?? []) {
-      const key = requestDraftKey(userId, id, source)
-      const original = loadRequestDraft(key, submitted.start_date)
-      if (original?.start_date === submitted.start_date && original.end_date === submitted.end_date)
-        storeRequestDraft(key, uncertain ? { ...original, uncertain: true } : null)
-    }
+  // Back/Forward can unmount the submitting form while the request is in flight.
+  const key = [
+    ...reservationKeys.my(),
+    'submission',
+    userId,
+    id,
+    draftId,
+    period.start_date,
+    period.end_date,
+  ]
+  type Outcome = 'pending' | 'uncertain' | 'editable' | MyReservation
+  const { data: outcome } = useQuery<Outcome>({ queryKey: key, queryFn: skipToken })
+  function publish(submitted: BusyPeriod, result: Outcome) {
+    const state = typeof result !== 'string' ? 'sent' : result === 'pending' ? 'uncertain' : result
+    updateLinkedDrafts(userId, id, draftId, submitted, state)
+    client.setQueryData<Outcome>(key, result)
   }
-  return useMutation({
+  const submit = useMutation({
     mutationFn: createReservationRequest,
+    onMutate: (submitted) => publish(submitted, 'pending'),
     retry: false,
     // An offline submission must fail visibly, never resume silently on reconnect.
     networkMode: 'always',
-    onSuccess: (_, submitted) => {
-      storeRequestDraft(draftKey, null)
-      updateSources(submitted, false)
+    onSuccess: (reservation, submitted) => {
+      publish(submitted, reservation)
       invalidateBooking(client, id)
     },
     onError: (error, submitted) => {
+      publish(submitted, isUnknownOutcome(error) ? 'uncertain' : 'editable')
       if (error instanceof ApiError && (error.status === 403 || error.code === 'account_changed')) {
         void client.invalidateQueries({ queryKey: authKeys.me() })
       } else if (isUnknownOutcome(error)) {
         // The server may have saved the request before the response was lost.
-        updateSources(submitted, true)
         invalidateBooking(client, id)
       } else if (offerConflict(error) || (error instanceof ApiError && error.errors?.services)) {
         void client.invalidateQueries({ queryKey: catalogKeys.vessel(id) })
@@ -195,6 +207,7 @@ function useSubmitReservation(
       }
     },
   })
+  return { submit, outcome }
 }
 
 function ReservationForm({
@@ -255,9 +268,7 @@ function ReservationForm({
     return {
       ...selection,
       people: samePeriod ? saved.people : '',
-      sourceEntries: samePeriod
-        ? [...(saved.sourceEntries ?? []), state.resumeEntry as string]
-        : [],
+      draftId: samePeriod ? saved.draftId : undefined,
       uncertain: !!(samePeriod && saved.uncertain),
       offer,
       reviewRequired: !offer || !!(samePeriod && saved.reviewRequired),
@@ -313,8 +324,11 @@ function ReservationForm({
   })
 
   const checkingSession = useIsFetching({ queryKey: authKeys.me() }) > 0
-  const sourceEntries = draft?.sourceEntries
-  const submit = useSubmitReservation(id, draftKey, userId, sourceEntries)
+  const [draftId] = useState(
+    () => draft?.draftId ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
+  )
+  const { submit, outcome } = useSubmitReservation(id, userId, draftId, period)
+  const confirmed = typeof outcome === 'object' ? outcome : submit.data
   const stalePrices =
     canQuote && quote.isSuccess && quote.data.available && !servicePricesMatch(quote.data, selected)
   const refreshServices = services.refetch
@@ -331,21 +345,24 @@ function ReservationForm({
   const visibleTerms = offer ?? reviewedOffer(vessel, undefined, selected)
   const { baseline, changed: offerUpdated } = useOfferReview(id, visibleTerms, draft?.offer)
   const reviewRequired = !!draft?.reviewRequired
-  const uncertain = !!draft?.uncertain || (submit.isError && isUnknownOutcome(submit.error))
+  const uncertain =
+    outcome === 'uncertain' ||
+    (outcome === 'pending' && !submit.isPending) ||
+    (outcome === undefined && !!draft?.uncertain)
   useEffect(() => {
-    if (!submit.isSuccess)
+    if (!confirmed)
       storeRequestDraft(draftKey, {
         ...period,
         services: ids,
         people,
-        sourceEntries,
+        draftId,
         uncertain: uncertain || submit.isPending,
         offer: baseline,
         reviewRequired,
       })
   }, [
     draftKey,
-    sourceEntries,
+    draftId,
     period,
     ids,
     people,
@@ -353,7 +370,7 @@ function ReservationForm({
     baseline,
     reviewRequired,
     submit.isPending,
-    submit.isSuccess,
+    confirmed,
   ])
 
   useEffect(() => {
@@ -365,7 +382,7 @@ function ReservationForm({
     )
   }, [submit.isError, submit.error, uncertain])
 
-  if (submit.isSuccess) return <Confirmation reservation={submit.data} />
+  if (confirmed) return <Confirmation reservation={confirmed} />
   if (
     [vesselError, busy.error, services.error, canQuote && quote.error, submit.error].some(isMissing)
   ) {

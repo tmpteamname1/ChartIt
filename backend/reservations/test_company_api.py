@@ -146,6 +146,14 @@ class CompanyReservationApiTests(TestCase):
             [row['id'] for row in self.client.get(VESSELS).json()], [self.other_vessel.pk]
         )
 
+    def test_history_options_include_only_own_retired_vessels(self):
+        Vessel.objects.filter(pk__in=[self.vessel.pk, self.other_vessel.pk]).update(is_active=False)
+        self.client.force_login(self.employee)
+        history = self.client.get(VESSELS, {'include_inactive': 'true'}).json()
+        self.assertEqual([row['id'] for row in history], [self.vessel.pk, self.second_vessel.pk])
+        active = self.client.get(VESSELS).json()
+        self.assertEqual([row['id'] for row in active], [self.second_vessel.pk])
+
     def test_reservation_vessels_require_active_company_staff(self):
         self.assertEqual(self.client.get(VESSELS).status_code, 401)
         for user in (self.customer, self.administrator):
@@ -551,6 +559,19 @@ class CompanyReservationApiTests(TestCase):
         self.assertIsNone(reservation.picked_up_at)
 
     # --- nova rezervacija ---
+
+    def test_offer_errors_are_lists_of_messages(self):
+        self.client.force_login(self.employee)
+        data = self.create_payload()
+        del data['expected_offer']['services'][0]['description']
+        response = self.client.post(BASE, data, content_type='application/json')
+        self.assertEqual(response.status_code, 400)
+        errors = response.json()['errors']
+        self.assertIn('expected_offer.services.0.description', errors)
+        for messages in errors.values():
+            self.assertIsInstance(messages, list)
+            self.assertTrue(messages)
+            self.assertTrue(all(isinstance(message, str) for message in messages))
 
     def test_employee_creates_confirmed_reservation_for_customer(self):
         self.client.force_login(self.employee)

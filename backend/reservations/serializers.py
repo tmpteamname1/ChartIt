@@ -26,6 +26,20 @@ class ExpectedOfferSerializer(serializers.Serializer):
     services = OfferedServiceSerializer(many=True)
 
 
+def _field_errors(errors, prefix=''):
+    # Nested serializers and lists report paths such as expected_offer.services.0.description.
+    if isinstance(errors, dict):
+        items = errors.items()
+    elif isinstance(errors, list) and any(isinstance(item, (list, dict)) for item in errors):
+        items = enumerate(errors)
+    else:
+        yield prefix, errors if isinstance(errors, list) else [errors]
+        return
+    for key, value in items:
+        if value:
+            yield from _field_errors(value, f'{prefix}.{key}' if prefix else str(key))
+
+
 class ReservationCreateSerializer(serializers.Serializer):
     vessel = serializers.IntegerField(min_value=1, max_value=MAX_ID)
     start_date = serializers.DateField()
@@ -36,6 +50,12 @@ class ReservationCreateSerializer(serializers.Serializer):
     )
     expected_total = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
     expected_offer = ExpectedOfferSerializer()
+
+    def to_internal_value(self, data):
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(dict(_field_errors(exc.detail))) from exc
 
 
 class ReservationRequestSerializer(ReservationCreateSerializer):
