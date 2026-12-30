@@ -755,16 +755,29 @@ function EditVesselForm({
         }
         const freshValues = toVesselFormValues(fresh)
         const nextBaseline: VesselCreate = { ...baselineRef.current }
-        // Only reconcile fields from prior uncertain PATCH requests so concurrent edits to
-        // untouched fields elsewhere are not accidentally overwritten.
+        const conflicts: Partial<VesselCreate> = {}
+        // Only reconcile fields from the uncertain PATCH. An intentional return to
+        // the original value would otherwise disappear from the next diff.
         for (const key of Object.keys(uncertainFieldsRef.current) as (keyof VesselCreate)[]) {
-          // A third value is a concurrent edit. Keep the original comparison for it.
-          if (freshValues[key] !== uncertainFieldsRef.current[key]) continue
-          Object.assign(nextBaseline, { [key]: freshValues[key] })
+          if (freshValues[key] === uncertainFieldsRef.current[key]) {
+            Object.assign(nextBaseline, { [key]: freshValues[key] })
+          } else if (
+            freshValues[key] !== baselineRef.current[key] &&
+            freshValues[key] !== values[key]
+          ) {
+            Object.assign(conflicts, { [key]: freshValues[key] })
+          }
         }
         baselineRef.current = nextBaseline
-        uncertainFieldsRef.current = {}
         queryClient.setQueryData(companyKeys.vessel(fresh.id), fresh)
+        if (Object.keys(conflicts).length) {
+          // Keep the uncertain fields until the owner actually makes a choice.
+          throw new ApiError(409, 'Podaci plovila su promijenjeni.', 'vessel_changed', null, {
+            current: conflicts,
+            current_labels: { home_port: fresh.home_port.name, category: fresh.category.name },
+          })
+        }
+        uncertainFieldsRef.current = {}
       }
 
       const patch = diffVesselUpdate(baselineRef.current, values)
@@ -908,6 +921,7 @@ function EditVesselForm({
         }
       }
     }
+    uncertainFieldsRef.current = {}
     baselineRef.current = { ...baselineRef.current, ...conflicts.current }
     setConflicts(null)
     if (keepMine) form.requestSubmit()

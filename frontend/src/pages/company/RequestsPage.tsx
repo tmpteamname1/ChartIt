@@ -36,6 +36,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '../../auth/AuthContext'
 import { PAGE_SIZE, type Paginated } from '../../api/catalog'
+import { authKeys, type CurrentUser } from '../../api/auth'
 import { ApiError } from '../../api/client'
 import {
   confirmReservation,
@@ -493,6 +494,20 @@ function RequestsPageContent({ userId }: { userId: number }) {
       invalidateBooking(queryClient, reservation.vessel.id)
     },
     onError: (error, variables) => {
+      if (error instanceof ApiError && error.status === 403) {
+        // A late decision from a previous login must not clear the new employee's data.
+        if (queryClient.getQueryData<CurrentUser>(authKeys.me())?.id !== userId) return
+        const queryKey = reservationKeys.company()
+        void queryClient.cancelQueries({ queryKey })
+        queryClient.setQueriesData({ queryKey, type: 'active' }, () => null)
+        removeCompanyReservations(queryClient)
+        setDialog(null)
+        setReason('')
+        setReasonError(null)
+        setActionError(false)
+        setSuccess(null)
+        return
+      }
       if (error instanceof ApiError && error.code === 'invalid_status_transition') {
         removeProcessedRequest(variables.id)
         setConflict(true)
@@ -581,7 +596,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const count = Math.max(0, (requestsQuery.data?.count ?? 0) - (rows.length - requests.length))
+  const count = requestsQuery.data?.count ?? 0
   // Keep the way back until the server confirms the last page is gone (404).
   const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
   const busy =

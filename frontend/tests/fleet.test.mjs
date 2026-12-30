@@ -1457,3 +1457,41 @@ test('a new home port created since opening the form is usable when accepting a 
   await page.waitForURL(fleet)
   assert.deepEqual(sent[1], { name: 'Novo ime', expected: { name: 'Adria 55' } })
 })
+
+test('a reverted price still conflicts after a lost response and another edit', async (t) => {
+  const current = companyVessel(1)
+  const patches = []
+  const page = await setup(t, {
+    ...ownerWithCatalog,
+    [api]: (send) => send(list([current])),
+    [api + '1/']: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(current)
+      const body = route.request().postDataJSON()
+      patches.push(body)
+      if (patches.length === 1) {
+        current.daily_price = '225.00'
+        return route.abort('connectionreset')
+      }
+      current.daily_price = body.daily_price
+      return send(current)
+    },
+  })
+  await page.goto(fleet + '/1')
+  await field(page, 'daily_price').fill('215,50')
+  await button(page, 'Spremi promjene').click()
+  await page.getByText(/Ne možemo potvrditi jesu li promjene/).waitFor()
+  await field(page, 'daily_price').fill('190,00')
+  for (let i = 0; i < 2; i++) {
+    await button(page, 'Spremi promjene').click()
+    await page.getByText('Spremljeno: 225,00 €').waitFor()
+    await page.getByText('Vaš unos: 190,00 €').waitFor()
+    assert.equal(patches.length, 1)
+    if (!i) {
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    }
+  }
+  await button(page, 'Spremi moje vrijednosti').click()
+  await page.waitForURL(fleet)
+  assert.deepEqual(patches[1], { daily_price: '190.00', expected: { daily_price: '225.00' } })
+})

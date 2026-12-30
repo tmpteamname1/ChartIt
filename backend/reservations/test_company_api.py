@@ -1,7 +1,9 @@
 import threading
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import Client, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
@@ -423,6 +425,50 @@ class CompanyReservationApiTests(TestCase):
         reservation.refresh_from_db()
         self.assertEqual(reservation.status, Status.CONFIRMED)
         self.assertIsNone(reservation.returned_at)
+
+    def test_review_and_correct_legacy_pickup_without_releasing_either_rental(self):
+        today = self.reserve(self.vessel, 0, nights=1, status=Status.CONFIRMED)
+        at = timezone.now()
+        future = self.reserve(self.vessel, 1, status=Status.CONFIRMED, picked_up_at=at)
+        self.client.force_login(self.owner)
+        pickup = f'{BASE}{today.pk}/pickup/'
+        self.assertEqual(self.post(pickup).status_code, 409)
+        report = StringIO()
+        call_command('check_early_pickups', stdout=report)
+        self.assertIn(f'ID={future.pk} ', report.getvalue())
+        self.assertIn(at.isoformat(), report.getvalue())
+        with self.assertRaises(CommandError):
+            call_command(
+                'check_early_pickups',
+                clear=future.pk,
+                expected_pickup=(at - timedelta(seconds=1)).isoformat(),
+            )
+        future.refresh_from_db()
+        self.assertEqual(future.picked_up_at, at)
+        call_command(
+            'check_early_pickups',
+            clear=future.pk,
+            expected_pickup=at.isoformat(),
+            stdout=StringIO(),
+        )
+        future.refresh_from_db()
+        self.assertIsNone(future.picked_up_at)
+        self.assertEqual(future.status, Status.CONFIRMED)
+        self.assertEqual(self.post(pickup).status_code, 200)
+        self.assertEqual(self.post(f'{BASE}{future.pk}/pickup/').status_code, 409)
+        today.refresh_from_db()
+        with self.assertRaises(CommandError):
+            call_command(
+                'check_early_pickups',
+                clear=today.pk,
+                expected_pickup=today.picked_up_at.isoformat(),
+            )
+        self.assertEqual(self.post(f'{BASE}{today.pk}/return/').status_code, 200)
+        periods = self.client.get(f'/api/vessels/{self.vessel.pk}/busy-periods/').json()
+        self.assertIn(
+            {'start_date': future.start_date.isoformat(), 'end_date': future.end_date.isoformat()},
+            periods,
+        )
 
     def test_turnaround_requires_return_but_not_a_day_between_rentals(self):
         earlier = self.reserve(

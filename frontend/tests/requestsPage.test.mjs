@@ -878,3 +878,65 @@ test('switching request pages offline shows the paused notice and disables stale
   await page.getByRole('row', { name: /#520/ }).waitFor()
   assert.equal(await paused.count(), 0)
 })
+
+for (const decision of ['Potvrdi', 'Odbij'])
+  test('decision denied and both reads fail: ' + decision, async (t) => {
+    let denied = false
+    const app = await setup(t, {
+      firstRequests: [firstRequest, secondRequest],
+      linked: (send) =>
+        denied ? send({ code: 'error', detail: 'Greška' }, 500) : send(secondRequest),
+    })
+    const { page } = app
+    await page.goto('/tvrtka/zahtjevi?request=452')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('Ivan Marić').waitFor()
+    if (decision === 'Odbij') {
+      await dialog.getByRole('button', { name: 'Odbij' }).click()
+      await dialog.getByRole('textbox').fill('Servis')
+    }
+    denied = true
+    app.setListUnavailable(true)
+    app.failNextAction({ code: 'permission_denied', detail: 'Nemate pristup.' }, 403)
+    await dialog
+      .getByRole('button', {
+        name: decision === 'Odbij' ? 'Odbij zahtjev' : 'Potvrdi',
+        exact: true,
+      })
+      .click()
+    await page.getByText(/Nemate pristup/).waitFor()
+    await dialog.waitFor({ state: 'hidden' })
+    const reads = ['/api/company/reservations/', '/api/company/reservations/452/'].map((path) =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === path && r.status() === 500),
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await Promise.all(reads)
+    await page
+      .getByText(/Podatke nije moguće učitati/)
+      .first()
+      .waitFor()
+    assert.doesNotMatch(
+      await page.locator('body').innerText(),
+      /Ana Horvat|Ivan Marić|ana@example|ivan@example/,
+    )
+    assert.equal(await dialog.count(), 0)
+    app.setListUnavailable(false)
+    denied = false
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await page.getByRole('row', { name: /#451/ }).waitFor()
+    assert.equal(app.calls.filter((c) => c.method === 'POST').length, 1)
+  })
+
+test('linked detail failure keeps the last page accessible', async (t) => {
+  const { page } = await setup(t, {
+    firstRequests: twoPages,
+    linked: (send) => send({ code: 'error', detail: 'Greška' }, 500),
+  })
+  await page.goto('/tvrtka/zahtjevi?request=452')
+  await page
+    .getByText(/Podatke nije moguće učitati/)
+    .first()
+    .waitFor()
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  await page.getByRole('row', { name: /#471/ }).waitFor()
+})
