@@ -31,10 +31,11 @@ from .serializers import (
 
 class TestUserSerializer(serializers.ModelSerializer):
     name = serializers.CharField(source='get_full_name')
+    company_name = serializers.CharField(source='company.name', read_only=True, allow_null=True)
 
     class Meta:
         model = User
-        fields = ['username', 'name', 'role']
+        fields = ['username', 'name', 'role', 'company_name']
 
 
 # Only reachable when ENABLE_TEST_LOGIN is on (config/urls.py, docs 4.7).
@@ -53,7 +54,11 @@ class TestUserSerializer(serializers.ModelSerializer):
 def test_login(request):
     """GET lists the seeded test users, HEAD returns only headers, and POST logs one in."""
     # Only users from the seed list, so a real account can never be logged in this way.
-    test_users = User.objects.filter(username__in=TEST_USERS, is_active=True).order_by('username')
+    test_users = (
+        User.objects.select_related('company')
+        .filter(username__in=TEST_USERS, is_active=True)
+        .order_by('username')
+    )
     if request.method in ('GET', 'HEAD'):
         return Response(TestUserSerializer(test_users, many=True).data)
 

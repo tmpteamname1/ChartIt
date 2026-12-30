@@ -1,6 +1,6 @@
 import { Alert, Button, Container } from '@mantine/core'
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
 import { setSessionContext, setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
@@ -35,6 +35,8 @@ function contextOf(user: CurrentUser | null | undefined) {
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const clearSessionExpired = useCallback(() => setSessionExpired(false), [])
   const queryClient = useQueryClient()
   const [changed, setChanged] = useState(false)
   const { data, isPending } = useQuery({
@@ -63,10 +65,24 @@ function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (queryClient.getQueryData(ME_KEY)) resetSession(queryClient)
+      if (queryClient.getQueryData(ME_KEY)) {
+        setSessionExpired(true)
+        resetSession(queryClient)
+      }
     })
     return () => setUnauthorizedHandler(null)
   }, [queryClient])
+
+  // A page restored from the browser cache can predate the current login.
+  useLayoutEffect(() => {
+    const recheck = (event: PageTransitionEvent) => {
+      if (event.persisted) void queryClient.invalidateQueries({ queryKey: ME_KEY })
+    }
+    window.addEventListener('pageshow', recheck)
+    return () => window.removeEventListener('pageshow', recheck)
+  }, [queryClient])
+
+  if (data && sessionExpired) setSessionExpired(false)
 
   const value = useMemo<AuthContextValue>(() => {
     const user = data ? toUser(data) : null
@@ -74,6 +90,8 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return {
       status,
       user,
+      sessionExpired,
+      clearSessionExpired,
       loginAsTestUser: async (username: string) => {
         await testLogin(username)
         resetSession(queryClient)
@@ -85,6 +103,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         return toUser(me)
       },
       logout: async () => {
+        setSessionExpired(false)
         try {
           await logout()
         } finally {
@@ -92,7 +111,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }
-  }, [data, isPending, queryClient])
+  }, [data, isPending, queryClient, sessionExpired, clearSessionExpired])
 
   if (changed) {
     return (

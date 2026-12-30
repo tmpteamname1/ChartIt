@@ -441,6 +441,14 @@ Novi pogled pojavljuje se u dokumentaciji automatski. Kratki opis dodaje se deko
 - Svaka Django aplikacija ima vlastiti `urls.py` s DRF routerom, koji se uključuje u `api_urlpatterns` u `backend/config/urls.py`.
 - Rute klijentske aplikacije i dalje su na hrvatskom (poglavlje 4.8); jezik URL-ova API-ja ne vidi korisnik.
 
+### Javna pretraga i odabir termina
+
+Na popisu plovila `search` zanemaruje razliku između hrvatskih dijakritičkih znakova i odgovarajućih osnovnih slova, pa `ciovo` pronalazi i „Čiovo”. Za poredak po nazivu prednost ima hrvatska kolacija PostgreSQL-a. Kod jednakih vrijednosti redoslijed određuje identifikator plovila.
+
+`GET /api/vessels/{id}/busy-periods/` zadano obuhvaća razdoblja koja počinju do 365 dana od današnjeg dana u Zagrebu. Neobvezni parametar `until` u obliku `GGGG-MM-DD` produljuje taj prozor do najviše 1825 dana. Raniji datum ne skraćuje zadani prozor. Neispravan format vraća 400. Dan povrata može biti dan preuzimanja drugog najma.
+
+Pri povratku s prijave preko zaglavlja klijent u istoj kartici obnavlja odabir za to plovilo i ponovno provjerava dostupnost i iznos. Nova pretraga koristi datume iz vlastite poveznice. `GET /api/auth/me/` vraća i `company_id` i `company_name`, a razvojni `GET /api/auth/test-login/` uz svaki račun vraća `company_name`. Za račune bez tvrtke ta polja imaju vrijednost `null`.
+
 ### Popisi: straničenje, filtriranje i sortiranje
 
 Svaki endpoint popisa vraća stranicu rezultata (20 po zadanom):

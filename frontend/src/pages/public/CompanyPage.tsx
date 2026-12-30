@@ -13,45 +13,115 @@ import {
   Title,
 } from '@mantine/core'
 import {
-  IconMapQuestion,
-  IconMapPin,
-  IconMail,
-  IconPhone,
   IconChevronLeft,
+  IconMail,
+  IconMapPin,
+  IconMapQuestion,
+  IconPhone,
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useLayoutEffect, useRef } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
 import { catalogKeys, getCompany, getVessels, PAGE_SIZE } from '../../api/catalog'
-import { restoreVesselPosition } from '../../utils/vesselSearch'
 import { ApiError } from '../../api/client'
 import { LoadError } from '../../components/LoadError'
 import PageLoader, { PausedLoad } from '../../components/PageLoader'
-import { VesselListSkeleton } from '../../components/VesselListSkeleton'
 import { VesselCard } from '../../components/VesselCard'
+import { VesselListSkeleton } from '../../components/VesselListSkeleton'
+import { formatDateRange } from '../../utils/format'
+import { searchPeriod, todayInZagreb } from '../../utils/rentalPeriod'
+import { restoreVesselPosition, resultSummary, searchFilters } from '../../utils/vesselSearch'
 import styles from './CompanyPage.module.css'
 
 const profileLayout = { size: 'xl', maw: 1180, px: 0, py: { base: 0, sm: 'md' } } as const
 
-const pluralRules = new Intl.PluralRules('hr-HR')
+interface FromVesselState {
+  id: number
+  name: string
+  pathname: string
+  search: string
+  reservationDraft?: unknown
+}
 
-function CompanyVessels({ companyId }: { companyId: number }) {
+function readFromVessel(state: unknown): FromVesselState | null {
+  if (!state || typeof state !== 'object') return null
+  const value = (state as { fromVessel?: unknown }).fromVessel
+  if (!value || typeof value !== 'object') return null
+  const { id, name, pathname, search, reservationDraft } = value as Partial<FromVesselState>
+  if (
+    typeof id === 'number' &&
+    Number.isSafeInteger(id) &&
+    typeof name === 'string' &&
+    name.trim() &&
+    typeof pathname === 'string' &&
+    pathname.startsWith('/plovila/')
+  ) {
+    return {
+      id,
+      name: name.trim(),
+      pathname,
+      search: typeof search === 'string' ? search : '',
+      ...(reservationDraft ? { reservationDraft } : {}),
+    }
+  }
+  return null
+}
+
+function CompanyPage() {
+  const { id } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const { key, state } = useLocation()
+  const [nameExpanded, setNameExpanded] = useState(false)
   const position = window.history.state?.resultPosition ?? state?.resultPosition
   const restored = useRef<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const companyId = Number(id)
+  const validId = /^\d+$/.test(id ?? '') && Number.isSafeInteger(companyId) && companyId > 0
+  const today = todayInZagreb()
+  const activePeriod = searchPeriod(searchParams, today)
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
-  const filters = { company: companyId, page }
-  const { data, error, isPending, fetchStatus, isFetching, refetch } = useQuery({
+
+  const originSearch =
+    typeof state?.originSearch === 'string' && state.originSearch.trim()
+      ? searchFilters(state.originSearch, today).toString()
+      : ''
+  const fromVessel = readFromVessel(state)
+
+  const companyQuery = useQuery({
+    queryKey: catalogKeys.company(companyId),
+    queryFn: ({ signal }) => getCompany(companyId, signal),
+    enabled: validId,
+    retry: false,
+  })
+
+  const filters = {
+    company: companyId,
+    page,
+    ...(activePeriod.start_date && activePeriod.end_date
+      ? { start_date: activePeriod.start_date, end_date: activePeriod.end_date }
+      : {}),
+  }
+  const vesselsQuery = useQuery({
     queryKey: catalogKeys.vessels(filters),
     queryFn: ({ signal }) => getVessels(filters, signal),
+    enabled: validId,
     retry: false,
   })
 
   useLayoutEffect(() => {
-    if (!position || restored.current === key || isPending || fetchStatus !== 'idle') return
+    const entry = window.history.state
+    if (!entry?.resultPosition && !entry?.usr?.resultPosition) window.scrollTo({ top: 0 })
+  }, [companyId])
+
+  useLayoutEffect(() => {
+    if (
+      !position ||
+      restored.current === key ||
+      vesselsQuery.isPending ||
+      vesselsQuery.fetchStatus !== 'idle'
+    )
+      return
     const heading = headingRef.current
     if (!heading) return
     restored.current = key
@@ -67,154 +137,128 @@ function CompanyVessels({ companyId }: { companyId: number }) {
       heading.focus({ preventScroll: true })
       heading.scrollIntoView({ block: 'start' })
     }
-  }, [key, position, isPending, fetchStatus])
+  }, [key, position, vesselsQuery.isPending, vesselsQuery.fetchStatus])
 
-  // A bookmarked page may no longer exist after vessels are deactivated.
-  if (page > 1 && error instanceof ApiError && error.status === 404) {
-    return <Navigate to="." replace />
-  }
-
-  const totalPages = data ? Math.ceil(data.count / PAGE_SIZE) : 0
-
-  return (
-    <Stack component="section" aria-labelledby="company-vessels">
-      <Group justify="space-between">
-        <Title
-          order={2}
-          id="company-vessels"
-          className={styles.fleetHeading}
-          ref={headingRef}
-          tabIndex={-1}
-        >
-          Plovila tvrtke
-        </Title>
-        <Text c="dimmed" size="sm" aria-live="polite">
-          {data
-            ? `${data.count} ${pluralRules.select(data.count) === 'one' ? 'plovilo' : 'plovila'}`
-            : null}
-        </Text>
-      </Group>
-      <Anchor
-        component={Link}
-        to={`/?company=${companyId}`}
-        w="fit-content"
-        maw="100%"
-        onClick={() => window.scrollTo({ top: 0 })}
-      >
-        Prikaži plovila ove tvrtke u pretrazi <span aria-hidden="true">›</span>
-      </Anchor>
-      {isPending && fetchStatus === 'paused' ? (
-        <PausedLoad />
-      ) : isPending ? (
-        <VesselListSkeleton count={3} />
-      ) : !data ? (
-        <LoadError message="Popis plovila se nije učitao." retry={refetch} pending={isFetching} />
-      ) : (
-        <>
-          {error && (
-            <LoadError
-              message="Popis plovila se nije učitao."
-              retry={refetch}
-              pending={isFetching}
-            />
-          )}
-          {data.count === 0 ? (
-            <Text c="dimmed">Tvrtka trenutačno nema plovila u ponudi.</Text>
-          ) : (
-            <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-              {data.results.map((vessel, index) => (
-                <VesselCard key={vessel.id} vessel={vessel} companyPage={page} lazy={index >= 3} />
-              ))}
-            </SimpleGrid>
-          )}
-          {totalPages > 1 && (
-            <Pagination
-              role="navigation"
-              aria-label="Stranice plovila tvrtke"
-              total={totalPages}
-              value={page}
-              onChange={(next) => {
-                setSearchParams(next === 1 ? {} : { page: String(next) })
-                headingRef.current?.focus({ preventScroll: true })
-                headingRef.current?.scrollIntoView({ block: 'start' })
-              }}
-            />
-          )}
-        </>
-      )}
-    </Stack>
-  )
-}
-
-function CompanyPage() {
-  const { id } = useParams()
-  const navigate = useNavigate()
-  const companyId = Number(id)
-  const validId = /^\d+$/.test(id ?? '') && Number.isSafeInteger(companyId) && companyId > 0
-  const {
-    data: company,
-    error,
-    isPending,
-    isFetching,
-    refetch,
-  } = useQuery({
-    queryKey: catalogKeys.company(companyId),
-    queryFn: ({ signal }) => getCompany(companyId, signal),
-    enabled: validId,
-    retry: false,
-  })
-
-  useLayoutEffect(() => {
-    const entry = window.history.state
-    if (!entry?.resultPosition && !entry?.usr?.resultPosition) window.scrollTo({ top: 0 })
-  }, [companyId])
-
-  if (!validId || (error instanceof ApiError && error.status === 404)) {
+  if (!validId || (companyQuery.error instanceof ApiError && companyQuery.error.status === 404)) {
     return (
       <EmptyState mt="xl" icon={<IconMapQuestion aria-hidden="true" />}>
-        <EmptyState.Title order={1}>Traženi podaci nisu dostupni.</EmptyState.Title>
+        <EmptyState.Title order={1}>Profil tvrtke nije dostupan.</EmptyState.Title>
         <Button component={Link} to="/">
-          Na početnu
+          Pretraži plovila
         </Button>
       </EmptyState>
     )
   }
-  if (isPending) return <PageLoader />
-  if (!company)
+
+  // A bookmarked page may no longer exist after vessels are deactivated.
+  if (page > 1 && vesselsQuery.error instanceof ApiError && vesselsQuery.error.status === 404) {
+    const next = new URLSearchParams(searchParams)
+    next.delete('page')
+    return <Navigate to={{ search: next.toString() }} replace state={state} />
+  }
+
+  if (companyQuery.isPending) return companyQuery.isPaused ? <PausedLoad /> : <PageLoader />
+  if (!companyQuery.data)
     return (
       <Container {...profileLayout}>
         <Stack>
           <Title order={1}>Profil tvrtke</Title>
-          <LoadError message="Profil tvrtke se nije učitao." retry={refetch} pending={isFetching} />
+          <LoadError
+            message="Profil tvrtke se nije učitao."
+            retry={companyQuery.refetch}
+            pending={companyQuery.isFetching}
+          />
         </Stack>
       </Container>
     )
 
-  function goBack() {
-    // React Router starts at index zero for a direct visit, even with external history.
-    if (window.history.state?.idx > 0) void navigate(-1)
-    else void navigate('/', { replace: true })
+  const company = companyQuery.data
+  const checkingDates = Boolean(activePeriod.start_date && vesselsQuery.fetchStatus !== 'idle')
+  const vesselsData =
+    checkingDates || (activePeriod.start_date && vesselsQuery.isError)
+      ? undefined
+      : vesselsQuery.data
+  const totalPages = vesselsData ? Math.ceil(vesselsData.count / PAGE_SIZE) : 0
+  const isLongName = company.name.length > 80
+
+  const compareParams = new URLSearchParams(originSearch)
+  compareParams.set('company', String(company.id))
+  compareParams.delete('page')
+  compareParams.delete('start_date')
+  compareParams.delete('end_date')
+  if (activePeriod.start_date && activePeriod.end_date) {
+    compareParams.set('start_date', activePeriod.start_date)
+    compareParams.set('end_date', activePeriod.end_date)
   }
+  const hasTravelCriteria = Boolean(activePeriod.start_date && activePeriod.end_date)
 
   return (
     <Container {...profileLayout} style={{ overflowWrap: 'anywhere' }}>
       <Stack gap="xl" className={styles.profile}>
         <Stack gap="xs" align="start">
-          <Anchor component="button" type="button" mih={44} onClick={goBack}>
-            <Group component="span" gap={4}>
-              <IconChevronLeft size={17} aria-hidden />
-              Natrag
-            </Group>
-          </Anchor>
-          <Title order={1}>{company.name}</Title>
+          {fromVessel ? (
+            <Anchor
+              component={Link}
+              to={{ pathname: fromVessel.pathname, search: fromVessel.search }}
+              state={{
+                ...(originSearch ? { originSearch } : {}),
+                ...(fromVessel.reservationDraft
+                  ? { reservationDraft: fromVessel.reservationDraft }
+                  : {}),
+              }}
+              mih={44}
+              py="xs"
+            >
+              <Group component="span" gap={4} wrap="nowrap">
+                <IconChevronLeft size={17} aria-hidden />
+                Natrag na {fromVessel.name}
+              </Group>
+            </Anchor>
+          ) : (
+            <Anchor component={Link} to={{ pathname: '/', search: originSearch }} mih={44} py="xs">
+              <Group component="span" gap={4} wrap="nowrap">
+                <IconChevronLeft size={17} aria-hidden />
+                {originSearch ? 'Natrag na rezultate' : 'Natrag na pretragu'}
+              </Group>
+            </Anchor>
+          )}
+          <div className={styles.headingBlock}>
+            <Title
+              order={1}
+              className={isLongName && !nameExpanded ? styles.clampedTitle : undefined}
+            >
+              {company.name}
+            </Title>
+            {isLongName && (
+              <Button
+                variant="subtle"
+                size="sm"
+                px={0}
+                mih={44}
+                className={styles.nameToggle}
+                onClick={() => setNameExpanded((current) => !current)}
+              >
+                {nameExpanded ? 'Skrij dio naziva' : 'Prikaži puni naziv'}
+              </Button>
+            )}
+            {vesselsData && (
+              <Text c="dimmed" size="sm" mt={4} aria-live="polite">
+                {resultSummary(vesselsData.count)} u ponudi
+                {activePeriod.start_date && activePeriod.end_date
+                  ? ` za termin ${formatDateRange(activePeriod.start_date, activePeriod.end_date)}`
+                  : ''}
+              </Text>
+            )}
+          </div>
         </Stack>
+
         <Stack gap="sm">
           <Title order={2}>Osnovni podaci</Title>
           <Paper component="dl" withBorder radius="md" p="md" className={styles.details}>
             <div>
               <dt>
                 <IconMapPin aria-hidden size={20} />
-                Adresa
+                Ured tvrtke
               </dt>
               <dd>{company.address}</dd>
             </div>
@@ -237,11 +281,119 @@ function CompanyPage() {
               </dd>
             </div>
           </Paper>
+          <Text size="sm" c="dimmed">
+            Mjesto preuzimanja ovisi o matičnoj luci pojedinog plovila.
+          </Text>
         </Stack>
-        {error && (
-          <LoadError message="Profil tvrtke se nije učitao." retry={refetch} pending={isFetching} />
+
+        {companyQuery.error && (
+          <LoadError
+            message="Profil tvrtke se nije učitao."
+            retry={companyQuery.refetch}
+            pending={companyQuery.isFetching}
+          />
         )}
-        <CompanyVessels companyId={company.id} />
+
+        <Stack component="section" aria-labelledby="company-vessels">
+          <Group justify="space-between" gap="xs" wrap="wrap">
+            <Title
+              order={2}
+              id="company-vessels"
+              className={styles.fleetHeading}
+              ref={headingRef}
+              tabIndex={-1}
+            >
+              Plovila tvrtke
+            </Title>
+            {vesselsData && (
+              <Text c="dimmed" size="sm">
+                {resultSummary(vesselsData.count)}
+              </Text>
+            )}
+          </Group>
+
+          {vesselsData && vesselsData.count > 0 && (
+            <Anchor
+              component={Link}
+              to={{ pathname: '/', search: compareParams.toString() }}
+              w="fit-content"
+              maw="100%"
+              onClick={() => window.scrollTo({ top: 0 })}
+            >
+              {hasTravelCriteria
+                ? 'Usporedi u istom terminu'
+                : 'Prikaži plovila ove tvrtke u pretrazi'}{' '}
+              <span aria-hidden="true">›</span>
+            </Anchor>
+          )}
+
+          {(vesselsQuery.isPending || checkingDates) && vesselsQuery.isPaused ? (
+            <PausedLoad />
+          ) : vesselsQuery.isPending || checkingDates ? (
+            <VesselListSkeleton count={3} />
+          ) : !vesselsData ? (
+            <LoadError
+              message="Popis plovila se nije učitao."
+              retry={vesselsQuery.refetch}
+              pending={vesselsQuery.isFetching}
+            />
+          ) : (
+            <>
+              {vesselsQuery.error && (
+                <LoadError
+                  message="Popis plovila se nije učitao."
+                  retry={vesselsQuery.refetch}
+                  pending={vesselsQuery.isFetching}
+                />
+              )}
+              {vesselsData.count === 0 ? (
+                <Stack gap="sm" align="start">
+                  <Text c="dimmed">
+                    {hasTravelCriteria
+                      ? 'Za odabrani termin nema dostupnih plovila.'
+                      : 'Tvrtka trenutačno nema plovila u ponudi.'}
+                  </Text>
+                  {hasTravelCriteria && (
+                    <Anchor component={Link} to={`/tvrtke/${company.id}`} state={state}>
+                      Prikaži sva plovila tvrtke
+                    </Anchor>
+                  )}
+                  <Button component={Link} to="/" variant="light" mih={44}>
+                    Pretraži sva plovila
+                  </Button>
+                </Stack>
+              ) : (
+                <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+                  {vesselsData.results.map((vessel, index) => (
+                    <VesselCard
+                      key={vessel.id}
+                      vessel={vessel}
+                      companyPage={page}
+                      originSearch={originSearch || undefined}
+                      lazy={index >= 3}
+                    />
+                  ))}
+                </SimpleGrid>
+              )}
+              {totalPages > 1 && (
+                <Pagination
+                  role="navigation"
+                  aria-label="Stranice plovila tvrtke"
+                  total={totalPages}
+                  value={page}
+                  onChange={(next) => {
+                    const updated = new URLSearchParams(searchParams)
+                    if (next === 1) updated.delete('page')
+                    else updated.set('page', String(next))
+                    setSearchParams(updated, { state })
+                    headingRef.current?.focus({ preventScroll: true })
+                    headingRef.current?.scrollIntoView({ block: 'start' })
+                  }}
+                />
+              )}
+            </>
+          )}
+        </Stack>
       </Stack>
     </Container>
   )

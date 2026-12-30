@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setup, vessel } from './vesselBrowser.mjs'
+import { setup, vessel, day, service } from './vesselBrowser.mjs'
 
 // Only this test process builds the local test login into the app.
 process.env.VITE_ENABLE_TEST_LOGIN = 'true'
 
-const account = (role) => ({
+const account = (role, extra = {}) => ({
   id: 1,
   first_name: 'Marija',
   last_name: 'Kovačević-Horvat',
   email: 'marija@example.com',
   role,
+  ...extra,
 })
-const session = (role) => ({
-  '/api/auth/me/': (send) => send(account(role)),
+const session = (role, extra = {}) => ({
+  '/api/auth/me/': (send) => send(account(role, extra)),
 })
 const menu = (page) => page.getByRole('button', { name: 'Izbornik', exact: true })
 const link = (page, name) => page.getByRole('link', { name, exact: true })
@@ -130,9 +131,17 @@ for (const [role, path, header, side] of [
     const page = await setup(t, role ? session(role) : {})
     await page.setViewportSize({ width: 767, height: 600 })
     await page.goto(path)
-    await (
-      role ? page.getByRole('button', { name: 'Izbornik računa' }) : link(page, 'Prijava')
-    ).waitFor()
+    if (!role) {
+      // Guest on /prijava has no active Prijava link (#165) and no redundant mobile burger (#032).
+      await page.getByRole('heading', { name: 'Prijava' }).waitFor()
+      assert.equal(await link(page, 'Prijava').count(), 0)
+      assert.equal(await menu(page).count(), 0)
+      await page.setViewportSize({ width: 768, height: 600 })
+      await link(page, 'Pretraga').waitFor()
+      assert.equal(await link(page, 'Prijava').count(), 0)
+      return
+    }
+    await page.getByRole('button', { name: 'Izbornik računa' }).waitFor()
     if (side.length)
       await page.waitForURL(path + (role === 'ADMINISTRATOR' ? '/tvrtke' : '/zahtjevi'))
     const nav = page
@@ -141,15 +150,18 @@ for (const [role, path, header, side] of [
     assert.equal(await nav.count(), 0)
     await menu(page).click()
     await link(page, 'Pretraga').waitFor()
-    assert.deepEqual(await nav.allInnerTexts(), ['Pretraga', ...header, ...side])
+    // Active panel name is rendered as a static group label on mobile, not a duplicate link (#033).
+    assert.deepEqual(
+      await nav.allInnerTexts(),
+      side.length ? ['Pretraga', ...side] : ['Pretraga', ...header],
+    )
     await page.setViewportSize({ width: 768, height: 600 })
     await page
       .locator('#app-navigation')
       .getByRole('link', { name: 'Pretraga' })
       .waitFor({ state: 'detached' })
     await menu(page).waitFor({ state: 'hidden' })
-    if (role)
-      await page.getByRole('button', { name: /Izbornik računa.*Marija Kovačević-Horvat/ }).waitFor()
+    await page.getByRole('button', { name: /Izbornik računa.*Marija Kovačević-Horvat/ }).waitFor()
     await link(page, 'Pretraga').waitFor()
     assert.deepEqual(await nav.allInnerTexts(), ['Pretraga', ...header, ...side])
     await page.setViewportSize({ width: 375, height: 600 })
@@ -208,8 +220,9 @@ test('login fits 320 px and restores the requested address after signing in', as
   const select = page.getByPlaceholder('Testni korisnik')
   await select.waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await link(page, 'Prijava').click()
-  await page.getByText('Nakon prijave vratit ćete se na traženu stranicu.').waitFor()
+  // Prijava button is hidden while already on /prijava (#165).
+  assert.equal(await link(page, 'Prijava').count(), 0)
+  await page.getByText('Nakon prijave vratit ćete se na panel tvrtke.').waitFor()
   await select.click()
   await page.getByRole('option', { name: /Marija/ }).click()
   await page.waitForURL(path)
@@ -234,9 +247,9 @@ test('forbidden routes, unknown addresses and logout show the correct page', asy
   await page.getByText('Stranica ne postoji', { exact: true }).waitFor()
   assert.equal(await page.title(), 'Stranica ne postoji – ChartIt')
   await page.getByRole('button', { name: 'Izbornik računa' }).click()
-  await page.getByRole('menuitem', { name: 'Odjava' }).click()
+  await page.getByRole('button', { name: 'Odjava' }).click()
   await page.waitForURL('/')
-  await page.getByRole('heading', { name: 'Pronađi plovilo' }).waitFor()
+  await page.getByRole('heading', { name: 'Pronađite plovilo' }).waitFor()
   await link(page, 'Prijava').waitFor()
   assert.equal(logouts, 1)
   assert.equal(await link(page, 'Panel tvrtke').count(), 0)
@@ -304,9 +317,11 @@ test('a session expiring on a private page removes the previous account and clos
     gate.resolve()
   }
   await page.getByRole('heading', { name: 'Prijava' }).waitFor()
-  assert.equal(await menu(page).getAttribute('aria-expanded'), 'false')
+  // Guests on /prijava do not have a redundant mobile menu button (#032).
+  assert.equal(await menu(page).count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Izbornik računa' }).count(), 0)
   assert.equal(await page.title(), 'Prijava – ChartIt')
+  await page.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
 })
 
 test('a failed logout warns that the server session may still exist', async (t) => {
@@ -316,7 +331,7 @@ test('a failed logout warns that the server session may still exist', async (t) 
   })
   await page.goto('/tvrtka/raspored')
   await page.getByRole('button', { name: 'Izbornik računa' }).click()
-  await page.getByRole('menuitem', { name: 'Odjava' }).click()
+  await page.getByRole('button', { name: 'Odjava' }).click()
   await page.getByRole('alert').filter({ hasText: 'Odjava nije potvrđena' }).waitFor()
   assert.equal(new URL(page.url()).pathname, '/')
   await link(page, 'Prijava').waitFor()
@@ -340,7 +355,7 @@ for (const width of [375, 1280]) {
     await page.evaluate(() => window.scrollTo(0, 1600))
     await page.getByRole('button', { name: 'Izbornik računa' }).click()
     assert.ok(await page.evaluate(() => scrollY >= 1500))
-    await page.getByRole('menuitem', { name: 'Odjava' }).click()
+    await page.getByRole('button', { name: 'Odjava' }).click()
     const warning = page.getByRole('alert').filter({ hasText: 'Odjava nije potvrđena' })
     await warning.waitFor()
     const bounds = await warning.evaluate((el) => ({
@@ -384,7 +399,7 @@ test('opening the account menu closes the mobile menu so Escape dismisses only t
   await link(page, 'Pretraga').waitFor()
   const accountButton = page.getByRole('button', { name: 'Izbornik računa' })
   await accountButton.click()
-  const logoutItem = page.getByRole('menuitem', { name: 'Odjava' })
+  const logoutItem = page.getByRole('button', { name: 'Odjava' })
   await logoutItem.waitFor()
   assert.equal(await menu(page).getAttribute('aria-expanded'), 'false')
   await page.keyboard.press('Escape')
@@ -394,10 +409,10 @@ test('opening the account menu closes the mobile menu so Escape dismisses only t
 })
 
 test('Escape closes the mobile menu after focus drops to body on an empty navbar click', async (t) => {
-  const page = await setup(t)
+  const page = await setup(t, session('KORISNIK'))
   await page.setViewportSize({ width: 375, height: 640 })
   await page.goto('/')
-  await page.getByRole('heading', { name: 'Pronađi plovilo' }).waitFor()
+  await page.getByRole('heading', { name: 'Pronađite plovilo' }).waitFor()
   await menu(page).click()
   await link(page, 'Pretraga').waitFor()
   const box = await page.locator('#app-navigation').boundingBox()
@@ -448,4 +463,220 @@ test('keyboard users can skip the header and sidebar', async (t) => {
   await page.getByRole('button', { name: 'Dodaj uslugu' }).and(page.locator(':focus')).waitFor()
   await page.keyboard.press('Enter')
   await page.getByRole('dialog', { name: 'Dodaj uslugu' }).waitFor()
+})
+
+test('PR 4: guest on home has no mobile burger (#032), and owner sees company context (#168)', async (t) => {
+  const guest = await setup(t)
+  await guest.setViewportSize({ width: 375, height: 640 })
+  await guest.goto('/')
+  await guest.getByRole('heading', { name: 'Pronađite plovilo' }).waitFor()
+  assert.equal(await menu(guest).count(), 0)
+
+  const ownerPage = await setup(
+    t,
+    session('VLASNIK', { company_id: 7, company_name: 'Jadran Charter' }),
+  )
+  await ownerPage.setViewportSize({ width: 1280, height: 720 })
+  await ownerPage.goto('/tvrtka/zahtjevi')
+  await ownerPage.getByRole('heading', { name: 'Zahtjevi za rezervaciju' }).waitFor()
+  await ownerPage.getByText('Jadran Charter').first().waitFor()
+  await ownerPage.getByRole('button', { name: /Izbornik računa/ }).click()
+  const logout = ownerPage.getByRole('button', { name: 'Odjava' })
+  await logout.waitFor()
+  assert.equal(await ownerPage.getByRole('menuitem').count(), 0)
+  await ownerPage.keyboard.press('Tab')
+  await logout.waitFor({ state: 'hidden' })
+})
+
+test('PR 4: test login shows company names (#167) and login preserves vessel return context (#166, #268)', async (t) => {
+  const users = [
+    { username: 'vlasnik1', name: 'Ivan', role: 'VLASNIK', company_name: 'Adria Charter' },
+    { username: 'vlasnik2', name: 'Marko', role: 'VLASNIK', company_name: 'Bura Sailing' },
+  ]
+  const page = await setup(t, {
+    '/api/auth/test-login/': (send) => send(users),
+    '/api/vessels/5/': (send) => send({ ...vessel(5), name: 'Bonaca' }),
+  })
+  await page.goto('/plovila/5?start_date=2027-06-12&end_date=2027-06-15')
+  await page.getByRole('button', { name: 'Prijavi se i nastavi' }).click()
+  await page.waitForURL('/prijava')
+  await page.getByText('Nakon prijave nastavit ćete zahtjev za plovilo Bonaca.').waitFor()
+  await page.getByText(/Odabrani termin:.*12\..*15\..*2027\./).waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: 'Natrag na Bonaca' }).getAttribute('href'),
+    '/plovila/5?start_date=2027-06-12&end_date=2027-06-15&resume=1',
+  )
+  assert.equal(await page.getByText('Prijava je istekla').count(), 0)
+  await page.getByText('Odabir računa odmah prijavljuje korisnika.').waitFor()
+  await page.getByPlaceholder('Testni korisnik').click()
+  await page.getByRole('option', { name: 'Vlasnik · Adria Charter (Ivan)' }).waitFor()
+  await page.getByRole('option', { name: 'Vlasnik · Bura Sailing (Marko)' }).waitFor()
+})
+
+test('PR 4: deactivated account explains contact path and links to search (#169)', async (t) => {
+  const page = await setup(t)
+  await page.goto('/prijava?greska=racun_deaktiviran')
+  await page.getByRole('alert').filter({ hasText: 'Vaš je račun deaktiviran.' }).waitFor()
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /charter tvrtki|Kontakt podrške/ })
+    .waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Pretraži plovila' }).getAttribute('href'), '/')
+})
+
+test('header login resumes edited dates and services without changing the original results', async (t) => {
+  let signedIn = false
+  const user = { username: 'marija', name: 'Marija', role: 'KORISNIK' }
+  const page = await setup(t, {
+    '/api/auth/me/': (send) => (signedIn ? send(account(user.role)) : send({}, 401)),
+    '/api/auth/test-login/': (send, params, route) => {
+      if (route.request().method() === 'GET') return send([user])
+      signedIn = true
+      return send(user)
+    },
+  })
+  const results = '/?start_date=2027-06-12&end_date=2027-06-13'
+  await page.goto('/plovila/5' + results.slice(1) + '&from=search')
+  await day(page, 14).click()
+  await day(page, 15).click()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Prijava').click()
+  await page.getByText(/Odabrani termin:.*14\..*15\..*2027\./).waitFor()
+  await page.getByPlaceholder('Testni korisnik').click()
+  await page.getByRole('option', { name: /Marija/ }).click()
+  await page.getByRole('button', { name: 'Nastavi na zahtjev' }).waitFor()
+  await page.getByText(/185,00/).waitFor()
+  assert.ok(await page.getByRole('checkbox').isChecked())
+  assert.match(
+    await page.getByRole('button', { name: /Datum preuzimanja/ }).innerText(),
+    /14\..*2027/,
+  )
+  assert.match(await page.getByRole('button', { name: /Datum povrata/ }).innerText(), /15\..*2027/)
+  assert.equal(await link(page, 'Natrag na rezultate').getAttribute('href'), results)
+  await link(page, 'Natrag na rezultate').click()
+  await page.getByRole('link', { name: /Plovilo 5/ }).click()
+  await page.getByText('Ukupno').waitFor()
+  assert.equal(await page.getByRole('checkbox').isChecked(), false)
+})
+
+test('restoring a protected page from the browser cache rechecks its session', async (t) => {
+  let loggedIn = true
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(account('KORISNIK')) : send({}, 401)),
+    '/api/my-reservations/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await p.goto('/moje-rezervacije')
+  await p.getByRole('button', { name: /Izbornik računa/ }).waitFor()
+  loggedIn = false
+  await p.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
+  )
+  await p.waitForURL('/prijava')
+  await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
+})
+
+test('PR 4: expired session notice clears before a later direct guest visit (#276)', async (t) => {
+  let loggedIn = true
+  const p = await setup(t, {
+    '/api/auth/me/': (send) => (loggedIn ? send(account('KORISNIK')) : send({}, 401)),
+    '/api/my-reservations/': (send) => send({ count: 0, results: [], next: null, previous: null }),
+  })
+  await p.goto('/moje-rezervacije')
+  await p.getByRole('button', { name: /Izbornik računa/ }).waitFor()
+  loggedIn = false
+  await p.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
+  )
+  await p.waitForURL('/prijava')
+  await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).waitFor()
+  await link(p, 'Pretraga').click()
+  await p.waitForURL('/')
+  await p.getByRole('heading', { name: 'Pronađite plovilo' }).waitFor()
+  // Trigger a fresh SPA visit to a protected route as a guest.
+  await p.evaluate(() => {
+    window.history.pushState({}, '', '/moje-rezervacije')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await p.waitForURL('/prijava')
+  await p.getByRole('heading', { name: 'Prijava' }).waitFor()
+  assert.equal(await p.getByRole('status').filter({ hasText: 'Prijava je istekla' }).count(), 0)
+})
+
+test('PR 4: header login blocks navigation with alert when storage fails or exceeds quota (#268)', async (t) => {
+  // Case 1: initial save succeeds, then subsequent writes throw QuotaExceededError.
+  const page = await setup(t)
+  await page.goto('/plovila/5?start_date=2027-06-12&end_date=2027-06-13&from=search')
+  await page.getByText('Ukupno').waitFor()
+  await page.evaluate(() => {
+    const origSetItem = Storage.prototype.setItem
+    window.__failQuota = true
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__failQuota && key.startsWith('chartit:selection:')) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      return origSetItem.call(this, key, value)
+    }
+  })
+  await day(page, 14).click()
+  await day(page, 15).click()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Prijava').click()
+  const alert = page.getByRole('alert').filter({ hasText: 'Odabir nije moguće spremiti.' })
+  await alert.waitFor()
+  assert.equal(new URL(page.url()).pathname, '/plovila/5')
+  assert.ok(await alert.evaluate((el) => document.activeElement === el))
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('chartit:selection:5')), null)
+
+  // Case 2: storage completely blocked from the very beginning.
+  const blocked = await setup(t)
+  await blocked.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error('blocked')
+    }
+  })
+  await blocked.goto('/plovila/5?start_date=2027-06-12&end_date=2027-06-13&from=search')
+  await blocked.getByText('Ukupno').waitFor()
+  await link(blocked, 'Prijava').click()
+  await blocked.getByRole('alert').filter({ hasText: 'Odabir nije moguće spremiti.' }).waitFor()
+  assert.equal(new URL(blocked.url()).pathname, '/plovila/5')
+})
+
+test('PR 4: login and login cancellation preserve originSearch through company profile (#134, #264, #268)', async (t) => {
+  let signedIn = false
+  const user = { username: 'marija', name: 'Marija', role: 'KORISNIK' }
+  const page = await setup(t, {
+    '/api/auth/me/': (send) => (signedIn ? send(account(user.role)) : send({}, 401)),
+    '/api/auth/test-login/': (send, params, route) => {
+      if (route.request().method() === 'GET') return send([user])
+      signedIn = true
+      return send(user)
+    },
+  })
+  const search = '/?start_date=2027-06-12&end_date=2027-06-13&people=2'
+  await page.goto(search)
+  await page.getByRole('link', { name: 'Tvrtka 5', exact: true }).click()
+  await page.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await page.getByText('Ukupno').waitFor()
+  await page.getByText(service.name, { exact: true }).click()
+  await page.getByText(/185,00/).waitFor()
+
+  // First cancel login from vessel page and confirm company -> results origin is preserved.
+  await link(page, 'Prijava').click()
+  await page.getByRole('link', { name: 'Natrag na Plovilo 5' }).click()
+  await page.getByText(/185,00/).waitFor()
+  await link(page, 'Natrag na tvrtku').click()
+  assert.equal(await link(page, 'Natrag na rezultate').getAttribute('href'), search)
+
+  // Now complete login from vessel page via header Prijava.
+  await page.getByRole('link', { name: 'Plovilo 5', exact: true }).click()
+  await page.getByText('Ukupno').waitFor()
+  await link(page, 'Prijava').click()
+  await page.getByPlaceholder('Testni korisnik').click()
+  await page.getByRole('option', { name: /Marija/ }).click()
+  await page.getByRole('button', { name: 'Nastavi na zahtjev' }).waitFor()
+  await link(page, 'Natrag na tvrtku').click()
+  await link(page, 'Natrag na rezultate').click()
+  await page.waitForURL((url) => url.pathname + url.search === search)
 })

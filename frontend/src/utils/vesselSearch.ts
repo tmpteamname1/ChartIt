@@ -1,6 +1,6 @@
 import type { NamedRef, VesselFilters } from '../api/catalog'
-import { formatDateRange, formatPrice } from './format'
-import { searchPeriod, todayInZagreb } from './rentalPeriod'
+import { formatDateRange, formatPrice } from './format.ts'
+import { searchPeriod, todayInZagreb } from './rentalPeriod.ts'
 
 // Keep the results URL portable across tabs. The destination is always the search route.
 const filters = new Set<string>([
@@ -33,37 +33,70 @@ export function searchFilters(search: string | URLSearchParams, today = todayInZ
   return params
 }
 
+export const MAX_DAILY_PRICE = 99_999_999.99
+const MAX_DAILY_PRICE_CENTS = 9_999_999_999n
+
+export interface ParsedPrice {
+  value?: number
+  raw?: string
+  error?: string
+}
+
+export function parsePriceParam(input: string | number | null | undefined): ParsedPrice {
+  if (input === null || input === undefined) return {}
+  const trimmed = String(input).trim()
+  if (trimmed === '') return {}
+  if (/[eE]/.test(trimmed)) {
+    return { error: 'Unesite valjani iznos bez eksponentskog zapisa.' }
+  }
+  const normalized = trimmed.replace(',', '.')
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) {
+    return { error: 'Unesite nenegativan iznos s najviše dvije decimale.' }
+  }
+  const [whole, frac = ''] = normalized.split('.')
+  const totalCents = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'))
+  if (totalCents > MAX_DAILY_PRICE_CENTS) {
+    return { error: 'Najveći dopušteni iznos je 99.999.999,99 €.' }
+  }
+  return { value: Number(normalized), raw: normalized }
+}
+
 const plural = new Intl.PluralRules('hr-HR')
 
 export type AppliedFilter = {
-  key: Exclude<keyof VesselFilters, 'page' | 'ordering' | 'end_date'>
+  key: Exclude<keyof VesselFilters, 'page' | 'ordering' | 'end_date'> | 'price_range'
   label: string
   name: string
 }
 
 export function appliedFilters(
   filters: VesselFilters,
-  ports: NamedRef[] = [],
-  categories: NamedRef[] = [],
-  companies: NamedRef[] = [],
+  ports?: NamedRef[],
+  categories?: NamedRef[],
+  companies?: NamedRef[],
 ) {
   const items: AppliedFilter[] = []
   const { start_date, end_date, people, min_price, max_price, search } = filters
   if (start_date && end_date) {
     items.push({ key: 'start_date', name: 'termin', label: formatDateRange(start_date, end_date) })
   }
-  for (const [key, name, options] of [
-    ['port', 'luku', ports],
-    ['category', 'kategoriju', categories],
-    ['company', 'tvrtku', companies],
+  for (const [key, name, options, fallback] of [
+    ['port', 'luku', ports, { neutral: 'Luka preuzimanja', missing: 'Nedostupna luka' }],
+    [
+      'category',
+      'kategoriju',
+      categories,
+      { neutral: 'Kategorija', missing: 'Nedostupna kategorija' },
+    ],
+    ['company', 'tvrtku', companies, { neutral: 'Tvrtka', missing: 'Nedostupna tvrtka' }],
   ] as const) {
     const id = filters[key]
     if (id !== undefined) {
-      const label = options.find((item) => item.id === id)?.name
+      const label = options?.find((item) => item.id === id)?.name
       items.push({
         key,
         name,
-        label: label ?? { port: 'Polazna luka', category: 'Kategorija', company: 'Tvrtka' }[key],
+        label: label ?? (options ? fallback.missing : fallback.neutral),
       })
     }
   }
@@ -75,24 +108,40 @@ export function appliedFilters(
       label: `Najmanje ${people} ${form === 'few' ? 'osobe' : 'osoba'}`,
     })
   }
-  if (min_price !== undefined)
+  if (min_price !== undefined && max_price !== undefined && min_price <= max_price) {
     items.push({
-      key: 'min_price',
-      name: 'najnižu cijenu',
-      label: `Od ${formatPrice(String(min_price))} / dan`,
+      key: 'price_range',
+      name: 'raspon cijena',
+      label: `${formatPrice(String(min_price))} – ${formatPrice(String(max_price))} / dan`,
     })
-  if (max_price !== undefined)
-    items.push({
-      key: 'max_price',
-      name: 'najvišu cijenu',
-      label: `Do ${formatPrice(String(max_price))} / dan`,
-    })
+  } else {
+    if (min_price !== undefined)
+      items.push({
+        key: 'min_price',
+        name: 'najnižu cijenu',
+        label: `Od ${formatPrice(String(min_price))} / dan`,
+      })
+    if (max_price !== undefined)
+      items.push({
+        key: 'max_price',
+        name: 'najvišu cijenu',
+        label: `Do ${formatPrice(String(max_price))} / dan`,
+      })
+  }
   if (search) items.push({ key: 'search', name: 'naziv', label: `„${search}”` })
   return items
 }
 
 export function resultSummary(count: number) {
   return `${count} ${plural.select(count) === 'one' ? 'plovilo' : 'plovila'}`
+}
+
+export function resultRangeSummary(count: number, page: number, pageSize: number) {
+  if (count <= pageSize) return resultSummary(count)
+  const start = (page - 1) * pageSize + 1
+  const end = Math.min(count, page * pageSize)
+  if (start > count) return resultSummary(count)
+  return `${start}–${end} od ${resultSummary(count)}`
 }
 
 // The whole card opens the details, even when only the photograph is visible.

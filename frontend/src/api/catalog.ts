@@ -59,6 +59,9 @@ export interface VesselDetail extends VesselListItem {
   description: string
   equipment: string
   year_built: number
+  manufacturer?: string
+  model_name?: string
+  berths?: number | null
   photos: VesselPhoto[]
 }
 
@@ -123,9 +126,21 @@ export async function getPorts(signal?: AbortSignal): Promise<Port[]> {
   return apiGet<Port[]>('/api/ports/', signal)
 }
 
-// GET /api/companies/
+// Follow page numbers on the catalogue endpoint only. A partial list must not be presented as complete.
 export async function getCompanies(signal?: AbortSignal): Promise<Paginated<Company>> {
-  return apiGet<Paginated<Company>>('/api/companies/', signal)
+  const companies = new Map<number, Company>()
+  let path = '/api/companies/?page_size=100'
+  for (let page = 1; ; page++) {
+    const data = await apiGet<Paginated<Company>>(path, signal)
+    for (const company of data.results) companies.set(company.id, company)
+    if (!data.next)
+      return { count: data.count, next: null, previous: null, results: [...companies.values()] }
+    const next = new URL(data.next, window.location.origin)
+    if (Number(next.searchParams.get('page')) !== page + 1 || page >= data.count) {
+      throw new Error('Popis tvrtki nije učitan u cijelosti.')
+    }
+    path = '/api/companies/' + next.search
+  }
 }
 
 // GET /api/vessels/<id>/ (#76). Inactive or missing vessel returns 404.

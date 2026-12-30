@@ -9,3 +9,88 @@
 .skip:focus {
   transform: none;
 }
+
+.headerInner {
+  min-width: 0;
+  overflow: visible;
+}
+
+.brandGroup {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.brandLink {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.brandContent {
+  min-width: 0;
+}
+
+.brandText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: min(1.25rem, 6vw);
+}
+
+.desktopNav {
+  flex-shrink: 0;
+}
+
+.headerLink {
+  flex-shrink: 0;
+}
+
+.accountSlot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.loginButton {
+  max-width: 45vw;
+}
+
+.accountTrigger {
+  max-width: 100%;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.accountTrigger:focus-visible {
+  outline: 2px solid var(--mantine-color-blue-7);
+  outline-offset: 2px;
+}
+
+.accountIdentity {
+  min-width: 0;
+}
+
+.accountDropdown {
+  max-width: calc(100vw - 16px);
+}
+
+.accountSummary {
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+.companyContext {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-blue-0);
+  border: 1px solid var(--mantine-color-blue-2);
+}
+
+@media (min-width: 48em) {
+  .brandGroup {
+    flex: 0 1 auto;
+  }
+
+  .brandText {
+    font-size: 1.25rem;
+  }
+}

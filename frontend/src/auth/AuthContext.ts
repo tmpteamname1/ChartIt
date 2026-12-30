@@ -17,6 +17,8 @@ export type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
 export interface AuthContextValue {
   status: AuthStatus
   user: User | null
+  sessionExpired: boolean
+  clearSessionExpired: () => void
   // Real session login as a seeded test user (#49), only when VITE_ENABLE_TEST_LOGIN is on.
   loginAsTestUser: (username: string) => Promise<User>
   logout: () => Promise<void>
