@@ -499,6 +499,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
         if (queryClient.getQueryData<CurrentUser>(authKeys.me())?.id !== userId) return
         const queryKey = reservationKeys.company()
         void queryClient.cancelQueries({ queryKey })
+        void queryClient.cancelQueries({ queryKey: reservationKeys.schedule() })
         queryClient.setQueriesData({ queryKey, type: 'active' }, () => null)
         removeCompanyReservations(queryClient)
         setDialog(null)

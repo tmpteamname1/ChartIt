@@ -276,6 +276,47 @@ test('a stale list cannot reopen an already processed request by ID', async (t) 
   assert.equal(await page.getByRole('row', { name: /#452/ }).count(), 0)
 })
 
+test('a late schedule response cannot reveal guests after a decision returns 403', async (t) => {
+  const app = await setup(t)
+  const { page } = app
+  const path = '**/api/company/schedule/**'
+  const release = Promise.withResolvers()
+  await page.route(path, async (route) => {
+    const date = new URL(route.request().url()).searchParams.get('from')
+    const reservation = {
+      ...firstRequest,
+      status: 'CONFIRMED',
+      start_date: date,
+      vessel: { ...firstRequest.vessel, home_port: firstRequest.pickup_port },
+    }
+    await release.promise
+    await route.fulfill({ json: [{ date, type: 'pickup', reservation }] })
+  })
+  await page.goto('/tvrtka/zahtjevi')
+  app.pauseNextAction()
+  app.failNextAction({ code: 'permission_denied', detail: 'Nemate pristup.' }, 403)
+  await page.getByRole('button', { name: 'Potvrdi' }).click()
+  await app.waitForAction()
+  const denied = page.getByRole('heading', { name: 'Nemate pristup' })
+  try {
+    const started = page.waitForRequest(path)
+    await page.getByRole('link', { name: 'Raspored' }).click()
+    await started
+    await page.getByRole('heading', { name: 'Raspored preuzimanja i povrata' }).waitFor()
+    app.releaseAction()
+    await denied.waitFor()
+  } finally {
+    release.resolve()
+  }
+  await page.waitForLoadState('networkidle')
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
+  assert(await denied.isVisible())
+  assert.equal(await page.getByText('Ana Horvat').count(), 0)
+  assert.equal(await page.getByText('Jugo', { exact: true }).count(), 0)
+})
+
 test('a linked dialog lets the employee retry a failed refresh without losing the rejection draft', async (t) => {
   let fail = false
   const { page } = await setup(t, {
