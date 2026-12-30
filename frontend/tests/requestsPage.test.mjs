@@ -116,6 +116,12 @@ async function setup(t, options = {}) {
         role: options.role ?? 'DJELATNIK',
       })
     }
+    if (path === '/api/company/reservations/pending-count/')
+      return send({
+        count: (requestsByUser.get(sessionUserId) ?? []).filter(
+          (item) => item.status === 'REQUESTED',
+        ).length,
+      })
     if (path === '/api/company/reservations/' && method === 'GET') {
       if (forbidden) {
         return send({ detail: 'Nemate pristup.', code: 'permission_denied', errors: null }, 403)
@@ -264,11 +270,13 @@ test('a successful confirmation is removed even when refreshing the stale list f
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
   app.setListUnavailable(true)
-  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   await page.getByRole('status').getByText('Zahtjev je potvrđen').waitFor()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  await page.getByLabel('Na čekanju: 0').waitFor()
   await returnToRequests(app)
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
 })
 
@@ -280,14 +288,16 @@ test('a status conflict hides the processed request even when refresh fails', as
   await row.waitFor()
   app.conflictNextAction()
   app.setListUnavailable(true)
-  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   await page
     .getByRole('alert')
     .getByText(/Zahtjev više nije dostupan/)
     .waitFor()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
+  await page.getByLabel('Na čekanju: 0').waitFor()
   await returnToRequests(app)
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
 })
 
@@ -297,8 +307,9 @@ test('rejecting offline fails immediately, preserves the reason and does not sen
   await page.goto('/tvrtka/zahtjevi')
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
-  await row.getByRole('button', { name: 'Odbij' }).click()
-  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev za rezervaciju/ })
   const reason = dialog.getByLabel('Razlog odbijanja')
   await reason.fill('Termin se više ne može ponuditi')
 
@@ -324,7 +335,7 @@ test('rejecting offline fails immediately, preserves the reason and does not sen
 test('a paused refresh does not claim that a cached empty list is up to date', async (t) => {
   const { page } = await setup(t, { firstRequests: [] })
   await page.goto('/tvrtka/zahtjevi')
-  const empty = page.getByText('Nema novih zahtjeva za rezervaciju')
+  const empty = page.getByText('Nema zahtjeva na čekanju.')
   await empty.waitFor()
   await page.context().setOffline(true)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
@@ -338,17 +349,17 @@ test('an empty request list still shows the background refresh error and retry b
   const app = await setup(t, { firstRequests: [] })
   const { page } = app
   await page.goto('/tvrtka/zahtjevi')
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
 
   app.setListUnavailable(true)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   const error = page.getByText(/Osvježavanje nije uspjelo/)
   await error.waitFor()
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
   app.setListUnavailable(false)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await error.waitFor({ state: 'hidden' })
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
 })
 
 test('a confirmation refreshes requests after navigating away while the action is pending', async (t) => {
@@ -358,18 +369,18 @@ test('a confirmation refreshes requests after navigating away while the action i
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
   app.pauseNextAction()
-  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   await app.waitForAction()
 
   await returnToRequests(app)
-  assert.ok(await row.getByRole('button', { name: 'Potvrdi' }).isDisabled())
-  assert.ok(await row.getByRole('button', { name: 'Odbij' }).isDisabled())
+  assert.ok(await row.getByRole('button', { name: 'Pregled' }).isDisabled())
   app.setListUnavailable(false)
   await page.getByRole('button', { name: 'Pokušaj ponovno' }).click()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor({ state: 'hidden' })
-  assert.ok(await row.getByRole('button', { name: 'Potvrdi' }).isDisabled())
+  assert.ok(await row.getByRole('button', { name: 'Pregled' }).isDisabled())
   app.releaseAction()
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
   assert.equal(await page.getByRole('row', { name: /#451/ }).count(), 0)
 })
 
@@ -382,10 +393,11 @@ test('the previous page stays reachable when refreshing the last processed row f
   const row = page.getByRole('row', { name: /#471/ })
   await row.waitFor()
   app.setListUnavailable(true)
-  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   await page.getByText(/Osvježavanje nije uspjelo/).waitFor()
   assert.equal(await row.count(), 0)
-  assert.equal(await page.getByText('Nema novih zahtjeva za rezervaciju').count(), 0)
+  assert.equal(await page.getByText('Nema zahtjeva na čekanju.').count(), 0)
   const previous = page.getByRole('button', { name: 'Prethodna stranica' })
   await previous.waitFor()
   await page.setViewportSize({ width: 320, height: 720 })
@@ -396,14 +408,44 @@ test('the previous page stays reachable when refreshing the last processed row f
   await previous.press('Enter')
   await page.getByText('Zahtjev #451', { exact: true }).waitFor()
   await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('row', { name: /#451/ }).waitFor()
   assert.equal(await page.getByRole('row', { name: /#/ }).count(), 20)
   assert.equal(await previous.count(), 0)
+})
+
+test('a pending request moved to page two keeps its rejection reason only on that request', async (t) => {
+  const items = twoPages.slice(0, 20)
+  const { page } = await setup(t, { firstRequests: items })
+  const open = async (id) => {
+    await page
+      .getByRole('row', { name: new RegExp('#' + id) })
+      .getByRole('button', { name: 'Pregled' })
+      .click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Odbij', exact: true }).click()
+  }
+  await page.goto('/tvrtka/zahtjevi')
+  await open(470)
+  const reason = page.getByLabel('Razlog odbijanja')
+  await reason.fill('Popravak motora')
+  await page.route('**/api/company/reservations/470/', (route) =>
+    route.fulfill({ json: items.at(-1) }),
+  )
+  items.unshift({ ...firstRequest, id: 499 })
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await page.getByText(/još na čekanju/).waitFor()
+  await open(469)
+  assert.equal(await reason.inputValue(), '')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Sljedeća stranica' }).click()
+  await open(470)
+  assert.equal(await reason.inputValue(), 'Popravak motora')
 })
 
 test('a missing last page redirects to the first after the final request is rejected', async (t) => {
   const { page } = await setup(t, { firstRequests: twoPages })
   await page.goto('/tvrtka/zahtjevi?page=2')
-  await page.getByRole('row', { name: /#471/ }).getByRole('button', { name: 'Odbij' }).click()
+  await page.getByRole('row', { name: /#471/ }).getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
   await page.getByLabel('Razlog odbijanja').fill('Plovilo nije dostupno')
   await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
   await page.waitForURL('/tvrtka/zahtjevi')
@@ -443,14 +485,15 @@ test('filters, initial load retry, preview reject flow and single confirm submit
   await preview.getByText(/^685,00\s€$/).waitFor()
   await preview.getByRole('button', { name: 'Odbij' }).click()
 
-  const rejectDialog = page.getByRole('dialog', { name: 'Odbiti zahtjev korisnika Ana Horvat?' })
+  const rejectDialog = page.getByRole('dialog', { name: 'Odbiti zahtjev za rezervaciju?' })
   await rejectDialog.getByText('#451 · Jugo').waitFor()
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Odustani')
   await page.keyboard.press('Enter')
   await rejectDialog.waitFor({ state: 'hidden' })
   assert.equal(calls.filter((call) => call.method === 'POST').length, 0)
 
-  await firstRow.getByRole('button', { name: 'Odbij' }).click()
+  await firstRow.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
   const reason = rejectDialog.getByLabel('Razlog odbijanja')
   await reason.fill('   ')
   assert.equal(await rejectDialog.getByRole('button', { name: 'Odbij zahtjev' }).isDisabled(), true)
@@ -468,10 +511,14 @@ test('filters, initial load retry, preview reject flow and single confirm submit
 
   const secondRow = page.getByRole('row', { name: /#452/ })
   await secondRow.waitFor()
-  await secondRow.getByRole('button', { name: 'Potvrdi' }).evaluate((button) => {
-    button.click()
-    button.click()
-  })
+  await secondRow.getByRole('button', { name: 'Pregled' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Potvrdi' })
+    .evaluate((button) => {
+      button.click()
+      button.click()
+    })
   const confirmed = page.getByRole('status').filter({ hasText: 'Zahtjev je potvrđen' })
   await confirmed.waitFor()
   assert.equal(
@@ -481,7 +528,7 @@ test('filters, initial load retry, preview reject flow and single confirm submit
     1,
   )
   const scheduleLink = confirmed.getByRole('link', { name: 'Otvori raspored' })
-  assert.equal(await scheduleLink.getAttribute('href'), '/tvrtka/raspored')
+  assert.equal(await scheduleLink.getAttribute('href'), '/tvrtka/raspored?from=2027-06-10')
   assert.ok(
     await page.evaluate(
       () => document.activeElement?.textContent?.includes('Zahtjev je potvrđen') ?? false,
@@ -522,7 +569,8 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
     500,
     true,
   )
-  await firstRow.getByRole('button', { name: 'Potvrdi' }).click()
+  await firstRow.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   await page
     .getByRole('alert')
     .getByText(/Nije moguće potvrditi je li odluka spremljena/)
@@ -530,8 +578,9 @@ test('POST 500 refreshes the list and POST 400 shows the server reason error', a
   await firstRow.waitFor({ state: 'hidden' })
 
   const secondRow = page.getByRole('row', { name: /#452/ })
-  await secondRow.getByRole('button', { name: 'Odbij' }).click()
-  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+  await secondRow.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+  const dialog = page.getByRole('dialog', { name: /Odbiti zahtjev za rezervaciju/ })
   await dialog.getByLabel('Razlog odbijanja').fill('Kratko')
   app.failNextAction(
     {
@@ -572,12 +621,19 @@ test('an open rejection closes when another employee processes the request', asy
   const app = await setup(t)
   const { page } = app
   await page.goto('/tvrtka/zahtjevi')
-  await page.getByRole('button', { name: 'Odbij' }).click()
+  await page.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
   await page.getByLabel('Razlog odbijanja').fill('Plovilo je na servisu')
+  await page.route('**/api/company/reservations/451/', (route) =>
+    route.fulfill({
+      json: { ...firstRequest, status: 'CANCELLED', withdrawn: true },
+    }),
+  )
   app.clearRequests()
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
+  await page.getByText('Zahtjev je povučen. Termin je oslobođen.').waitFor()
+  await page.getByRole('dialog', { name: /Odbiti zahtjev/ }).waitFor({ state: 'hidden' })
   assert.equal(app.calls.filter((call) => call.method === 'POST').length, 0)
 })
 
@@ -585,11 +641,12 @@ test('a rejection saved before a POST 500 cannot be resubmitted after the list r
   const app = await setup(t)
   const { page } = app
   await page.goto('/tvrtka/zahtjevi')
-  await page.getByRole('button', { name: 'Odbij' }).click()
+  await page.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
   await page.getByLabel('Razlog odbijanja').fill('Plovilo je na servisu')
   app.failNextAction({ detail: 'Greška.', code: 'server_error', errors: null }, 500, true)
   await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
-  await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(await page.getByRole('button', { name: 'Odbij zahtjev' }).count(), 0)
   assert.equal(app.calls.filter((call) => call.method === 'POST').length, 1)
@@ -600,7 +657,8 @@ test('a failed rejection and failed refresh require a list check before retrying
   const { page } = app
   await page.setViewportSize({ width: 320, height: 720 })
   await page.goto('/tvrtka/zahtjevi')
-  await page.getByRole('button', { name: 'Odbij' }).click()
+  await page.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
   const dialog = page.getByRole('dialog')
   const reason = dialog.getByLabel('Razlog odbijanja')
   const submit = dialog.getByRole('button', { name: 'Odbij zahtjev' })
@@ -659,7 +717,7 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   const card = page.getByRole('article')
   await card.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-  for (const label of ['Pregled', 'Potvrdi', 'Odbij']) {
+  for (const label of ['Pregled']) {
     const button = card.getByRole('button', { name: label })
     await assertControlSize(button, `Card ${label}`)
     await assertReadable(button, `Card ${label}`)
@@ -676,7 +734,7 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   }
 
   await preview.getByRole('button', { name: 'Odbij' }).click()
-  const rejectDialog = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+  const rejectDialog = page.getByRole('dialog', { name: /Odbiti zahtjev za rezervaciju/ })
   await rejectDialog.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   await rejectDialog.getByLabel('Razlog odbijanja').fill('Provjera čitljivosti gumba')
@@ -691,8 +749,9 @@ test('long values fit 320px cards, modals and 992px table with 44px controls', a
   const row = page.getByRole('row', { name: /#451/ })
   await row.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
-  await assertReadable(row.getByRole('button', { name: 'Odbij' }), 'Table Odbij')
-  await row.getByRole('button', { name: 'Potvrdi' }).click()
+  await assertReadable(row.getByRole('button', { name: 'Pregled' }), 'Table Pregled')
+  await row.getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
   const scheduleLink = page.getByRole('link', { name: 'Otvori raspored' })
   await scheduleLink.waitFor()
   await assertReadable(scheduleLink, 'Otvori raspored')
@@ -738,7 +797,7 @@ for (const [role, width] of [
     await dialog.getByText('Nisu odabrane dodatne usluge.').waitFor()
     await dialog.getByRole('button', { name: 'Odbij' }).click()
     await dialog.getByRole('button', { name: 'Odustani' }).and(page.locator(':focus')).waitFor()
-    const rejection = page.getByRole('dialog', { name: /Odbiti zahtjev korisnika/ })
+    const rejection = page.getByRole('dialog', { name: /Odbiti zahtjev za rezervaciju/ })
     await assertControlSize(
       rejection.getByRole('button', { name: 'Povratak na popis' }),
       'Close rejection',
@@ -749,7 +808,7 @@ for (const [role, width] of [
     await dialog.getByLabel('Razlog odbijanja').fill('  Plovilo je na servisu.  ')
     await submit.click()
     await page.getByText('Zahtjev je odbijen').waitFor()
-    await page.getByText('Nema novih zahtjeva za rezervaciju').waitFor()
+    await page.getByText('Nema zahtjeva na čekanju.').waitFor()
     assert.deepEqual(
       calls.filter((call) => call.method === 'POST').map((call) => call.path),
       ['/api/company/reservations/451/confirm/', '/api/company/reservations/452/reject/'],
@@ -786,9 +845,119 @@ test('switching request pages offline shows the paused notice and disables stale
   const paused = page.getByText(/Nema internetske veze. Prikazani su prethodni rezultati/)
   await paused.waitFor()
   assert.equal(await page.getByText(/Učitavanje zahtjeva/).count(), 0)
-  assert.equal(await firstRow.getByRole('button', { name: 'Potvrdi' }).isDisabled(), true)
-  assert.equal(await firstRow.getByRole('button', { name: 'Odbij' }).isDisabled(), true)
+  assert.equal(await firstRow.getByRole('button', { name: 'Pregled' }).isDisabled(), true)
   await page.context().setOffline(false)
   await page.getByRole('row', { name: /#520/ }).waitFor()
   assert.equal(await paused.count(), 0)
+})
+
+test('rejection drafts stay with their own request and the navigation count follows a decision', async (t) => {
+  const { page } = await setup(t, { firstRequests: [firstRequest, secondRequest] })
+  await page.goto('/tvrtka/zahtjevi')
+  const row = (id) => page.getByRole('row', { name: new RegExp('#' + id) })
+  const reason = page.getByLabel('Razlog odbijanja')
+  async function reject(id) {
+    await row(id).getByRole('button', { name: 'Pregled' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Odbij' }).click()
+    await reason.waitFor()
+  }
+  await page.getByLabel('Na čekanju: 2').waitFor()
+  await reject(451)
+  await reason.fill('Popravak')
+  await page.keyboard.press('Escape')
+  await reason.waitFor({ state: 'hidden' })
+  await reject(452)
+  assert.equal(await reason.inputValue(), '')
+  await page.keyboard.press('Escape')
+  await reason.waitFor({ state: 'hidden' })
+  await reject(451)
+  assert.equal(await reason.inputValue(), 'Popravak')
+  await page.getByRole('button', { name: 'Odbij zahtjev' }).click()
+  await page.getByLabel('Na čekanju: 1').waitFor()
+})
+
+test('withdrawal in another tab reports the outcome and leaves the next request actionable', async (t) => {
+  const app = await setup(t, { firstRequests: [firstRequest, secondRequest] })
+  const { page } = app
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('row', { name: /#451/ }).getByRole('button', { name: 'Pregled' }).click()
+  app.failNextAction(
+    {
+      code: 'invalid_status_transition',
+      detail: 'Zahtjev je povučen.',
+      current_status: 'CANCELLED',
+      withdrawn: true,
+    },
+    409,
+    true,
+  )
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdi' }).click()
+  await page.getByText(/Zahtjev je povučen/).waitFor()
+  await page.getByRole('row', { name: /#452/ }).getByRole('button', { name: 'Pregled' }).click()
+  await page.getByRole('dialog', { name: /#452/ }).waitFor()
+})
+
+test('doubling the text keeps the preview and both decisions readable at 992px', async (t) => {
+  const { page } = await setup(t, { firstRequests: [firstRequest] })
+  await page.setViewportSize({ width: 992, height: 800 })
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('row', { name: /#451/ }).waitFor()
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
+  const preview = page.getByRole('article').getByRole('button', { name: 'Pregled' })
+  await preview.waitFor()
+  const fits = (button) =>
+    button
+      .locator('.mantine-Button-label')
+      .evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)
+  assert.ok(await fits(preview))
+  await preview.press('Enter')
+  const dialog = page.getByRole('dialog')
+  for (const name of ['Odbij', 'Potvrdi']) {
+    assert.ok(await fits(dialog.getByRole('button', { name })))
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+})
+
+test('opening requests after an external withdrawal synchronizes the navigation badge with the list', async (t) => {
+  const app = await setup(t, { firstRequests: [firstRequest, secondRequest] })
+  const { page } = app
+  await page.goto('/tvrtka/rezervacije')
+  await page.getByLabel('Na čekanju: 2').waitFor()
+  app.clearRequests()
+  await page.getByRole('link', { name: 'Zahtjevi', exact: true }).click()
+  await page.getByText('Nema zahtjeva na čekanju.').waitFor()
+  await page.getByLabel('Na čekanju: 0').waitFor()
+  assert.equal(await page.getByLabel('Na čekanju: 2').count(), 0)
+})
+
+test('the final rejection label and keyboard focus fit at 320px with double text size', async (t) => {
+  const { page } = await setup(t)
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.goto('/tvrtka/zahtjevi')
+  await page.getByRole('article').waitFor()
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  // Reproduce wider system fonts even on platforms where the heading just fits.
+  const heading = page.getByRole('heading', { name: 'Zahtjevi za rezervaciju' })
+  await heading.evaluate((el) => (el.style.letterSpacing = '0.12em'))
+  assert.ok(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await heading.evaluate((el) => el.style.removeProperty('letter-spacing'))
+  await page.getByRole('button', { name: 'Pregled' }).press('Enter')
+  await page.getByRole('button', { name: 'Odbij', exact: true }).press('Enter')
+  await page.getByLabel('Razlog odbijanja').fill('Popravak')
+  const reject = page.getByRole('button', { name: 'Odbij zahtjev' })
+  await reject.focus()
+  await reject.and(page.locator(':focus')).waitFor()
+  assert.ok(
+    await reject
+      .locator('.mantine-Button-label')
+      .evaluate(
+        (el) =>
+          el.clientWidth > 0 &&
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+  )
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })

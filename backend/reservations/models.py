@@ -48,6 +48,8 @@ class Reservation(models.Model):
         on_delete=models.PROTECT,
         related_name='pickup_reservations',
     )
+    vessel_name_at_booking = models.CharField('naziv plovila pri rezerviranju', max_length=255)
+    port_name_at_booking = models.CharField('luka pri rezerviranju', max_length=100)
     # Employee or owner who confirmed or rejected the request; empty until then.
     processed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -68,6 +70,7 @@ class Reservation(models.Model):
     # Amounts in euros, stored at booking time so later price changes don't affect them.
     daily_price = models.DecimalField('dnevna cijena (EUR)', max_digits=10, decimal_places=2)
     total_price = models.DecimalField('ukupna cijena (EUR)', max_digits=10, decimal_places=2)
+    withdrawn = models.BooleanField('povučen zahtjev', default=False)
     status_note = models.TextField('napomena uz status', blank=True)
     created_at = models.DateTimeField('stvoreno', auto_now_add=True)
     picked_up_at = models.DateTimeField('preuzeto', null=True, blank=True)
@@ -119,8 +122,14 @@ class Reservation(models.Model):
             models.Index(fields=['status'], name='res_status_idx'),
         ]
 
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.vessel_name_at_booking = self.vessel.name
+            self.port_name_at_booking = self.pickup_port.name
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f'{self.vessel.name}: {self.start_date} – {self.end_date}'
+        return f'{self.vessel_name_at_booking}: {self.start_date} – {self.end_date}'
 
 
 class SelectedService(models.Model):
@@ -138,6 +147,7 @@ class SelectedService(models.Model):
         on_delete=models.PROTECT,
         related_name='selected_services',
     )
+    name_at_booking = models.CharField('naziv pri rezerviranju', max_length=255)
     # Copy of Service.price so that later price list changes don't alter old reservations.
     price_at_booking = models.DecimalField(
         'cijena pri rezervaciji (EUR)', max_digits=10, decimal_places=2
@@ -157,5 +167,10 @@ class SelectedService(models.Model):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.name_at_booking = self.service.name
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f'{self.service.name} ({self.reservation_id})'
+        return f'{self.name_at_booking} ({self.reservation_id})'

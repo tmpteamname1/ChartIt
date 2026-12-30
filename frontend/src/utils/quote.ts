@@ -6,6 +6,12 @@ export function cents(price: string) {
   return BigInt(whole + fraction.padEnd(2, '0'))
 }
 
+export function sameServiceTerms(a: VesselService, b: VesselService) {
+  return (
+    a.id === b.id && a.name === b.name && a.description === b.description && a.price === b.price
+  )
+}
+
 export function servicePricesMatch(quote: Quote, selected: VesselService[]) {
   return (
     selected.reduce((sum, service) => sum + cents(service.price), 0n) ===
@@ -16,6 +22,11 @@ export function servicePricesMatch(quote: Quote, selected: VesselService[]) {
 export function rentalAmount(quote: Quote) {
   const rent = cents(quote.total) - cents(quote.services_total)
   return `${rent / 100n}.${String(rent % 100n).padStart(2, '0')}`
+}
+
+export function rentalSubtotal(dailyPrice: string, days: number) {
+  const amount = cents(dailyPrice) * BigInt(days)
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
 }
 
 export function rentalDays(days: number) {

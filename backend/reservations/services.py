@@ -23,7 +23,7 @@ from fleet.models import Service, Unavailability, Vessel
 
 from . import domain
 from .domain import ACTIVE_STATUSES, RentalPeriod
-from .exceptions import PeriodUnavailable, PriceChanged, invalid
+from .exceptions import OfferChanged, PeriodUnavailable, PriceChanged, invalid
 from .models import Reservation
 from .notifications import EmailReservationNotifier
 
@@ -137,9 +137,16 @@ class ReservationService:
     # Creating reservations
 
     def create_request(
-        self, customer, vessel_id, period, number_of_people, service_ids, expected_total
+        self,
+        customer,
+        vessel_id,
+        period,
+        number_of_people,
+        service_ids,
+        expected_total,
+        expected_offer=None,
     ):
-        """Customer's reservation request (UC-02). Nothing is saved if the total changed."""
+        """Customer's reservation request (UC-02). Check the offer again under the catalogue locks."""
         _require_role(customer, (User.Role.KORISNIK,))
         with transaction.atomic():
             # The role may have changed since the request started. The row stays locked
@@ -149,13 +156,21 @@ class ReservationService:
             reservation, selected = self._build(
                 customer, vessel_id, period, number_of_people, service_ids, Status.REQUESTED
             )
-            if reservation.total_price != Decimal(expected_total):
-                raise PriceChanged(reservation.total_price)
+            _check_offer(reservation, selected, expected_total, expected_offer)
             self.repository.save(reservation, selected)
         return reservation
 
     def create_for_customer(
-        self, employee, customer_email, vessel_id, period, number_of_people, service_ids
+        self,
+        employee,
+        customer_email,
+        vessel_id,
+        period,
+        number_of_people,
+        service_ids,
+        expected_total=None,
+        expected_offer=None,
+        expected_customer_id=None,
     ):
         """Confirmed reservation entered in the company panel for a customer (UC-05, 3a)."""
         customer = self.find_customer(employee, customer_email, field='customer_email')
@@ -164,6 +179,13 @@ class ReservationService:
             # Checked again on the locked row, as in create_request.
             customer = self.customers.get_for_update(customer.pk)
             _require_customer(customer, 'customer_email')
+            if (expected_customer_id is not None and customer.pk != expected_customer_id) or (
+                customer.email.casefold() != customer_email.strip().casefold()
+            ):
+                raise invalid(
+                    'customer_email',
+                    'Podaci korisnika su se promijenili. Ponovno provjerite adresu.',
+                )
             reservation, selected = self._build(
                 customer,
                 vessel_id,
@@ -174,6 +196,7 @@ class ReservationService:
                 processed_by=employee,
                 company_id=employee.company_id,
             )
+            _check_offer(reservation, selected, expected_total, expected_offer)
             self.repository.save(reservation, selected)
             self._notify(self.notifier.notify_confirmed, reservation)
         return reservation
@@ -243,16 +266,18 @@ class ReservationService:
                 self._notify(self.notifier.notify_rejected, reservation)
         return len(pending)
 
-    def cancel(self, actor, reservation_id, reason=''):
+    def cancel(self, actor, reservation_id, reason='', *, expected_status=None):
         """Customers cancel their own reservations, staff those of their company's vessels."""
         with transaction.atomic():
             by_customer = actor.role == User.Role.KORISNIK
             if by_customer:
                 reservation = self._load_for_customer(actor, reservation_id)
-                domain.cancel_by_customer(reservation, self.today(), reason)
+                domain.cancel_by_customer(
+                    reservation, self.today(), reason, expected_status=expected_status
+                )
             else:
                 reservation = self._load_for_staff(actor, reservation_id)
-                domain.cancel_by_staff(reservation, reason)
+                domain.cancel_by_staff(reservation, reason, expected_status=expected_status)
             self.repository.save(reservation)
             # The e-mail says who cancelled (#160); processed_by doesn't change on cancel.
             self._notify(self.notifier.notify_cancelled, reservation, by_customer)
@@ -291,6 +316,31 @@ class ReservationService:
         # Only after commit, so a rolled-back change sends nothing. robust: a failed send is
         # logged and doesn't affect the saved change (UC-05, 5a).
         transaction.on_commit(lambda: send(reservation, *args), robust=True)
+
+
+def _check_offer(reservation, selected, expected_total, expected_offer):
+    # Both POST serializers require these fields. Internal callers can book at current terms.
+    if expected_total is not None and reservation.total_price != Decimal(expected_total):
+        raise PriceChanged(reservation.total_price)
+    if expected_offer is None:
+        return
+    services = [
+        {
+            'id': item.service_id,
+            'name': item.service.name,
+            'description': item.service.description,
+            'price': item.price_at_booking,
+        }
+        for item in selected
+    ]
+    if (
+        expected_offer['vessel_name'] != reservation.vessel.name
+        or expected_offer['pickup_port'] != reservation.pickup_port_id
+        or expected_offer['port_name'] != reservation.pickup_port.name
+        or expected_offer['daily_price'] != reservation.daily_price
+        or sorted(expected_offer['services'], key=lambda item: item['id']) != services
+    ):
+        raise OfferChanged()
 
 
 def _require_role(user, roles):
@@ -365,9 +415,14 @@ class DjangoFleetCatalog:
         return Vessel.objects.select_related('company').filter(pk=vessel_id).first()
 
     def get_vessel_for_update(self, vessel_id):
-        # No join: vessel.company is read after the lock is acquired, so a booking that waited
+        # No company join: vessel.company is read after the lock is acquired, so a booking that waited
         # for a company deactivation sees that the company is inactive.
-        return Vessel.objects.select_for_update().filter(pk=vessel_id).first()
+        return (
+            Vessel.objects.select_for_update()
+            .select_related('home_port')
+            .filter(pk=vessel_id)
+            .first()
+        )
 
     def get_services(self, service_ids):
         return list(Service.objects.filter(pk__in=service_ids).order_by('pk'))

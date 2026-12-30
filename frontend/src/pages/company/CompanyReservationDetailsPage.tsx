@@ -363,12 +363,24 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                   Plovilo i termin
                 </Title>
                 <Text fw={600}>{reservation.vessel.name}</Text>
+                {reservation.vessel.current_name &&
+                  reservation.vessel.current_name !== reservation.vessel.name && (
+                    <Text size="sm" c="dimmed">
+                      Današnji naziv plovila: {reservation.vessel.current_name}
+                    </Text>
+                  )}
                 <Text>
                   <Text component="span" c="dimmed">
                     Luka polaska:{' '}
                   </Text>
                   {reservation.pickup_port.name}
                 </Text>
+                {reservation.pickup_port.current_name &&
+                  reservation.pickup_port.current_name !== reservation.pickup_port.name && (
+                    <Text size="sm" c="dimmed">
+                      Današnji naziv luke: {reservation.pickup_port.current_name}
+                    </Text>
+                  )}
                 <Text>
                   <Text component="span" c="dimmed">
                     Datum preuzimanja:{' '}
@@ -423,7 +435,7 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
           <Card withBorder>
             <Stack gap="sm">
               <Title order={2} size="h3">
-                Pohranjeni iznos
+                Iznos rezervacije
               </Title>
               <Group justify="space-between" gap="sm" wrap="wrap">
                 <Text>Dnevna cijena</Text>
@@ -436,7 +448,7 @@ function ReservationDetails({ id, userId }: { id: number; userId?: number }) {
                 </Text>
               </Group>
               <Text size="sm" c="dimmed">
-                Iznos je spremljen pri podnošenju zahtjeva.
+                Cijena pri rezerviranju
               </Text>
             </Stack>
           </Card>
@@ -511,6 +523,7 @@ export default function CompanyReservationDetailsPage() {
       <Button
         component={Link}
         to={backTo}
+        state={fromSchedule ? undefined : { focusReservation: reservationId }}
         variant="subtle"
         mih={44}
         mb="sm"

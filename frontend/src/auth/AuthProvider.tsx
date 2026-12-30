@@ -2,6 +2,7 @@ import { Alert, Button, Container } from '@mantine/core'
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
+import { clearRequestDrafts } from '../utils/reservationDraft'
 import { setSessionContext, setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
 
@@ -26,6 +27,7 @@ const userData = { predicate: (query: Query) => query.queryKey[0] !== ME_KEY[0] 
 
 // Data of the previous user must not stay in the cache for the next one.
 function resetSession(queryClient: QueryClient) {
+  clearRequestDrafts()
   queryClient.removeQueries(userData)
   queryClient.setQueryData(ME_KEY, null)
 }
@@ -45,6 +47,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
       const current = await getCurrentUser(signal)
       const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
       if (!signal.aborted && previous && contextOf(previous) !== contextOf(current)) {
+        clearRequestDrafts()
         queryClient.removeQueries(userData)
       }
       return current

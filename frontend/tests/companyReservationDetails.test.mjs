@@ -181,13 +181,30 @@ async function setup(t, options = {}) {
   }
 }
 
+test('the company sees both booked and current vessel and port names', async (t) => {
+  const { page } = await setup(t, {
+    booking: reservation({
+      vessel: { id: 427, name: 'Adria 38', current_name: 'Maestral' },
+      pickup_port: { id: 401, name: 'Trogir', current_name: 'Nova luka' },
+    }),
+  })
+  await page.goto(detailPath)
+  for (const label of [
+    'Adria 38',
+    'Luka polaska: Trogir',
+    'Današnji naziv plovila: Maestral',
+    'Današnji naziv luke: Nova luka',
+  ])
+    await page.getByText(label, { exact: true }).first().waitFor()
+})
+
 test('details show stored reservation data and pickup then return update from the server', async (t) => {
   const app = await setup(t, { width: 320, height: 720 })
   const { page } = app
   await page.goto(detailPath)
 
   await page.getByRole('heading', { name: 'Detalji rezervacije #829' }).waitFor()
-  await page.getByText('Iznos je spremljen pri podnošenju zahtjeva.').waitFor()
+  await page.getByText('Cijena pri rezerviranju').waitFor()
   for (const value of [
     'Adria 38',
     'Trogir',

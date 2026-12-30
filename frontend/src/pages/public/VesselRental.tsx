@@ -12,6 +12,8 @@ import {
   type Quote,
   type VesselService,
 } from '../../api/reservations'
+import type { VesselDetail } from '../../api/catalog'
+import { reviewedOffer } from '../../components/useOfferReview'
 import { useAuth } from '../../auth/AuthContext'
 import { ApiError } from '../../api/client'
 import PageLoader from '../../components/PageLoader'
@@ -105,24 +107,24 @@ function PriceEstimate({
 }
 
 export function VesselRental({
-  vesselId,
-  vesselName,
-  portName,
-  dailyPrice,
+  vessel,
   originSearch,
   headingRef,
   onPeriodChange,
   onServicesChange,
 }: {
-  vesselId: number
-  vesselName: string
-  portName: string
-  dailyPrice: string
+  vessel: VesselDetail
   originSearch?: string
   headingRef: Ref<HTMLHeadingElement>
   onPeriodChange?: (period: BusyPeriod) => void
   onServicesChange?: (ids: number[]) => void
 }) {
+  const {
+    id: vesselId,
+    name: vesselName,
+    home_port: { name: portName },
+    daily_price: dailyPrice,
+  } = vessel
   const { online } = useNetwork()
   const { status, user } = useAuth()
   const navigate = useNavigate()
@@ -133,7 +135,7 @@ export function VesselRental({
   const [params] = useSearchParams()
   const today = todayInZagreb()
   const [initialDraft] = useState(() => {
-    const draft = readHistoryReservationDraft(state, vesselId, today)
+    const draft = readHistoryReservationDraft(state, vesselId, today, user?.id)
     if (draft) {
       return {
         period: { start_date: draft.start_date, end_date: draft.end_date },
@@ -247,7 +249,7 @@ export function VesselRental({
   // The header login can be used before the first quote arrives.
   useEffect(() => {
     if ((window.history.state?.key ?? 'default') !== key) return
-    saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids }, snapshot)
+    saveHistoryReservationDraft({ vessel: vesselId, ...period, services: ids }, snapshot, user?.id)
     savePublicSelection({
       vessel: vesselId,
       vesselName,
@@ -256,7 +258,7 @@ export function VesselRental({
       services: ids,
       ...(originSearch ? { originSearch } : {}),
     })
-  }, [period, ids, vesselId, vesselName, originSearch, key, snapshot])
+  }, [period, ids, vesselId, vesselName, originSearch, key, snapshot, user?.id])
 
   const refreshServices = services.refetch
 
@@ -277,11 +279,15 @@ export function VesselRental({
   }, [ids, unresolvedServices, services.data, services.isSuccess, services.fetchStatus])
 
   function proceed() {
+    if (!available) return
     setStorageError(false)
+    // Keep the terms displayed before login. Inconsistent item prices need explicit review.
+    const offer = stalePrices ? undefined : reviewedOffer(vessel, quote.data, selected)
     const draft = {
       start_date: request.start_date,
       end_date: request.end_date,
       services: request.services,
+      offer,
     }
     const selectionSaved = savePublicSelection({
       vessel: vesselId,
@@ -291,10 +297,10 @@ export function VesselRental({
       services: request.services,
       ...(originSearch ? { originSearch } : {}),
     })
-    try {
-      saveReservationDraft(request)
-    } catch {
-      if (status !== 'authenticated') {
+    if (!user) {
+      try {
+        saveReservationDraft(request, offer)
+      } catch {
         setStorageError(true)
         return
       }
@@ -303,10 +309,10 @@ export function VesselRental({
       setStorageError(true)
       return
     }
-    saveHistoryReservationDraft(request)
+    saveHistoryReservationDraft(request, undefined, user?.id)
     void navigate(`/plovila/${vesselId}/rezervacija`, {
       state: {
-        draft,
+        ...(user ? { draft, ownerId: user.id, resumeEntry: state?.requestEntry } : {}),
         backTo: `${pathname}${search}`,
         ...(originSearch ? { originSearch } : {}),
       },
