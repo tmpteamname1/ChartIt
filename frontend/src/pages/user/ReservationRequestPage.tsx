@@ -173,10 +173,20 @@ function useSubmitReservation(id: number, userId: number, draftId: string, perio
     period.start_date,
     period.end_date,
   ]
-  type Outcome = 'pending' | 'uncertain' | 'editable' | MyReservation
+  type Outcome =
+    | 'pending'
+    | 'uncertain'
+    | 'editable'
+    | { reservation: MyReservation }
+    | { validation: ApiError; people: number; services: number[] }
   const { data: outcome } = useQuery<Outcome>({ queryKey: key, queryFn: skipToken })
   function publish(submitted: BusyPeriod, result: Outcome) {
-    const state = typeof result !== 'string' ? 'sent' : result === 'pending' ? 'uncertain' : result
+    const state =
+      result === 'pending' || result === 'uncertain'
+        ? 'uncertain'
+        : typeof result === 'object' && 'reservation' in result
+          ? 'sent'
+          : 'editable'
     updateLinkedDrafts(userId, id, draftId, submitted, state)
     client.setQueryData<Outcome>(key, result)
   }
@@ -187,11 +197,19 @@ function useSubmitReservation(id: number, userId: number, draftId: string, perio
     // An offline submission must fail visibly, never resume silently on reconnect.
     networkMode: 'always',
     onSuccess: (reservation, submitted) => {
-      publish(submitted, reservation)
+      publish(submitted, { reservation })
       invalidateBooking(client, id)
     },
     onError: (error, submitted) => {
-      publish(submitted, isUnknownOutcome(error) ? 'uncertain' : 'editable')
+      if (error instanceof ApiError && error.status === 400) {
+        publish(submitted, {
+          validation: error,
+          people: submitted.number_of_people,
+          services: submitted.services ?? [],
+        })
+      } else {
+        publish(submitted, isUnknownOutcome(error) ? 'uncertain' : 'editable')
+      }
       if (error instanceof ApiError && (error.status === 403 || error.code === 'account_changed')) {
         void client.invalidateQueries({ queryKey: authKeys.me() })
       } else if (isUnknownOutcome(error)) {
@@ -207,7 +225,14 @@ function useSubmitReservation(id: number, userId: number, draftId: string, perio
       }
     },
   })
-  return { submit, outcome }
+  const rejected = typeof outcome === 'object' && 'validation' in outcome ? outcome : undefined
+  const confirmed =
+    typeof outcome === 'object' && 'reservation' in outcome ? outcome.reservation : submit.data
+  function reset() {
+    if (rejected) client.setQueryData<Outcome>(key, 'editable')
+    submit.reset()
+  }
+  return { submit, outcome, rejected, confirmed, reset }
 }
 
 function ReservationForm({
@@ -327,8 +352,12 @@ function ReservationForm({
   const [draftId] = useState(
     () => draft?.draftId ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
   )
-  const { submit, outcome } = useSubmitReservation(id, userId, draftId, period)
-  const confirmed = typeof outcome === 'object' ? outcome : submit.data
+  const { submit, outcome, rejected, confirmed, reset } = useSubmitReservation(
+    id,
+    userId,
+    draftId,
+    period,
+  )
   const stalePrices =
     canQuote && quote.isSuccess && quote.data.available && !servicePricesMatch(quote.data, selected)
   const refreshServices = services.refetch
@@ -374,13 +403,13 @@ function ReservationForm({
   ])
 
   useEffect(() => {
-    if (!submit.isError || uncertain || !form.current) return
+    if ((!submit.isError && !rejected) || uncertain || !form.current) return
     focusFeedback(
       form.current.querySelector<HTMLElement>(
         '[aria-invalid="true"]:not(:disabled), [data-feedback]',
       ),
     )
-  }, [submit.isError, submit.error, uncertain])
+  }, [submit.isError, submit.error, rejected, uncertain])
 
   if (confirmed) return <Confirmation reservation={confirmed} />
   if (
@@ -398,14 +427,26 @@ function ReservationForm({
     )
   }
 
-  const error = submit.error instanceof ApiError ? submit.error : null
+  const error = rejected?.validation ?? (submit.error instanceof ApiError ? submit.error : null)
   const overlap = error?.code === 'period_unavailable'
   const changed = offerConflict(error) || (!!offer && (offerUpdated || reviewRequired))
   const quoteError =
     canQuote && quote.error instanceof ApiError && quote.error.status === 400 ? quote.error : null
   const validation = error?.status === 400 ? error : quoteError
-  const fields = validation?.errors
-  const general = Object.entries(fields ?? {})
+  // A linked history entry may already contain corrections when the response arrives.
+  const fields = { ...validation?.errors }
+  let staleFeedback = false
+  if (rejected) {
+    const peopleChanged = rejected.people !== Number(people)
+    const servicesChanged =
+      rejected.services.length !== ids.length || rejected.services.some((id) => !ids.includes(id))
+    if (peopleChanged || servicesChanged) {
+      staleFeedback = true
+      if (peopleChanged) delete fields.number_of_people
+      if (servicesChanged) delete fields.services
+    }
+  }
+  const general = Object.entries(fields)
     .filter(([key]) => !['start_date', 'end_date', 'number_of_people', 'services'].includes(key))
     .flatMap(([, messages]) => messages)
     .join(' ')
@@ -443,7 +484,7 @@ function ReservationForm({
 
   function resetSubmissionError() {
     // Editing the form cannot resolve a request whose outcome is still unknown.
-    if (!uncertain) submit.reset()
+    if (!uncertain) reset()
   }
 
   function send() {
@@ -687,9 +728,12 @@ function ReservationForm({
               {canQuote && quote.isError && !quoteError && (
                 <LoadError retry={quote.refetch} pending={quote.isFetching} />
               )}
-              {validation && (general || !Object.keys(fields ?? {}).length) && (
+              {validation && (general || !Object.keys(fields).length) && (
                 <Alert color="red" role="alert" tabIndex={-1} data-feedback>
-                  {general || validation.message}
+                  {general ||
+                    (staleFeedback
+                      ? 'Zahtjev nije spremljen. Provjerite trenutačni unos i pokušajte ponovno.'
+                      : validation.message)}
                 </Alert>
               )}
               {uncertain ? (

@@ -1615,9 +1615,16 @@ test('the mobile total stays visible when the header covers the upper estimate a
   assert.ok(box.y >= 60 && box.y + box.height <= 568)
 })
 
-for (const status of [201, 400]) {
+for (const [status, edited] of [
+  [201, false],
+  [400, false],
+  [400, true],
+]) {
   test(
-    'linked drafts handle a late ' + status + ' after returning to the original form',
+    'linked drafts handle a late ' +
+      status +
+      ' after returning to the original form' +
+      (edited ? ' with changed passengers' : ''),
     async (t) => {
       const gate = Promise.withResolvers()
       const p = await customer(t, {
@@ -1625,7 +1632,14 @@ for (const status of [201, 400]) {
           await gate.promise
           return status === 201
             ? send(saved, 201)
-            : send({ code: 'invalid', detail: 'Provjerite unos.' }, 400)
+            : send(
+                {
+                  code: 'invalid',
+                  detail: 'Provjerite unos.',
+                  errors: { number_of_people: ['Smanjite broj putnika.'] },
+                },
+                400,
+              )
         },
       })
       t.after(() => gate.resolve())
@@ -1640,6 +1654,7 @@ for (const status of [201, 400]) {
       await p.goBack()
       await p.waitForURL(path)
       await p.getByText(/Nije poznato je li zahtjev spremljen/).waitFor()
+      if (edited) await people(p).fill('2')
       gate.resolve()
       if (status === 201) {
         await p.getByRole('link', { name: 'Otvori zahtjev #92' }).waitFor()
@@ -1653,8 +1668,21 @@ for (const status of [201, 400]) {
         )
       } else {
         await action(p).and(p.locator(':enabled')).waitFor()
-        assert.equal(await people(p).inputValue(), '4')
+        assert.equal(await people(p).inputValue(), edited ? '2' : '4')
         assert.equal(await p.getByText(/Nije poznato je li zahtjev spremljen/).count(), 0)
+        const message = p.getByText('Smanjite broj putnika.', { exact: true })
+        if (edited) {
+          await p.getByText(/Zahtjev nije spremljen/).waitFor()
+          assert.equal(await message.count(), 0)
+          assert.notEqual(await people(p).getAttribute('aria-invalid'), 'true')
+        } else {
+          await message.waitFor()
+          await people(p).and(p.locator(':focus')).waitFor()
+          assert.equal(await people(p).getAttribute('aria-invalid'), 'true')
+        }
+        await people(p).fill('3')
+        await message.waitFor({ state: 'hidden' })
+        assert.equal(await p.getByText(/Zahtjev nije spremljen/).count(), 0)
       }
     },
   )
