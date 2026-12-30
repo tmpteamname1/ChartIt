@@ -73,7 +73,7 @@ function NewVesselButton() {
   )
 }
 
-function VesselStatus({ active }: { active: boolean }) {
+function VesselStatus({ active, inTable = false }: { active: boolean; inTable?: boolean }) {
   const Icon = active ? IconCircleCheck : IconCircleMinus
   return (
     <Badge
@@ -83,7 +83,7 @@ function VesselStatus({ active }: { active: boolean }) {
       leftSection={<Icon size={15} aria-hidden />}
       size="lg"
       tt="none"
-      miw="max-content"
+      miw={inTable ? undefined : 'max-content'}
     >
       {active ? 'U ponudi' : 'Izvan ponude'}
     </Badge>
@@ -228,7 +228,7 @@ function VesselTable({
                 {formatPrice(vessel.daily_price)}
               </Table.Td>
               <Table.Td ta="center">
-                <VesselStatus active={vessel.is_active} />
+                <VesselStatus active={vessel.is_active} inTable />
               </Table.Td>
               <Table.Td className={styles.actionCell}>
                 <div className={styles.tableActions}>

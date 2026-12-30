@@ -73,7 +73,13 @@ test('fleet cards and table show the same statuses and fit long names across bot
         const sizes = await table.evaluate((el, px) => {
           el.style.letterSpacing = px + 'px'
           const sizes = [el.offsetWidth, el.parentElement.clientWidth]
+          const clipped = [...el.querySelectorAll('.mantine-Badge-label')].some(
+            (label) =>
+              label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight,
+          )
           el.style.letterSpacing = ''
+          if (clipped)
+            throw new Error(`Status flote nije vidljiv na ${innerWidth}px uz razmak ${px}px`)
           return sizes
         }, spacing)
         assert(
