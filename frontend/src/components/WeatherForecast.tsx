@@ -102,32 +102,58 @@ function conditionIcon(condition: string | null) {
   return IconMinus
 }
 
+function computeVisibleRange(list: HTMLUListElement, count: number): [number, number] {
+  const left = list.scrollLeft
+  const right = left + list.clientWidth
+  let first = -1
+  let last = -1
+  for (let i = 0; i < list.children.length; i += 1) {
+    const item = list.children[i] as HTMLElement
+    const itemLeft = item.offsetLeft
+    const itemRight = itemLeft + item.offsetWidth
+    if (itemRight > left + 4 && itemLeft < right - 4) {
+      if (first === -1) first = i + 1
+      last = i + 1
+    }
+  }
+  if (first === -1) return [1, Math.max(1, count)]
+  return [first, last]
+}
+
 function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
   const ref = useRef<HTMLUListElement>(null)
   const reduced = useReducedMotion()
   const [offset, setOffset] = useState(0)
   const [maxOffset, setMaxOffset] = useState(0)
+  const [visibleRange, setVisibleRange] = useState<[number, number]>([1, days.length])
   useLayoutEffect(() => {
     const list = ref.current
     if (!list) return
-    const observer = new ResizeObserver(() => {
+    const update = () => {
       setMaxOffset(list.scrollWidth - list.clientWidth)
       setOffset(list.scrollLeft)
-    })
+      setVisibleRange(computeVisibleRange(list, days.length))
+    }
+    const observer = new ResizeObserver(update)
     observer.observe(list)
+    update()
     return () => observer.disconnect()
   }, [days.length])
   function move(direction: number) {
     const list = ref.current
-    if (!list) return
+    if (!list || list.children.length < 2) return
     const step =
       (list.children[1] as HTMLElement).offsetLeft - (list.children[0] as HTMLElement).offsetLeft
     list.scrollBy({ left: direction * step, behavior: reduced ? 'instant' : 'smooth' })
   }
+  const rangeLabel =
+    visibleRange[0] === visibleRange[1]
+      ? `${visibleRange[0]} od ${days.length} dana`
+      : `${visibleRange[0]}–${visibleRange[1]} od ${days.length} dana`
   return (
     <>
       {days.length > 1 && maxOffset > 1 && (
-        <Group justify="space-between" gap="xs">
+        <Group justify="space-between" gap="xs" wrap="nowrap">
           <ActionIcon
             size={44}
             variant="light"
@@ -137,8 +163,13 @@ function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
           >
             <IconChevronLeft aria-hidden />
           </ActionIcon>
-          <Text size="sm" fw={600}>
-            Prognoza po danima
+          <Text
+            size="sm"
+            fw={600}
+            aria-live="polite"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {rangeLabel}
           </Text>
           <ActionIcon
             size={44}
@@ -153,7 +184,11 @@ function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
       )}
       <ul
         ref={ref}
-        onScroll={(event) => setOffset(event.currentTarget.scrollLeft)}
+        onScroll={(event) => {
+          const list = event.currentTarget
+          setOffset(list.scrollLeft)
+          setVisibleRange(computeVisibleRange(list, days.length))
+        }}
         className={styles.days}
         aria-label="Prognoza po danima"
         tabIndex={0}
@@ -174,9 +209,15 @@ function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
                   Icon === IconSun ? 'var(--mantine-color-orange-7)' : 'var(--mantine-color-blue-7)'
                 }
               />
+              <Text size="xs" c="dimmed" className={styles.metricLabel}>
+                Najviša
+              </Text>
               <Text fw={700} size="lg" className={styles.measurement}>
                 <VisuallyHidden>Najviša temperatura: </VisuallyHidden>
                 {measurement(day.temperature_max, '°C')}
+              </Text>
+              <Text size="xs" c="dimmed" className={styles.metricLabel}>
+                Najniža
               </Text>
               <Text size="sm" c="dimmed" className={styles.measurement}>
                 <VisuallyHidden>Najniža temperatura: </VisuallyHidden>
@@ -184,8 +225,11 @@ function ForecastDays({ days, end }: { days: WeatherDay[]; end: string }) {
               </Text>
               <Text size="sm" className={styles.wind}>
                 <IconWind size={16} aria-hidden />
+                <span className={styles.windLabel}>Vjetar do</span>
                 <VisuallyHidden>Najveća brzina vjetra: </VisuallyHidden>
-                {measurement(day.wind_speed_max, 'km/h')}
+                <span className={styles.measurement}>
+                  {measurement(day.wind_speed_max, 'km/h')}
+                </span>
               </Text>
               <Text size="sm" c="gray.7">
                 {day.condition ?? '–'}

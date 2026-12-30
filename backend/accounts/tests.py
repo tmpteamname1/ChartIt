@@ -270,6 +270,13 @@ class TestLoginEnabledTests(_TestLoginFlagMixin, TestCase):
         data = self.client.get('/api/auth/test-login/').json()
 
         self.assertEqual({user['username'] for user in data}, set(TEST_USERS))
+        by_username = {user['username']: user for user in data}
+        self.assertIsNotNone(by_username['test-vlasnik']['company_name'])
+        self.assertNotEqual(
+            by_username['test-vlasnik']['company_name'],
+            by_username['test-vlasnik-2']['company_name'],
+        )
+        self.assertIsNone(by_username['test-korisnik']['company_name'])
 
     def test_head_with_valid_username_does_not_log_in(self):
         response = self.client.generic(
@@ -478,6 +485,29 @@ class MeEndpointTests(TestCase):
 
         self.assertEqual(data['email'], 'ana@example.com')
         self.assertEqual(data['role'], 'KORISNIK')
+        self.assertIsNone(data['company_id'])
+        self.assertIsNone(data['company_name'])
+
+    def test_me_returns_company_for_owner(self):
+        company = Company.objects.create(
+            name='Adria Charter',
+            oib='69435151530',
+            address='Riva 1, Split',
+            email='adria@example.com',
+            phone='+385911234567',
+        )
+        owner = User.objects.create_user(
+            username='vlasnik',
+            email='vlasnik@example.com',
+            role=User.Role.VLASNIK,
+            company=company,
+        )
+        self.client.force_login(owner)
+
+        data = self.client.get('/api/auth/me/').json()
+
+        self.assertEqual(data['company_id'], company.pk)
+        self.assertEqual(data['company_name'], 'Adria Charter')
 
     def test_logout_then_me_returns_401(self):
         self.client.force_login(User.objects.create_user(username='ana', email='ana@example.com'))

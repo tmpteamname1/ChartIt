@@ -939,6 +939,30 @@ class VesselListApiTests(VesselApiTestCase):
 
         self.assertEqual(self.names(search='bona'), ['Bonaca'])
 
+    def test_search_by_name_ignores_croatian_diacritics(self):
+        self.make_vessel(name='Župa')
+        self.make_vessel(name='Čiovo')
+        self.make_vessel(name='Maestral')
+
+        self.assertEqual(self.names(search='zupa'), ['Župa'])
+        self.assertEqual(self.names(search='ciovo'), ['Čiovo'])
+        self.assertEqual(self.names(search='ČIOVO'), ['Čiovo'])
+        self.assertEqual(self.names(search='c i o v o'), ['Čiovo'])
+        self.assertEqual(self.names(search='žup'), ['Župa'])
+
+    def test_ordering_by_name_uses_croatian_collation(self):
+        for name in ('Zaton', 'Čiovo', 'Dobra', 'Crikvenica', 'Šibenka', 'Split', 'Trogir'):
+            self.make_vessel(name=name)
+
+        self.assertEqual(
+            self.names(ordering='name'),
+            ['Crikvenica', 'Čiovo', 'Dobra', 'Split', 'Šibenka', 'Trogir', 'Zaton'],
+        )
+        self.assertEqual(
+            self.names(ordering='-name'),
+            ['Zaton', 'Trogir', 'Šibenka', 'Split', 'Dobra', 'Čiovo', 'Crikvenica'],
+        )
+
     def test_default_ordering_is_by_name(self):
         self.make_vessel(name='Zeta')
         self.make_vessel(name='Alfa')
@@ -2271,6 +2295,34 @@ class PublicBusyPeriodsApiTests(VesselApiTestCase):
         self.block(366, 370)  # too far ahead
 
         self.assertEqual(self.get(), [self.period(0, 2), self.period(365, 370)])
+
+    def test_until_param_extends_window_for_future_search(self):
+        self.block(0, 2)
+        self.block(450, 455)
+
+        self.assertEqual(self.get(), [self.period(0, 2)])
+        until = self.day(500).isoformat()
+        response = self.client.get(self.url, {'until': until})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [self.period(0, 2), self.period(450, 455)])
+
+    def test_invalid_until_param_returns_400(self):
+        for invalid in ('not-a-date', '20300101', '2030-W01-1', ''):
+            with self.subTest(until=invalid):
+                response = self.client.get(self.url, {'until': invalid})
+                self.assertEqual(response.status_code, 400)
+
+    def test_until_cannot_shorten_or_exceed_the_supported_window(self):
+        self.block(364, 365)
+        self.block(1824, 1825)
+        self.block(1826, 1827)
+        for days, expected in (
+            (10, [self.period(364, 365)]),
+            (1900, [self.period(364, 365), self.period(1824, 1825)]),
+        ):
+            with self.subTest(days=days):
+                response = self.client.get(self.url, {'until': self.day(days).isoformat()})
+                self.assertEqual(response.json(), expected)
 
     def test_running_period_keeps_its_start(self):
         self.reserve(-3, 4)

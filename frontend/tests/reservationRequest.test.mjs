@@ -73,7 +73,8 @@ for (const width of [320, 375, 1280]) {
     }
     const first = await day(p, 12).boundingBox()
     const second = await day(p, 13).boundingBox()
-    assert.equal(first.x === second.x, width === 320)
+    assert.notEqual(first.x, second.x)
+    assert.equal(first.y, second.y)
     assert(first.height >= 44 && first.width >= 44)
     if (width < 768) {
       await button(p, /Sakrij kalendar/).click()
@@ -670,7 +671,7 @@ test('signing in from vessel details restores the dates and services and reaches
   await p.goto(detail + dates)
   await cleaning(p).check()
   await p.getByText(/185,00/).waitFor()
-  await continueToRequest(p).click()
+  await button(p, 'Prijavi se i nastavi').click()
   await p.waitForURL('/prijava')
   await p.getByPlaceholder('Testni korisnik').click()
   await p.getByRole('option', { name: /Eva Test/ }).click()
@@ -764,7 +765,7 @@ test('long service names wrap cleanly at 320 px with right-aligned price', async
   await restore(p, { ...draft, services: [] })
   const label = p.locator('label', { hasText: longName })
   await label.waitFor()
-  const price = label.locator('span').nth(1)
+  const price = label.getByText('125,00 €')
   const labelBox = await label.boundingBox()
   const priceBox = await price.boundingBox()
   const paddingRight = await label.evaluate((el) =>

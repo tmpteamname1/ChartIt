@@ -4,8 +4,8 @@
 
 .intro {
   display: grid;
-  gap: 4px;
-  padding: var(--mantine-spacing-lg);
+  gap: 2px;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
   color: white;
   background:
     url(./horizon.svg) right bottom / auto 100% no-repeat,
@@ -16,8 +16,18 @@
 .intro + .formPanel {
   border-radius: 0 0 var(--mantine-radius-md) var(--mantine-radius-md);
 }
+
 .actionColumn {
-  align-self: end;
+  align-self: stretch;
+}
+
+.actionButtons {
+  margin-left: auto;
+}
+
+.selectOption {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Focus moves to the calendar days while the date field remains active. */
@@ -26,18 +36,56 @@
 }
 
 .filters [data-dates-input][aria-expanded='false']:focus:not(:focus-visible),
-.filters[data-pointer-selection] input[role='combobox']:read-only[aria-expanded='false']:focus {
+.filters[data-pointer-selection] input[role='combobox']:read-only[aria-expanded='false']:focus,
+.results[data-pointer-selection] input[role='combobox']:read-only[aria-expanded='false']:focus {
   --input-bd: inherit;
 }
 
 .results {
   scroll-margin-top: 85px;
 }
+
+.resultsHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+@media (min-width: 48em) {
+  .resultsHeader {
+    align-items: center;
+  }
+
+  .sortSelect {
+    display: flex;
+    align-items: center;
+    gap: var(--mantine-spacing-xs);
+  }
+}
+
+.resultsHeadingGroup {
+  min-width: 0;
+}
+
+.resultsControls {
+  min-width: 0;
+}
+
+.sortSelect {
+  min-width: min(230px, 100%);
+}
+
+.chips {
+  justify-content: flex-start;
+}
+
 .chip {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 100%;
+  max-width: min(100%, 280px);
   min-height: 44px;
   padding: 6px 12px;
   font: inherit;
@@ -49,14 +97,20 @@
   border-radius: var(--mantine-radius-xl);
   cursor: pointer;
 }
+
 .chip:hover {
   background: var(--mantine-color-blue-1);
 }
+
 .chip svg {
   flex-shrink: 0;
 }
-.chip span {
-  overflow-wrap: anywhere;
+
+.chipLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .empty {
@@ -79,6 +133,20 @@
     gap: var(--mantine-spacing-xs);
   }
 
+  .resultsHeader {
+    align-items: center;
+  }
+
+  .resultsControls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sortSelect {
+    flex: 1;
+    min-width: 180px;
+  }
+
   .filterTitle {
     font-weight: 700;
     font-size: var(--mantine-font-size-lg);
@@ -86,6 +154,7 @@
 
   .filterPanel {
     scroll-padding-block: 80px;
+    scroll-padding-bottom: 120px;
   }
 
   .filterPanel .filterBody {
@@ -106,6 +175,11 @@
     padding-bottom: max(var(--mantine-spacing-sm), env(safe-area-inset-bottom));
     background: var(--mantine-color-body);
     border-top: 1px solid var(--mantine-color-default-border);
+  }
+
+  .actionButtons {
+    flex: 1;
+    justify-content: space-between;
   }
 
   .actions button[type='submit'] {

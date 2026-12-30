@@ -1,5 +1,9 @@
+from functools import lru_cache
+
 from django import forms
-from django.db.models import Exists, OuterRef
+from django.db import connection
+from django.db.models import Exists, Func, OuterRef, Value
+from django.db.models.functions import Collate, Lower, Replace
 from django_filters import rest_framework as filters
 from rest_framework import filters as drf_filters
 
@@ -7,6 +11,43 @@ from reservations.domain import ACTIVE_STATUSES
 from reservations.models import Reservation
 
 from .models import Unavailability, Vessel
+
+_DIACRITIC_FROM = 'čćđšžàáâãäåèéêëìíîïòóôõöùúûüý'
+_DIACRITIC_TO = 'ccdszaaaaaaeeeeiiiiooooouuuuy'
+# In a database with LC_CTYPE=C, lower() only handles ASCII.
+_DIACRITIC_FROM += _DIACRITIC_FROM.upper()
+_DIACRITIC_TO *= 2
+_DIACRITIC_TRANS = str.maketrans(_DIACRITIC_FROM, _DIACRITIC_TO)
+_CROATIAN_COLLATIONS = ('hr-HR-x-icu', 'hr-x-icu', 'hr_HR.utf8')
+
+
+@lru_cache(maxsize=1)
+def _croatian_collation():
+    if connection.vendor != 'postgresql':
+        return None
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT collname FROM pg_collation WHERE collname = ANY(%s)',
+            [list(_CROATIAN_COLLATIONS)],
+        )
+        available = {row[0] for row in cursor.fetchall()}
+    for name in _CROATIAN_COLLATIONS:
+        if name in available:
+            return name
+    return None
+
+
+def _normalize_search_text(value: str) -> str:
+    return value.lower().translate(_DIACRITIC_TRANS)
+
+
+def _fold_expression(field_name: str):
+    return Func(
+        Lower(field_name),
+        Value(_DIACRITIC_FROM),
+        Value(_DIACRITIC_TO),
+        function='translate',
+    )
 
 
 class VesselFilterForm(forms.Form):
@@ -77,6 +118,24 @@ class VesselFilter(filters.FilterSet):
         )
 
 
+class DiacriticInsensitiveSearchFilter(drf_filters.SearchFilter):
+    """SearchFilter that matches Croatian diacritics with plain ASCII letters."""
+
+    def filter_queryset(self, request, queryset, view):
+        terms = self.get_search_terms(request)
+        if not terms:
+            return queryset
+
+        name = _fold_expression('name')
+        if len(terms) > 1 and all(len(term) == 1 for term in terms):
+            name = Replace(name, Value(' '), Value(''))
+            terms = [''.join(terms)]
+        queryset = queryset.alias(folded_name=name)
+        for term in terms:
+            queryset = queryset.filter(folded_name__contains=_normalize_search_text(term))
+        return queryset
+
+
 class StableOrderingFilter(drf_filters.OrderingFilter):
     """OrderingFilter koji uvijek dodaje 'id' kao zadnji ključ, da straničenje bude stabilno."""
 
@@ -85,3 +144,17 @@ class StableOrderingFilter(drf_filters.OrderingFilter):
         if ordering and 'id' not in ordering and '-id' not in ordering:
             ordering = [*ordering, 'id']
         return ordering
+
+    def filter_queryset(self, request, queryset, view):
+        ordering = self.get_ordering(request, queryset, view)
+        if not ordering:
+            return queryset
+
+        if 'name' in ordering or '-name' in ordering:
+            collation = _croatian_collation()
+            name = Collate('name', collation) if collation else Lower('name')
+            ordering = [
+                name.asc() if field == 'name' else name.desc() if field == '-name' else field
+                for field in ordering
+            ]
+        return queryset.order_by(*ordering)

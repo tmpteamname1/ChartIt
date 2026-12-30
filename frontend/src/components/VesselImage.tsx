@@ -7,10 +7,12 @@ export function VesselImage({
   src,
   name,
   lazy,
+  onError,
 }: {
   src: string | null
   name: string
   lazy?: boolean
+  onError?: () => void
 }) {
   const [failed, setFailed] = useState(false)
   if (!src || failed) {
@@ -27,7 +29,10 @@ export function VesselImage({
       loading={lazy ? 'lazy' : 'eager'}
       alt={`Fotografija plovila ${name}`}
       className={styles.image}
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true)
+        onError?.()
+      }}
     />
   )
 }

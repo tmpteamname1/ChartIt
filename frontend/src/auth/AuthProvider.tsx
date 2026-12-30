@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
 import { setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
@@ -7,9 +7,17 @@ import { AuthContext, type AuthContextValue, type AuthStatus, type User } from '
 // The login state is not stored in the browser; the server session decides (4.4.3).
 const ME_KEY = authKeys.me()
 
-function toUser({ id, first_name, last_name, email, role }: CurrentUser): User {
+function toUser({
+  id,
+  first_name,
+  last_name,
+  email,
+  role,
+  company_id,
+  company_name,
+}: CurrentUser): User {
   const name = `${first_name} ${last_name}`.trim()
-  return { id, name: name || email, email, role }
+  return { id, name: name || email, email, role, company_id, company_name }
 }
 
 // Every query except the login check holds data loaded for the current user.
@@ -34,6 +42,8 @@ async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const clearSessionExpired = useCallback(() => setSessionExpired(false), [])
   const queryClient = useQueryClient()
   const { data, isPending } = useQuery({
     queryKey: ME_KEY,
@@ -49,10 +59,24 @@ function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (queryClient.getQueryData(ME_KEY)) resetSession(queryClient)
+      if (queryClient.getQueryData(ME_KEY)) {
+        setSessionExpired(true)
+        resetSession(queryClient)
+      }
     })
     return () => setUnauthorizedHandler(null)
   }, [queryClient])
+
+  // A page restored from the browser cache can predate the current login.
+  useLayoutEffect(() => {
+    const recheck = (event: PageTransitionEvent) => {
+      if (event.persisted) void queryClient.invalidateQueries({ queryKey: ME_KEY })
+    }
+    window.addEventListener('pageshow', recheck)
+    return () => window.removeEventListener('pageshow', recheck)
+  }, [queryClient])
+
+  if (data && sessionExpired) setSessionExpired(false)
 
   const value = useMemo<AuthContextValue>(() => {
     const user = data ? toUser(data) : null
@@ -60,6 +84,8 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return {
       status,
       user,
+      sessionExpired,
+      clearSessionExpired,
       loginAsTestUser: async (username: string) => {
         await testLogin(username)
         resetSession(queryClient)
@@ -71,6 +97,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         return toUser(me)
       },
       logout: async () => {
+        setSessionExpired(false)
         try {
           await logout()
         } finally {
@@ -78,7 +105,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }
-  }, [data, isPending, queryClient])
+  }, [data, isPending, queryClient, sessionExpired, clearSessionExpired])
 
   return <AuthContext value={value}>{children}</AuthContext>
 }
