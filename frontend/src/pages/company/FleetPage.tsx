@@ -198,7 +198,12 @@ function VesselTable({
 }: ListViewProps) {
   return (
     <Card visibleFrom="md" p={0}>
-      <Table tabularNums horizontalSpacing="xs" aria-labelledby={LIST_HEADING_ID}>
+      <Table
+        className={styles.fleetTable}
+        tabularNums
+        horizontalSpacing="xs"
+        aria-labelledby={LIST_HEADING_ID}
+      >
         <Table.Thead bg="blue.0">
           <Table.Tr>
             <Table.Th>Plovilo</Table.Th>
@@ -212,10 +217,10 @@ function VesselTable({
         <Table.Tbody>
           {vessels.map((vessel) => (
             <Table.Tr key={vessel.id}>
-              <Table.Td miw="6rem">
+              <Table.Td miw="5rem">
                 <VesselName vessel={vessel} />
               </Table.Td>
-              <Table.Td miw="5rem" style={WRAP_ANYWHERE}>
+              <Table.Td miw="4rem" style={WRAP_ANYWHERE}>
                 {vessel.home_port.name}
               </Table.Td>
               <Table.Td ta="right">{vessel.max_people}</Table.Td>

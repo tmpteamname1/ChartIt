@@ -44,7 +44,7 @@ test('fleet cards and table show the same statuses and fit long names across bot
   const page = await setup(t, { ...owner, [api]: (send) => send(list(results)) })
   await page.goto(fleet)
   await page.getByRole('heading', { name: 'Plovila vaše tvrtke (2)' }).waitFor()
-  for (const width of [320, 375, 767, 768, 820, 991, 992, 1280]) {
+  for (const width of [320, 375, 767, 768, 820, 991, 992, 1024, 1199, 1200, 1280]) {
     await page.setViewportSize({ width, height: 640 })
     const table = page.getByRole('table')
     const cards = page.getByRole('article')
@@ -63,7 +63,25 @@ test('fleet cards and table show the same statuses and fit long names across bot
       )
     }
     await rows.first().getByText('99.999.999,99 €').waitFor()
-    assert(await rows.first().evaluate((el) => el.getBoundingClientRect().right <= innerWidth))
+    assert(
+      await rows.first().evaluate((el) => el.getBoundingClientRect().right <= innerWidth),
+      `${width}px`,
+    )
+    if (width >= 992) {
+      // Font metrics vary across platforms. Check the card itself, since it can clip the table.
+      for (const spacing of [0, 1, 2]) {
+        const sizes = await table.evaluate((el, px) => {
+          el.style.letterSpacing = px + 'px'
+          const sizes = [el.offsetWidth, el.parentElement.clientWidth]
+          el.style.letterSpacing = ''
+          return sizes
+        }, spacing)
+        assert(
+          sizes[0] <= sizes[1],
+          `Tablica na ${width}px, razmak ${spacing}px: ${sizes.join(' > ')}`,
+        )
+      }
+    }
     await noOverflow(page)
   }
 })

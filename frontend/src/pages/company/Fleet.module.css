@@ -13,11 +13,18 @@
 
 .actionCell {
   width: 15rem;
+  min-width: 9rem;
+}
+
+@media (width < 75em) {
+  .fleetTable :is(th, td) {
+    padding-inline: 0.25rem;
+  }
 }
 
 .tableActions {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) max-content;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   justify-content: flex-end;
   gap: var(--mantine-spacing-xs);
 }
@@ -26,6 +33,7 @@
   grid-column: 1/-1;
 }
 .tableActions :is(a, button) {
+  min-width: 0;
   padding-inline: 0.375rem;
 }
 
