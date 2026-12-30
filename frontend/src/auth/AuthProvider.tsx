@@ -1,7 +1,8 @@
+import { Alert, Button, Container } from '@mantine/core'
 import { useQuery, useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { authKeys, getCurrentUser, logout, testLogin, type CurrentUser } from '../api/auth'
-import { setUnauthorizedHandler } from '../api/client'
+import { setSessionContext, setUnauthorizedHandler } from '../api/client'
 import { AuthContext, type AuthContextValue, type AuthStatus, type User } from './AuthContext'
 
 // The login state is not stored in the browser; the server session decides (4.4.3).
@@ -29,25 +30,25 @@ function resetSession(queryClient: QueryClient) {
   queryClient.setQueryData(ME_KEY, null)
 }
 
-// The session cookie is shared by all tabs, so a login or logout in another tab changes the
-// user of this one. When the check answers with another user (or nobody), the previous user's
-// data is cleared before the new user is set, including a list that reached the cache while
-// the check was running. Reset, not remove: an open page keeps its query and loads it again
-// for the new session, while removing would leave it showing the removed data.
-async function checkCurrentUser(queryClient: QueryClient, signal: AbortSignal) {
-  const user = await getCurrentUser(signal)
-  const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
-  if (previous && previous.id !== user?.id) void queryClient.resetQueries(userData)
-  return user
+function contextOf(user: CurrentUser | null | undefined) {
+  return user ? [user.id, user.role, user.company_id ?? '-'].join(':') : null
 }
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false)
   const clearSessionExpired = useCallback(() => setSessionExpired(false), [])
   const queryClient = useQueryClient()
+  const [changed, setChanged] = useState(false)
   const { data, isPending } = useQuery({
     queryKey: ME_KEY,
-    queryFn: ({ signal }) => checkCurrentUser(queryClient, signal),
+    queryFn: async ({ signal }) => {
+      const current = await getCurrentUser(signal)
+      const previous = queryClient.getQueryData<CurrentUser | null>(ME_KEY)
+      if (!signal.aborted && previous && contextOf(previous) !== contextOf(current)) {
+        queryClient.removeQueries(userData)
+      }
+      return current
+    },
     // Login and logout in this tab update it here, and a 401 below resets it.
     staleTime: Infinity,
     // Login or logout in another tab: checked again when the user comes back to this one.
@@ -56,6 +57,11 @@ function AuthProvider({ children }: { children: ReactNode }) {
     // If the server cannot be reached, the app continues as for a visitor.
     retry: 1,
   })
+
+  useLayoutEffect(() => {
+    setSessionContext(contextOf(data), () => setChanged(true))
+    return () => setSessionContext(null, null)
+  }, [data])
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -107,7 +113,26 @@ function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [data, isPending, queryClient, sessionExpired, clearSessionExpired])
 
-  return <AuthContext value={value}>{children}</AuthContext>
+  if (changed) {
+    return (
+      <Container size="sm" py="xl">
+        <Alert color="orange" role="alert" title="Prijavljeni račun ili ovlasti su se promijenili.">
+          Prije nastavka ponovno učitajte podatke za trenutačni račun.
+          <div>
+            <Button mt="md" autoFocus onClick={() => window.location.reload()}>
+              Učitaj ponovno
+            </Button>
+          </div>
+        </Alert>
+      </Container>
+    )
+  }
+
+  return (
+    <AuthContext key={contextOf(data)} value={value}>
+      {children}
+    </AuthContext>
+  )
 }
 
 export default AuthProvider

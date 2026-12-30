@@ -238,10 +238,13 @@ test('company writes use CSRF and send only the relevant fields', async (t) => {
   })
 
   assert.deepEqual(await api.createCompany(input), company)
-  assert.equal((await api.updateCompany(42, { phone: '123' })).future_confirmed_count, 2)
+  assert.equal(
+    (await api.updateCompany(42, { phone: '123' }, { phone: '111' })).future_confirmed_count,
+    2,
+  )
   assert.equal((await api.assignOwner(42, email)).owner.email, email)
-  await api.assignOwner(42, email, true)
-  assert.equal((await api.deactivateCompany(42)).rejected_requests_count, 3)
+  await api.assignOwner(42, email, 7)
+  assert.equal((await api.deactivateCompany(42, 3)).rejected_requests_count, 3)
   assert.equal((await api.activateCompany(42)).is_active, true)
 
   for (const call of calls) assert.equal(call.headers['X-CSRFToken'], 'test-csrf-token')
@@ -253,10 +256,10 @@ test('company writes use CSRF and send only the relevant fields', async (t) => {
     ]),
     [
       ['POST', '/api/platform/companies/', input],
-      ['PATCH', '/api/platform/companies/42/', { phone: '123' }],
+      ['PATCH', '/api/platform/companies/42/', { phone: '123', original: { phone: '111' } }],
       ['POST', '/api/platform/companies/42/owner/', { email, replace: false }],
-      ['POST', '/api/platform/companies/42/owner/', { email, replace: true }],
-      ['POST', '/api/platform/companies/42/deactivate/', undefined],
+      ['POST', '/api/platform/companies/42/owner/', { email, replace: true, expected_owner_id: 7 }],
+      ['POST', '/api/platform/companies/42/deactivate/', { expected_pending_count: 3 }],
       ['POST', '/api/platform/companies/42/activate/', undefined],
     ],
   )
@@ -340,4 +343,37 @@ test('owner lookup follows pagination until it finds an exact case-insensitive a
       '/api/platform/users/?search=ana%40example.com&is_active=true&page=2&page_size=100',
     ],
   )
+})
+
+test('getCompanyOptions deduplicates overlapping paginated results', async (t) => {
+  const controller = new AbortController()
+  const calls = stubBrowser(t, (url) => {
+    if (url.includes('page=2')) {
+      return jsonResponse({
+        count: 3,
+        next: null,
+        previous: 'page=1',
+        results: [
+          { id: 2, name: 'Beta', oib: '12345678903' },
+          { id: 3, name: 'Gama', oib: '36088071057' },
+        ],
+      })
+    }
+    return jsonResponse({
+      count: 3,
+      next: '/api/platform/companies/?page=2',
+      previous: null,
+      results: [
+        { id: 1, name: 'Alfa', oib: '69435151530' },
+        { id: 2, name: 'Beta', oib: '12345678903' },
+      ],
+    })
+  })
+  const options = await api.getCompanyOptions(controller.signal)
+  assert.deepEqual(options, [
+    { value: '1', label: 'Alfa · 69435151530' },
+    { value: '2', label: 'Beta · 12345678903' },
+    { value: '3', label: 'Gama · 36088071057' },
+  ])
+  assert.equal(calls.length, 2)
 })

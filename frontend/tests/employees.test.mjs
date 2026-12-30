@@ -69,18 +69,18 @@ test('Empty list, inline validation, name-only edit and confirmed status changes
   await email.fill(employee.email)
   await button(dialog, 'Dodaj').click()
   const row = page.getByRole('row').filter({ hasText: employee.email })
-  await button(row, 'Uredi').click()
+  await button(row, 'Uredi ime i prezime').click()
   assert.equal(await email.isEditable(), false)
   await dialog.getByLabel('Prezime').fill('Novak')
   await button(dialog, 'Spremi').click()
   await row.getByText('Marko Novak').waitFor()
-  await button(row, 'Deaktiviraj').click()
+  await button(row, 'Ukloni pristup tvrtki').click()
   await dialog.locator('button:focus').filter({ hasText: 'Odustani' }).waitFor()
   await page.keyboard.press('Escape')
-  await row.locator('button:focus').filter({ hasText: 'Deaktiviraj' }).waitFor()
+  await row.locator('button:focus').filter({ hasText: 'Ukloni pristup tvrtki' }).waitFor()
   assert.deepEqual(changes, [{ last_name: 'Novak' }])
-  await button(row, 'Deaktiviraj').click()
-  await button(dialog, 'Deaktiviraj').click()
+  await button(row, 'Ukloni pristup tvrtki').click()
+  await button(dialog, 'Ukloni pristup tvrtki').click()
   await row.getByText('Neaktivan').waitFor()
   await page.setViewportSize({ width: 320, height: 680 })
   const card = page.getByRole('article', { name: 'Marko Novak' })
@@ -139,7 +139,7 @@ test('A failed background refresh keeps the edit form and retries only the list'
     [api]: (send) => (failed ? send({}, 400) : send(list([employee]))),
   })
   await page.goto(path)
-  await button(page, 'Uredi').click()
+  await button(page, 'Uredi ime i prezime').click()
   const dialog = page.getByRole('dialog')
   const field = dialog.getByLabel('Prezime')
   await field.fill('Novo prezime')
@@ -174,10 +174,45 @@ test('Out-of-range page recovers and long account data fits on narrow screens', 
   assert.equal(new URL(page.url()).search, '')
   for (const width of [320, 375, 768, 992, 1280]) {
     await page.setViewportSize({ width, height: 720 })
-    await page.getByRole(width < 992 ? 'article' : 'table').waitFor()
+    await page.getByRole(width < 1200 ? 'article' : 'table').waitFor()
     assert.ok(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       String(width),
     )
   }
+})
+
+test('Employee search and reactivation recover the persisted state after a lost response', async (t) => {
+  let active = false
+  let writes = 0
+  const page = await setup(t, {
+    ...owner,
+    [api]: (send, params) =>
+      send(
+        list(params.get('search') === employee.email ? [{ ...employee, is_active: active }] : []),
+      ),
+    [api + '73/']: (_send, _, route) => {
+      active = true
+      writes++
+      return route.abort()
+    },
+  })
+  await page.goto(path)
+  await page.getByRole('heading', { level: 1, name: 'Djelatnici' }).waitFor()
+  const headingBeforeSearch = await page.evaluate(() => {
+    const h1 = document.querySelector('h1')
+    const input = document.querySelector('input[placeholder="Ime, prezime ili e-pošta"]')
+    return Boolean(
+      h1 && input && h1.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  })
+  assert.equal(headingBeforeSearch, true)
+  await page.getByLabel('Pretraga djelatnika').fill(employee.email)
+  await button(page, 'Aktiviraj').click()
+  await page.getByRole('row').getByText('Aktivan', { exact: true }).waitFor()
+  assert.equal(writes, 1)
+  await page.getByLabel('Pretraga djelatnika').fill('nema-takvog')
+  await page.getByText('Nema djelatnika za tu pretragu').waitFor()
+  await page.locator('button', { hasText: 'Poništi pretragu' }).click()
+  assert.equal(await page.getByLabel('Pretraga djelatnika').inputValue(), '')
 })

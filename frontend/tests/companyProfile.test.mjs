@@ -83,9 +83,11 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
   assert.equal(await emailInput.inputValue(), initialProfile.email)
   assert.equal(await phoneInput.inputValue(), initialProfile.phone)
 
-  // Submitting unchanged values sends no PATCH.
-  await submitButton.click()
-  await page.getByRole('status').filter({ hasText: 'Nema izmjena za spremanje.' }).waitFor()
+  assert.equal(await submitButton.isDisabled(), true)
+  await addressInput.fill('Riva')
+  assert.equal(await submitButton.isEnabled(), true)
+  await addressInput.fill(initialProfile.address)
+  assert.equal(await submitButton.isDisabled(), true)
   assert.equal(patchRequests.length, 0)
 
   // Change only address and phone (with surrounding whitespace to verify trim).
@@ -104,6 +106,7 @@ test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice
   await savingButton.click({ force: true })
   assert.equal(patchRequests.length, 1)
   assert.deepEqual(patchRequests[0], {
+    original: { address: initialProfile.address, phone: initialProfile.phone },
     address: 'Riva 5, 21000 Split',
     phone: '+385 21 555 099',
   })
@@ -412,7 +415,7 @@ test('Keyboard Enter submission and responsive layout with long values', async (
   await phoneInput.fill('+385 21 123 456')
   await phoneInput.press('Enter')
   await page.getByRole('status').filter({ hasText: 'Promjene su spremljene.' }).waitFor()
-  assert.deepEqual(sent, [{ phone: '+385 21 123 456' }])
+  assert.deepEqual(sent, [{ original: { phone: longProfile.phone }, phone: '+385 21 123 456' }])
 
   for (const width of [320, 375, 768, 992, 1280]) {
     await page.setViewportSize({ width, height: 720 })
@@ -619,4 +622,48 @@ test('Delayed PATCH response from previous user does not overwrite new user comp
   } finally {
     releaseRefresh.resolve()
   }
+})
+
+test('Conflicting phone changes need a new decision and the request carries the displayed owner and company', async (t) => {
+  const writes = []
+  const page = await setup(t, {
+    '/api/auth/me/': (send) =>
+      send({
+        id: 42,
+        company_id: 58,
+        role: 'VLASNIK',
+        first_name: 'Ana',
+        last_name: 'Anić',
+        email: 'ana@example.com',
+      }),
+    [profileApi]: (send, _, route) => {
+      if (route.request().method() === 'GET') return send(initialProfile)
+      writes.push([route.request().headers()['x-chartit-context'], route.request().postDataJSON()])
+      if (writes.length === 1)
+        return send(
+          { code: 'company_changed', detail: 'Sukob', current: { phone: '0123456' }, errors: null },
+          409,
+        )
+      return send({ ...initialProfile, phone: '0987654' })
+    },
+  })
+  await page.goto(path)
+  const input = page.getByLabel('Telefon')
+  const submit = page.getByRole('button', { name: 'Spremi promjene' })
+  await input.fill('nije broj')
+  await submit.click()
+  await page.getByText(/Unesite telefonski broj/).waitFor()
+  await input.fill('0987654')
+  await submit.click()
+  const conflictAlert = page.getByRole('alert').filter({ hasText: /Spremljeno: 0123456/ })
+  await conflictAlert.waitFor()
+  await conflictAlert.and(page.locator(':focus')).waitFor()
+  assert.equal(await submit.isDisabled(), true)
+  await page.getByRole('button', { name: 'Zadrži moj unos za spremanje' }).click()
+  await submit.click()
+  await page.getByText('Promjene su spremljene.').waitFor()
+  assert.deepEqual(writes, [
+    ['42:VLASNIK:58', { phone: '0987654', original: { phone: initialProfile.phone } }],
+    ['42:VLASNIK:58', { phone: '0987654', original: { phone: '0123456' } }],
+  ])
 })

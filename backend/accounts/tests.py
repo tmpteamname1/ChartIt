@@ -697,6 +697,32 @@ class CompanyEmployeeApiTests(APITestCase):
 
     # Listing & isolation
 
+    def test_employee_search_includes_inactive_and_stays_scoped(self):
+        for i in range(21):
+            self.create_user(f'user{i}', role=User.Role.DJELATNIK, company=self.company_a)
+        own = self.create_user(
+            'zadar',
+            role=User.Role.DJELATNIK,
+            company=self.company_a,
+            is_active=False,
+            last_name='Zadar',
+        )
+        self.create_user(
+            'zadar2', role=User.Role.DJELATNIK, company=self.company_b, is_active=False
+        )
+        self.client.force_login(self.owner_a)
+        data = self.client.get(self.URL, {'search': 'ZADAR'}).json()
+        self.assertEqual([u['id'] for u in data['results']], [own.id])
+        own.deactivated_by_admin = True
+        own.save()
+        self.assertTrue(
+            self.client.get(self.URL, {'search': own.email}).json()['results'][0][
+                'deactivated_by_admin'
+            ]
+        )
+        response = self.client.post(self.URL, {'email': own.email}, format='json')
+        self.assertIn('administrator', response.json()['errors']['email'][0])
+
     def test_owner_sees_only_own_employees_including_inactive(self):
         active = self.create_user(
             'emp_active', role=User.Role.DJELATNIK, company=self.company_a, last_name='Anić'
@@ -738,6 +764,7 @@ class CompanyEmployeeApiTests(APITestCase):
                 'id': employee.id,
                 'first_name': 'Maja',
                 'last_name': 'Radić',
+                'deactivated_by_admin': False,
                 'email': 'emp.a@example.com',
                 'is_active': True,
             },
@@ -822,6 +849,7 @@ class CompanyEmployeeApiTests(APITestCase):
                 'id': customer.id,
                 'first_name': 'Ana',
                 'last_name': 'Anić',
+                'deactivated_by_admin': False,
                 'email': 'ana@example.com',
                 'is_active': True,
             },
@@ -853,7 +881,12 @@ class CompanyEmployeeApiTests(APITestCase):
                 response = self.client.post(self.URL, {'email': target.email}, format='json')
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(
-                    response.json()['errors']['email'], [EMPLOYEE_NOT_REGISTERED_ERROR]
+                    response.json()['errors']['email'],
+                    [
+                        EMPLOYEE_NOT_REGISTERED_ERROR
+                        if target == inactive_customer
+                        else 'Djelatnik je već na popisu. Za povratak pristupa odaberite Aktiviraj.'
+                    ],
                 )
                 original_role, original_company_id = target.role, target.company_id
                 target.refresh_from_db()
@@ -928,6 +961,7 @@ class CompanyEmployeeApiTests(APITestCase):
                 'id': employee.id,
                 'first_name': 'Novo',
                 'last_name': 'Prezime',
+                'deactivated_by_admin': False,
                 'email': 'emp.edit@example.com',
                 'is_active': False,
             },
@@ -1297,6 +1331,31 @@ class PlatformUserApiTests(APITestCase):
 
     def patch_user(self, user, **data):
         return self.client.patch(f'{self.URL}{user.pk}/', data, format='json')
+
+    def test_activity_change_checks_role_under_lock(self):
+        self.inactive.role = User.Role.ADMINISTRATOR
+        self.inactive.save()
+        response = self.patch_user(self.inactive, is_active=True, expected_role='KORISNIK')
+        self.assertEqual(response.status_code, 409)
+        self.inactive.refresh_from_db()
+        self.assertFalse(self.inactive.is_active)
+
+    def test_role_change_returns_409_when_user_became_owner(self):
+        target = User.objects.create_user('became_owner', 'became.owner@example.com')
+        target.role = User.Role.VLASNIK
+        target.company = Company.objects.create(name='Tvrtka C', oib='36088071057')
+        target.save(update_fields=['role', 'company'])
+        response = self.patch_user(target, role='ADMINISTRATOR', expected_role='KORISNIK')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()['code'], 'role_changed')
+        target.refresh_from_db()
+        self.assertEqual(target.role, User.Role.VLASNIK)
+
+    def test_company_role_and_activity_filters_combine(self):
+        response = self.client.get(
+            self.URL, {'company': self.owner.company_id, 'role': 'VLASNIK', 'is_active': 'true'}
+        )
+        self.assertEqual([u['id'] for u in response.json()['results']], [self.owner.id])
 
     def test_list_includes_inactive_accounts_and_multiple_companies(self):
         response = self.client.get(self.URL)

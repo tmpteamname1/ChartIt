@@ -176,7 +176,11 @@ export default function MyReservationsPage() {
         {query.isPending ? (
           <PageLoader />
         ) : query.isError ? (
-          <LoadError retry={query.refetch} pending={query.isFetching} />
+          <LoadError
+            message="Popis rezervacija se nije učitao."
+            retry={query.refetch}
+            pending={query.isFetching}
+          />
         ) : query.data.count === 0 ? (
           <Card p="xl">
             <Stack align="center" ta="center">

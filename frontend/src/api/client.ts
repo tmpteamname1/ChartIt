@@ -99,13 +99,26 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   onUnauthorized = handler
 }
 
+let sessionContext: string | null = null
+let onSessionChanged: (() => void) | null = null
+
+export function setSessionContext(context: string | null, onChange: (() => void) | null) {
+  sessionContext = context
+  onSessionChanged = onChange
+}
+
 async function request(method: string, path: string, init: RequestInit): Promise<Response> {
   // Same origin (ADR-01), so the session and CSRF cookies are sent without extra options.
+  // Compare the identity displayed in this tab with the session handling this very request.
+  if (sessionContext && !path.startsWith('/api/auth/')) {
+    init.headers = { ...init.headers, 'X-ChartIt-Context': sessionContext }
+  }
   const response = await fetch(path, { ...init, method })
   if (response.status === 401) onUnauthorized?.()
   if (!response.ok) {
     const body: Partial<ApiErrorBody> = (await readErrorBody(response)) ?? {}
     const { detail, code, errors, ...data } = body
+    if (code === 'session_changed') onSessionChanged?.()
     throw new ApiError(
       response.status,
       detail ?? `${method} ${path} failed with ${response.status}`,

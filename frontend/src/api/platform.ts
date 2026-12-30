@@ -27,6 +27,7 @@ export interface PlatformCompany {
 // Response of GET and PATCH /api/platform/companies/<id>/ (#228).
 export interface PlatformCompanyDetail extends PlatformCompany {
   future_confirmed_count: number
+  pending_requests_count: number
 }
 
 // Input for POST /api/platform/companies/ (#228). Created without an owner.
@@ -48,6 +49,7 @@ export interface CompanyDeactivationResult extends PlatformCompany {
 }
 
 export interface PlatformCompanyFilters {
+  without_owner?: boolean
   search?: string
   is_active?: boolean
   page?: number
@@ -70,6 +72,7 @@ export interface PlatformUser {
 }
 
 export interface PlatformUserFilters {
+  company?: number
   search?: string
   role?: Role
   is_active?: boolean
@@ -78,6 +81,7 @@ export interface PlatformUserFilters {
 }
 
 export interface UserUpdate {
+  expected_role?: Role
   role?: PlatformAssignableRole
   is_active?: boolean
 }
@@ -146,6 +150,21 @@ export function getPlatformCompanies(
   return apiGet<Paginated<PlatformCompany>>(`/api/platform/companies/${listQuery(params)}`, signal)
 }
 
+export async function getCompanyOptions(signal: AbortSignal) {
+  const seen = new Set<number>()
+  const options = []
+  for (let page = 1; ; page++) {
+    const { results, next } = await getPlatformCompanies({ page, page_size: 100 }, signal)
+    if (results.length === 0) return options
+    for (const { id, name, oib } of results) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      options.push({ value: String(id), label: name + ' · ' + oib })
+    }
+    if (!next) return options
+  }
+}
+
 // GET /api/platform/companies/<id>/ (#228). Includes future_confirmed_count.
 export function getPlatformCompany(
   id: number,
@@ -160,8 +179,12 @@ export function createCompany(data: CompanyInput): Promise<PlatformCompany> {
 }
 
 // PATCH /api/platform/companies/<id>/ (200, #228). Does not change is_active.
-export function updateCompany(id: number, data: CompanyUpdate): Promise<PlatformCompanyDetail> {
-  return apiPatch<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, data)
+export function updateCompany(
+  id: number,
+  data: CompanyUpdate,
+  original: CompanyUpdate,
+): Promise<PlatformCompanyDetail> {
+  return apiPatch<PlatformCompanyDetail>(`/api/platform/companies/${id}/`, { ...data, original })
 }
 
 // #229 searches by substring, so an exact email may appear on a later page.
@@ -182,17 +205,30 @@ export async function findOwnerCandidate(
   }
 }
 
-// POST /api/platform/companies/<id>/owner/ (200, #228) with { email, replace }.
+// Replacing an owner requires the ID shown in the confirmation dialog.
 // Answers 400 on email for missing/inactive/admin/other-company accounts, and 409 owner_exists
 // when the company already has an owner and replace is not true.
-export function assignOwner(id: number, email: string, replace = false): Promise<PlatformCompany> {
-  return apiPost<PlatformCompany>(`/api/platform/companies/${id}/owner/`, { email, replace })
+export function assignOwner(
+  id: number,
+  email: string,
+  expected_owner_id?: number,
+): Promise<PlatformCompany> {
+  return apiPost<PlatformCompany>(`/api/platform/companies/${id}/owner/`, {
+    email,
+    replace: expected_owner_id !== undefined,
+    expected_owner_id,
+  })
 }
 
 // POST /api/platform/companies/<id>/deactivate/ (200, #228). Rejects pending requests and keeps
 // confirmed bookings. Already inactive returns 200 without changes (UC-15, 4a).
-export function deactivateCompany(id: number): Promise<CompanyDeactivationResult> {
-  return apiPost<CompanyDeactivationResult>(`/api/platform/companies/${id}/deactivate/`)
+export function deactivateCompany(
+  id: number,
+  expected_pending_count: number,
+): Promise<CompanyDeactivationResult> {
+  return apiPost<CompanyDeactivationResult>(`/api/platform/companies/${id}/deactivate/`, {
+    expected_pending_count,
+  })
 }
 
 // POST /api/platform/companies/<id>/activate/ (200, #228).

@@ -1,6 +1,11 @@
-from django.db.models import Prefetch
+from django.db.models import Exists, OuterRef, Prefetch
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
 from rest_framework import generics, mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter
@@ -18,6 +23,7 @@ from .serializers import (
     CompanyDeactivationSerializer,
     CompanyProfileSerializer,
     CompanySerializer,
+    DeactivationInputSerializer,
     PlatformCompanyDetailSerializer,
     PlatformCompanySerializer,
 )
@@ -58,9 +64,18 @@ class CompanyProfileView(CompanyScopedMixin, generics.RetrieveUpdateAPIView):
 
 
 @extend_schema_view(
-    list=extend_schema(summary='Popis svih tvrtki (pretraga po nazivu ili OIB-u)'),
+    list=extend_schema(
+        summary='Popis svih tvrtki (pretraga po nazivu ili OIB-u)',
+        parameters=[
+            OpenApiParameter(
+                'without_owner', bool, description='Samo tvrtke bez aktivnog vlasnika.'
+            )
+        ],
+    ),
     create=extend_schema(summary='Stvaranje tvrtke bez vlasnika'),
-    retrieve=extend_schema(summary='Detalji tvrtke s brojem budućih potvrđenih rezervacija'),
+    retrieve=extend_schema(
+        summary='Detalji tvrtke s brojem zahtjeva na čekanju i budućih potvrđenih rezervacija'
+    ),
     partial_update=extend_schema(summary='Izmjena podataka tvrtke'),
 )
 class PlatformCompanyViewSet(
@@ -82,6 +97,8 @@ class PlatformCompanyViewSet(
         queryset = super().get_queryset()
         if self.action == 'list':
             owners = User.objects.filter(role=User.Role.VLASNIK, is_active=True)
+            if self.request.query_params.get('without_owner') == 'true':
+                queryset = queryset.filter(~Exists(owners.filter(company_id=OuterRef('pk'))))
             return queryset.prefetch_related(
                 Prefetch('employees', queryset=owners, to_attr='active_owners')
             )
@@ -102,7 +119,9 @@ class PlatformCompanyViewSet(
         responses={
             200: PlatformCompanySerializer,
             400: OpenApiResponse(description='Račun ne može biti vlasnik (polje email).'),
-            409: OpenApiResponse(description='`owner_exists`: za zamjenu pošaljite replace.'),
+            409: OpenApiResponse(
+                description='Vlasnik već postoji ili se promijenio. Za zamjenu pošaljite replace i expected_owner_id trenutačnog vlasnika.'
+            ),
         },
     )
     @action(detail=True, methods=['post'])
@@ -115,13 +134,18 @@ class PlatformCompanyViewSet(
 
     @extend_schema(
         summary='Deaktivacija tvrtke i odbijanje zahtjeva na čekanju',
-        request=None,
-        responses={200: CompanyDeactivationSerializer},
+        request=DeactivationInputSerializer,
+        responses={
+            200: CompanyDeactivationSerializer,
+            409: OpenApiResponse(description='Broj zahtjeva na čekanju se promijenio.'),
+        },
     )
     @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
         company = self.get_object()
-        rejected = services.deactivate_company(request.user, company.pk)
+        body = DeactivationInputSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        rejected = services.deactivate_company(request.user, company.pk, **body.validated_data)
         company.refresh_from_db()
         company.rejected_requests_count = rejected
         return Response(CompanyDeactivationSerializer(company).data)

@@ -1,3 +1,5 @@
+import { useCompanyDraft } from '../../components/CompanyConflict'
+import { phoneHref } from '../../utils/phone'
 import {
   Alert,
   Anchor,
@@ -37,6 +39,7 @@ import {
   deactivateCompany,
   findOwnerCandidate,
   getPlatformCompany,
+  getPlatformCompanies,
   platformKeys,
   updateCompany,
   type CompanyInput,
@@ -101,6 +104,8 @@ function validateCompanyValues(values: CompanyInput): FieldErrors {
       }
     } else if (value.length > FIELD_LIMITS[field]) {
       errors[field] = `Unesite najviše ${FIELD_LIMITS[field]} znakova.`
+    } else if (field === 'phone' && !phoneHref(value)) {
+      errors.phone = 'Unesite telefonski broj, npr. +385 52 123 456.'
     } else if (field === 'email' && !EMAIL_RE.test(value)) {
       errors.email = 'Unesite valjanu adresu e-pošte.'
     }
@@ -163,6 +168,13 @@ function OwnerSection({
   const [searching, setSearching] = useState(false)
   const [candidate, setCandidate] = useState<PlatformUser | null>(null)
   const [candidateNotFound, setCandidateNotFound] = useState(false)
+  const [ownerAtConfirmation, setOwnerAtConfirmation] = useState(company.owner)
+  const [reloadRequired, setReloadRequired] = useState(false)
+  const [reloadContext, setReloadContext] = useState<{
+    mode: 'conflict' | 'lost'
+    email?: string
+  } | null>(null)
+  const [refreshingOwner, setRefreshingOwner] = useState(false)
   const [replaceModalOpen, setReplaceModalOpen] = useState(false)
   const [pendingReplaceEmail, setPendingReplaceEmail] = useState<string | null>(null)
   const [generalError, setGeneralError] = useState<string | null>(null)
@@ -191,18 +203,70 @@ function OwnerSection({
     queryClient.setQueryData<PlatformCompanyDetail>(platformKeys.company(company.id), (prev) =>
       prev
         ? { ...prev, ...updated, future_confirmed_count: prev.future_confirmed_count }
-        : { ...updated, future_confirmed_count: company.future_confirmed_count },
+        : { ...company, ...updated },
     )
     void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
     void queryClient.invalidateQueries({ queryKey: platformKeys.company(company.id) })
     void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
   }
 
+  async function verifyOwner(context: { mode: 'conflict' | 'lost'; email?: string }) {
+    if (refreshingOwner) return
+    setReloadContext(context)
+    setReloadRequired(true)
+    setRefreshingOwner(true)
+    try {
+      const key = platformKeys.company(company.id)
+      await queryClient.cancelQueries({ queryKey: key })
+      const fresh = await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getPlatformCompany(company.id, signal),
+        networkMode: 'always',
+        retry: false,
+      })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.userLists() })
+      setReloadRequired(false)
+      setReloadContext(null)
+      if (
+        context.mode === 'lost' &&
+        context.email &&
+        fresh.owner?.email.toLowerCase() === context.email.toLowerCase()
+      ) {
+        setCandidate(null)
+        setCandidateNotFound(false)
+        setSearchEmail('')
+        setEmailError(null)
+        setGeneralError(null)
+        setSearchOpen(false)
+        onNotice(
+          'Provjera potvrđuje da je vlasnik tvrtke spremljen: ' +
+            fresh.owner.email +
+            (fresh.is_active ? '' : ' · Pristup je moguć tek nakon aktivacije tvrtke.'),
+        )
+      } else if (context.mode === 'lost') {
+        setGeneralError(
+          'Ishod dodjele vlasnika nije potvrđen. Provjerite trenutačnog vlasnika prije novog pokušaja.',
+        )
+      } else if (
+        generalError === 'Vlasnika nije moguće provjeriti. Osvježite podatke prije nove dodjele.'
+      ) {
+        setGeneralError(null)
+      }
+    } catch {
+      setReloadRequired(true)
+      setReloadContext(context)
+      setGeneralError('Vlasnika nije moguće provjeriti. Osvježite podatke prije nove dodjele.')
+    } finally {
+      setRefreshingOwner(false)
+    }
+  }
+
   const assignMutation = useMutation({
     networkMode: 'always',
     retry: false,
-    mutationFn: ({ email, replace }: { email: string; replace: boolean }) =>
-      assignOwner(company.id, email, replace),
+    mutationFn: ({ email, ownerId }: { email: string; ownerId?: number }) =>
+      assignOwner(company.id, email, ownerId),
     onSuccess: (updated, variables) => {
       setReplaceReturnFocus(false)
       setReplaceModalOpen(false)
@@ -215,14 +279,21 @@ function OwnerSection({
       setSearchOpen(false)
       mergeOwnerUpdate(updated)
       onNotice(
-        variables.replace ? 'Vlasnik tvrtke je promijenjen.' : 'Vlasnik tvrtke je dodijeljen.',
+        (variables.ownerId ? 'Vlasnik tvrtke je promijenjen. ' : 'Vlasnik tvrtke je dodijeljen. ') +
+          variables.email +
+          (updated.is_active ? '' : ' · Pristup je moguć tek nakon aktivacije tvrtke.'),
       )
     },
-    onError: (error, variables) => {
-      if (error instanceof ApiError && error.status === 409 && error.code === 'owner_exists') {
-        setReplaceReturnFocus(true)
-        setPendingReplaceEmail(variables.email)
-        setReplaceModalOpen(true)
+    onError: async (error, variables) => {
+      if (error instanceof ApiError && ['owner_changed', 'owner_exists'].includes(error.code)) {
+        setReplaceModalOpen(false)
+        setPendingReplaceEmail(null)
+        setGeneralError(
+          'Dodjela za ' +
+            variables.email +
+            ' nije spremljena. Provjerite trenutačnog vlasnika i ponovno potvrdite.',
+        )
+        await verifyOwner({ mode: 'conflict', email: variables.email })
         return
       }
       if (error instanceof ApiError && error.status === 400) {
@@ -238,7 +309,19 @@ function OwnerSection({
         setPendingReplaceEmail(null)
         setCandidate(null)
         setSearchOpen(true)
-        focusEmailError(message)
+        focusEmailError(variables.email + ' · ' + message)
+        return
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        if (replaceModalOpen) {
+          setReplaceReturnFocus(false)
+          setReplaceModalOpen(false)
+        }
+        setPendingReplaceEmail(null)
+        setGeneralError(
+          'Ishod dodjele vlasnika nije potvrđen. Provjerite trenutačnog vlasnika prije novog pokušaja.',
+        )
+        await verifyOwner({ mode: 'lost', email: variables.email })
         return
       }
       setGeneralError(
@@ -272,7 +355,7 @@ function OwnerSection({
       const found = await findOwnerCandidate(trimmed)
       if (!found) {
         setCandidateNotFound(true)
-        focusEmailError('Nema korisnika s tom adresom e-pošte.')
+        focusEmailError('Nije pronađen aktivan korisnik s tom adresom.')
         return
       }
       setCandidate(found)
@@ -303,7 +386,12 @@ function OwnerSection({
     company.owner !== null &&
     candidate.email.toLowerCase() === company.owner.email.toLowerCase()
   const candidateEligible =
-    candidate !== null && !candidateIsAdmin && !candidateOtherCompany && !candidateAlreadyOwner
+    !reloadRequired &&
+    !refreshingOwner &&
+    candidate !== null &&
+    !candidateIsAdmin &&
+    !candidateOtherCompany &&
+    !candidateAlreadyOwner
 
   const isReplacing = company.owner !== null
   const modalBusy = assignMutation.isPending
@@ -332,6 +420,7 @@ function OwnerSection({
               <Button
                 type="button"
                 variant="light"
+                disabled={refreshingOwner || assignMutation.isPending}
                 onClick={() => {
                   setSearchOpen(true)
                   setEmailError(null)
@@ -346,6 +435,26 @@ function OwnerSection({
           </Group>
         ) : (
           <Text c="dimmed">Vlasnik nije dodijeljen.</Text>
+        )}
+
+        {!searchOpen && company.owner !== null && (
+          <>
+            {reloadRequired && !assignMutation.isPending && (
+              <Button
+                type="button"
+                w="fit-content"
+                loading={refreshingOwner}
+                onClick={() => void verifyOwner(reloadContext ?? { mode: 'lost' })}
+              >
+                Učitaj ponovno
+              </Button>
+            )}
+            {generalError && !replaceModalOpen && (
+              <Alert color="red" role="alert">
+                {generalError}
+              </Alert>
+            )}
+          </>
         )}
 
         {(searchOpen || company.owner === null) && (
@@ -375,13 +484,13 @@ function OwnerSection({
                     setCandidateNotFound(false)
                   }}
                 />
-                <Group gap="xs" mt={{ base: 0, sm: 25 }} wrap="nowrap">
+                <Group gap="xs" mt={{ base: 0, sm: 25 }} wrap="wrap">
                   <Button
                     type="submit"
                     variant="light"
                     leftSection={<IconSearch size={16} aria-hidden />}
                     loading={searching}
-                    disabled={assignMutation.isPending}
+                    disabled={assignMutation.isPending || refreshingOwner}
                   >
                     Traži
                   </Button>
@@ -390,7 +499,7 @@ function OwnerSection({
                       type="button"
                       variant="subtle"
                       color="gray"
-                      disabled={searching || assignMutation.isPending}
+                      disabled={searching || assignMutation.isPending || refreshingOwner}
                       onClick={() => {
                         setSearchOpen(false)
                         setSearchEmail('')
@@ -400,12 +509,22 @@ function OwnerSection({
                         setCandidateNotFound(false)
                       }}
                     >
-                      Odustani
+                      Odustani od zamjene
                     </Button>
                   )}
                 </Group>
               </Flex>
 
+              {reloadRequired && !assignMutation.isPending && (
+                <Button
+                  type="button"
+                  w="fit-content"
+                  loading={refreshingOwner}
+                  onClick={() => void verifyOwner(reloadContext ?? { mode: 'lost' })}
+                >
+                  Učitaj ponovno
+                </Button>
+              )}
               {generalError && !replaceModalOpen && (
                 <Alert color="red" role="alert">
                   {generalError}
@@ -438,10 +557,11 @@ function OwnerSection({
                             setGeneralError(null)
                             if (isReplacing) {
                               setReplaceReturnFocus(true)
+                              setOwnerAtConfirmation(company.owner)
                               setPendingReplaceEmail(candidate.email)
                               setReplaceModalOpen(true)
                             } else {
-                              assignMutation.mutate({ email: candidate.email, replace: false })
+                              assignMutation.mutate({ email: candidate.email })
                             }
                           }}
                         >
@@ -461,9 +581,11 @@ function OwnerSection({
                     )}
                     {candidateEligible && (
                       <Text size="sm" c="dimmed">
-                        {isReplacing
-                          ? 'Novi vlasnik zamjenjuje dosadašnjeg, koji gubi pristup panelu tvrtke. Promjena traži potvrdu.'
-                          : 'Korisnik dobiva ulogu Vlasnik i pristup panelu ove tvrtke.'}
+                        {!company.is_active
+                          ? 'Uloga vrijedi odmah, ali pristup panelu moguć je tek nakon aktivacije tvrtke.'
+                          : isReplacing
+                            ? 'Novi vlasnik zamjenjuje dosadašnjeg, koji gubi pristup panelu tvrtke. Promjena traži potvrdu.'
+                            : 'Korisnik dobiva ulogu Vlasnik i pristup panelu ove tvrtke.'}
                       </Text>
                     )}
                   </Stack>
@@ -488,13 +610,16 @@ function OwnerSection({
         returnFocus={false}
       >
         <Stack gap="md">
-          {company.owner && (
+          <Text fw={700} className={styles.wrap}>
+            {company.name}
+          </Text>
+          {ownerAtConfirmation && (
             <div className={styles.wrap}>
               <Text size="sm" c="dimmed">
                 Dosadašnji vlasnik:
               </Text>
               <Text fw={600}>
-                {userFullName(company.owner)} ({company.owner.email})
+                {userFullName(ownerAtConfirmation)} ({ownerAtConfirmation.email})
               </Text>
             </div>
           )}
@@ -529,11 +654,14 @@ function OwnerSection({
             <Button
               type="button"
               loading={modalBusy}
-              disabled={!pendingReplaceEmail}
+              disabled={!pendingReplaceEmail || !ownerAtConfirmation}
               onClick={() => {
-                if (!pendingReplaceEmail || modalBusy) return
+                if (!pendingReplaceEmail || !ownerAtConfirmation || modalBusy) return
                 setGeneralError(null)
-                assignMutation.mutate({ email: pendingReplaceEmail, replace: true })
+                assignMutation.mutate({
+                  email: pendingReplaceEmail,
+                  ownerId: ownerAtConfirmation.id,
+                })
               }}
             >
               Promijeni vlasnika
@@ -553,6 +681,11 @@ function StatusSection({
   onNotice: (message: string) => void
 }) {
   const queryClient = useQueryClient()
+  const [pendingCount, setPendingCount] = useState(0)
+  const [refreshingStatus, setRefreshingStatus] = useState(false)
+  const [statusReloadReason, setStatusReloadReason] = useState<
+    'deactivate' | 'activate' | 'pending' | null
+  >(null)
   const [deactivateOpen, setDeactivateOpen] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [deactivateReturnFocus, setDeactivateReturnFocus] = useState(true)
@@ -562,33 +695,85 @@ function StatusSection({
     shouldReturnFocus: deactivateReturnFocus,
   })
 
-  function syncCompanyState(updated: PlatformCompany) {
+  function syncCompanyState(updated: PlatformCompany, resetPending = false) {
     queryClient.setQueryData<PlatformCompanyDetail>(platformKeys.company(company.id), (prev) =>
       prev
-        ? { ...prev, ...updated, future_confirmed_count: prev.future_confirmed_count }
-        : { ...updated, future_confirmed_count: company.future_confirmed_count },
+        ? {
+            ...prev,
+            ...updated,
+            future_confirmed_count: prev.future_confirmed_count,
+            ...(resetPending ? { pending_requests_count: 0 } : {}),
+          }
+        : { ...company, ...updated, ...(resetPending ? { pending_requests_count: 0 } : {}) },
     )
     void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
     void queryClient.invalidateQueries({ queryKey: platformKeys.company(company.id) })
     void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
   }
 
+  async function verifyStatus(reason: 'deactivate' | 'activate' | 'pending') {
+    if (refreshingStatus) return
+    setStatusReloadReason(reason)
+    setRefreshingStatus(true)
+    try {
+      const key = platformKeys.company(company.id)
+      await queryClient.cancelQueries({ queryKey: key })
+      await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getPlatformCompany(company.id, signal),
+        networkMode: 'always',
+        retry: false,
+      })
+      void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
+      setStatusReloadReason(null)
+      if (reason === 'deactivate') {
+        setStatusError('Ishod deaktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+      } else if (reason === 'activate') {
+        setStatusError('Ishod aktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+      }
+    } catch {
+      setStatusReloadReason(reason)
+      setStatusError(
+        reason === 'pending'
+          ? 'Broj zahtjeva nije moguće provjeriti. Provjerite status prije ponavljanja radnje.'
+          : 'Status tvrtke nije moguće provjeriti. Provjerite status prije ponavljanja radnje.',
+      )
+    } finally {
+      setRefreshingStatus(false)
+    }
+  }
+
   const deactivateMutation = useMutation({
     networkMode: 'always',
     retry: false,
-    mutationFn: () => deactivateCompany(company.id),
+    mutationFn: () => deactivateCompany(company.id, pendingCount),
     onSuccess: (result) => {
       setDeactivateReturnFocus(false)
       setDeactivateOpen(false)
       setStatusError(null)
-      syncCompanyState(result)
+      setStatusReloadReason(null)
+      syncCompanyState(result, true)
       const extra =
         result.rejected_requests_count > 0
           ? ` Odbijeno zahtjeva na čekanju: ${result.rejected_requests_count}.`
           : ''
       onNotice(`Tvrtka je deaktivirana.${extra}`)
     },
-    onError: (error) => {
+    onError: async (error) => {
+      if (error instanceof ApiError && error.code === 'pending_changed') {
+        setDeactivateOpen(false)
+        setStatusError(error.message)
+        await verifyStatus('pending')
+        return
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setDeactivateReturnFocus(false)
+        setDeactivateOpen(false)
+        setStatusError('Ishod deaktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+        await verifyStatus('deactivate')
+        return
+      }
       setStatusError(
         error instanceof ApiError && error.status === 403
           ? 'Nemate dopuštenje za deaktivaciju tvrtke.'
@@ -603,10 +788,16 @@ function StatusSection({
     mutationFn: () => activateCompany(company.id),
     onSuccess: (result) => {
       setStatusError(null)
+      setStatusReloadReason(null)
       syncCompanyState(result)
       onNotice('Tvrtka je aktivirana.')
     },
-    onError: (error) => {
+    onError: async (error) => {
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setStatusError('Ishod aktivacije nije potvrđen. Provjerite osvježeni status tvrtke.')
+        await verifyStatus('activate')
+        return
+      }
       setStatusError(
         error instanceof ApiError && error.status === 403
           ? 'Nemate dopuštenje za aktivaciju tvrtke.'
@@ -615,7 +806,11 @@ function StatusSection({
     },
   })
 
-  const busy = deactivateMutation.isPending || activateMutation.isPending
+  const busy =
+    deactivateMutation.isPending ||
+    activateMutation.isPending ||
+    refreshingStatus ||
+    statusReloadReason !== null
 
   return (
     <Card>
@@ -628,8 +823,8 @@ function StatusSection({
             <StatusBadge active={company.is_active} />
             <Text size="sm" c="dimmed">
               {company.is_active
-                ? 'Deaktivirana tvrtka i njezina plovila ne prikazuju se u javnoj pretrazi.'
-                : 'Tvrtka se u popisu prikazuje sa statusom Neaktivna. Aktivacija je vraća u javnu pretragu i ne traži potvrdu.'}
+                ? 'Ako deaktivirate tvrtku, ona i njezina plovila nestaju iz javne pretrage.'
+                : 'Tvrtka se u popisu prikazuje sa statusom Neaktivna. Aktivacija je vraća u javnu pretragu. Odbijeni zahtjevi neće se vratiti.'}
             </Text>
           </Stack>
           {company.is_active ? (
@@ -642,6 +837,7 @@ function StatusSection({
               onClick={() => {
                 setDeactivateReturnFocus(true)
                 setStatusError(null)
+                setPendingCount(company.pending_requests_count)
                 setDeactivateOpen(true)
               }}
             >
@@ -666,6 +862,19 @@ function StatusSection({
             {statusError}
           </Alert>
         )}
+        {statusReloadReason !== null &&
+          !deactivateOpen &&
+          !deactivateMutation.isPending &&
+          !activateMutation.isPending && (
+            <Button
+              type="button"
+              w="fit-content"
+              loading={refreshingStatus}
+              onClick={() => void verifyStatus(statusReloadReason)}
+            >
+              Provjeri status
+            </Button>
+          )}
       </Stack>
 
       <Modal
@@ -675,7 +884,7 @@ function StatusSection({
           setDeactivateReturnFocus(true)
           setDeactivateOpen(false)
         }}
-        title={`Deaktivirati tvrtku ${company.name}?`}
+        title="Deaktivirati tvrtku?"
         classNames={{ title: styles.dialogTitle }}
         closeButtonProps={{
           'aria-label': 'Zatvori dijalog',
@@ -686,11 +895,16 @@ function StatusSection({
         returnFocus={false}
       >
         <Stack gap="md">
+          <Text fw={700} className={styles.wrap}>
+            {company.name}
+          </Text>
+          <Text fw={600}>Zahtjevi na čekanju: {pendingCount}</Text>
+          <Text>Svi zahtjevi na čekanju bit će odbijeni. Ponovna aktivacija neće ih vratiti.</Text>
           <Text fw={600}>Buduće potvrđene rezervacije: {company.future_confirmed_count}</Text>
           <Stack gap="xs">
             <Text>Tvrtka i njezina plovila nestaju iz javne pretrage.</Text>
             {company.future_confirmed_count > 0 && (
-              <Text>Potvrđene rezervacije ostaju važeće, a zahtjevi na čekanju se odbijaju.</Text>
+              <Text>Potvrđene rezervacije ostaju važeće.</Text>
             )}
             <Text>Postojeće rezervacije i povijest ostaju sačuvani.</Text>
           </Stack>
@@ -750,8 +964,16 @@ function CompanyFormContent({
   const handledErrorSeqRef = useRef(0)
   const handledNoticeSeqRef = useRef(0)
 
-  const [draft, setDraft] = useState<Partial<CompanyInput>>({})
+  const { draft, original, reset, change, dirty, conflict, handleConflict } =
+    useCompanyDraft<CompanyField>(company)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [duplicateOib, setDuplicateOib] = useState('')
+  const duplicate = useQuery({
+    queryKey: platformKeys.companies({ search: duplicateOib }),
+    queryFn: ({ signal }) => getPlatformCompanies({ search: duplicateOib }, signal),
+    enabled: !!duplicateOib,
+  })
+  const existing = duplicate.data?.results.find((row) => row.oib === duplicateOib)
   const [formError, setFormError] = useState<string | null>(null)
   const [formErrorIsOffline, setFormErrorIsOffline] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(
@@ -796,7 +1018,7 @@ function CompanyFormContent({
   })
 
   const updateMutation = useMutation({
-    mutationFn: (patch: CompanyUpdate) => updateCompany(company!.id, patch),
+    mutationFn: (patch: CompanyUpdate) => updateCompany(company!.id, patch, original),
     networkMode: 'always',
     retry: false,
     onSuccess: (updated) => {
@@ -805,8 +1027,8 @@ function CompanyFormContent({
       void queryClient.invalidateQueries({ queryKey: platformKeys.companyLists() })
       void queryClient.invalidateQueries({ queryKey: platformKeys.company(updated.id) })
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all })
-      setDraft({})
-      showNotice('success', 'Promjene su spremljene.')
+      reset()
+      showNotice('success', 'Podaci tvrtke su spremljeni. Vlasnik i status mijenjaju se zasebno.')
     },
     onError: (error) => {
       if (isUncertainOutcome(error) && company) {
@@ -818,8 +1040,13 @@ function CompanyFormContent({
   })
 
   function handleSaveError(error: unknown) {
+    if (handleConflict(error) && company) {
+      void queryClient.invalidateQueries({ queryKey: platformKeys.company(company.id) })
+      return
+    }
     if (error instanceof ApiError && error.status === 400) {
       const mapped = mapServerErrors(error)
+      if (mapped.fieldErrors.oib && isValidOibChecksum(values.oib)) setDuplicateOib(values.oib)
       setFieldErrors(mapped.fieldErrors)
       setFormError(mapped.generalError)
     } else if (error instanceof ApiError && error.status === 403) {
@@ -867,7 +1094,8 @@ function CompanyFormContent({
   }, [isPending, notice, noticeSeq])
 
   function handleChange(field: CompanyField, value: string) {
-    setDraft((prev) => ({ ...prev, [field]: value }))
+    if (field === 'oib') setDuplicateOib('')
+    change(field, value)
     setNotice(null)
     if (fieldErrors[field]) {
       setFieldErrors((prev) => {
@@ -880,7 +1108,7 @@ function CompanyFormContent({
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isPending) return
+    if (isPending || conflict) return
 
     const trimmed: CompanyInput = {
       name: values.name.trim(),
@@ -904,12 +1132,12 @@ function CompanyFormContent({
     if (isEdit) {
       const patch: CompanyUpdate = {}
       for (const field of COMPANY_FIELDS) {
-        if (trimmed[field] !== company[field]) {
+        if (trimmed[field] !== original[field] && draft[field] !== undefined) {
           patch[field] = trimmed[field]
         }
       }
       if (Object.keys(patch).length === 0) {
-        setDraft({})
+        reset()
         showNotice('info', 'Nema izmjena za spremanje.')
         return
       }
@@ -948,124 +1176,165 @@ function CompanyFormContent({
           className={notice.kind === 'success' ? styles.success : undefined}
         >
           {notice.message}
+          {isEdit && !company.owner && (
+            <Button
+              ml="xs"
+              variant="light"
+              onClick={() =>
+                document.querySelector<HTMLInputElement>('input[name="owner_email"]')?.focus()
+              }
+            >
+              Dodijeli vlasnika
+            </Button>
+          )}
         </Alert>
       )}
+      {conflict}
       {formError && (
         <Alert ref={formErrorRef} tabIndex={-1} color="red" role="alert">
           {formError}
         </Alert>
       )}
 
-      <Box
-        component="form"
-        className={styles.form}
-        ref={formRef}
-        onSubmit={handleSubmit}
-        noValidate
-      >
-        <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
-          <Stack gap="md">
-            <Card>
-              <Stack gap="md">
-                <Title order={2} size="h3">
-                  Podaci tvrtke
-                </Title>
-                <SimpleGrid cols={{ base: 1, sm: 2 }}>
+      <SimpleGrid cols={{ base: 1, xl: isEdit ? 2 : 1 }} style={{ alignItems: 'start' }}>
+        <Box
+          component="form"
+          className={styles.form}
+          ref={formRef}
+          onSubmit={handleSubmit}
+          noValidate
+        >
+          <Fieldset variant="unstyled" disabled={isPending} aria-busy={isPending}>
+            <Stack gap="md">
+              <Card>
+                <Stack gap="md">
+                  <Title order={2} size="h3">
+                    Podaci tvrtke
+                  </Title>
+                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                    <TextInput
+                      name="name"
+                      label="Naziv"
+                      required
+                      value={values.name}
+                      onChange={(event) => handleChange('name', event.currentTarget.value)}
+                      inputWrapperOrder={['label', 'input', 'description', 'error']}
+                      description={'Preostalo znakova: ' + Math.max(0, 255 - values.name.length)}
+                      error={
+                        values.name.length > 255 ? 'Unesite najviše 255 znakova.' : fieldErrors.name
+                      }
+                    />
+                    <TextInput
+                      name="oib"
+                      label="OIB"
+                      required
+                      inputMode="numeric"
+                      description="OIB ima 11 znamenki i jedinstven je u sustavu."
+                      inputWrapperOrder={['label', 'input', 'description', 'error']}
+                      value={values.oib}
+                      onChange={(event) =>
+                        handleChange(
+                          'oib',
+                          event.currentTarget.value.replace(/\s/g, '').slice(0, 11),
+                        )
+                      }
+                      error={
+                        existing ? (
+                          <>
+                            {fieldErrors.oib}{' '}
+                            <Link to={'/administracija/tvrtke/' + existing.id}>
+                              Otvori tvrtku {existing.name}
+                            </Link>
+                          </>
+                        ) : (
+                          fieldErrors.oib
+                        )
+                      }
+                    />
+                  </SimpleGrid>
                   <TextInput
-                    name="name"
-                    label="Naziv"
+                    name="address"
+                    label="Adresa"
                     required
-                    value={values.name}
-                    onChange={(event) => handleChange('name', event.currentTarget.value)}
-                    error={fieldErrors.name}
+                    autoComplete="street-address"
+                    value={values.address}
+                    onChange={(event) => handleChange('address', event.currentTarget.value)}
+                    error={fieldErrors.address}
                   />
-                  <TextInput
-                    name="oib"
-                    label="OIB"
-                    required
-                    inputMode="numeric"
-                    maxLength={11}
-                    description="OIB ima 11 znamenki i jedinstven je u sustavu."
-                    inputWrapperOrder={['label', 'input', 'description', 'error']}
-                    value={values.oib}
-                    onChange={(event) => handleChange('oib', event.currentTarget.value)}
-                    error={fieldErrors.oib}
-                  />
-                </SimpleGrid>
-                <TextInput
-                  name="address"
-                  label="Adresa"
-                  required
-                  autoComplete="street-address"
-                  value={values.address}
-                  onChange={(event) => handleChange('address', event.currentTarget.value)}
-                  error={fieldErrors.address}
-                />
-                <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                  <TextInput
-                    name="email"
-                    type="email"
-                    inputMode="email"
-                    label="E-pošta"
-                    required
-                    autoComplete="email"
-                    value={values.email}
-                    onChange={(event) => handleChange('email', event.currentTarget.value)}
-                    error={fieldErrors.email}
-                  />
-                  <TextInput
-                    name="phone"
-                    type="tel"
-                    inputMode="tel"
-                    label="Telefon"
-                    required
-                    autoComplete="tel"
-                    value={values.phone}
-                    onChange={(event) => handleChange('phone', event.currentTarget.value)}
-                    error={fieldErrors.phone}
-                  />
-                </SimpleGrid>
-              </Stack>
-            </Card>
-            <Flex direction={{ base: 'column-reverse', sm: 'row' }} justify="flex-end" gap="sm">
-              <Button
-                component={Link}
-                to="/administracija/tvrtke"
-                variant="default"
-                disabled={isPending}
-              >
-                Odustani
-              </Button>
-              <Button
-                type="submit"
-                leftSection={isPending && <Loader size="xs" color="currentColor" />}
-                aria-busy={isPending}
-              >
-                {isPending ? 'Spremanje…' : isEdit ? 'Spremi promjene' : 'Spremi tvrtku'}
-              </Button>
-            </Flex>
-          </Stack>
-        </Fieldset>
-      </Box>
+                  <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                    <TextInput
+                      name="email"
+                      type="email"
+                      inputMode="email"
+                      label="E-pošta"
+                      required
+                      autoComplete="email"
+                      value={values.email}
+                      onChange={(event) => handleChange('email', event.currentTarget.value)}
+                      error={fieldErrors.email}
+                    />
+                    <TextInput
+                      name="phone"
+                      type="tel"
+                      inputMode="tel"
+                      label="Telefon"
+                      required
+                      autoComplete="tel"
+                      value={values.phone}
+                      onChange={(event) => handleChange('phone', event.currentTarget.value)}
+                      error={fieldErrors.phone}
+                    />
+                  </SimpleGrid>
+                </Stack>
+              </Card>
+              <Flex direction={{ base: 'column-reverse', sm: 'row' }} justify="flex-end" gap="sm">
+                {isEdit ? (
+                  <Button
+                    variant="default"
+                    type="button"
+                    disabled={!dirty && !conflict}
+                    onClick={() => {
+                      reset()
+                      setFieldErrors({})
+                      setFormError(null)
+                      setDuplicateOib('')
+                      setNotice(null)
+                    }}
+                  >
+                    Odustani od izmjena
+                  </Button>
+                ) : (
+                  <Button
+                    component={Link}
+                    to="/administracija/tvrtke"
+                    variant="default"
+                    disabled={isPending}
+                  >
+                    Odustani
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  disabled={Boolean(conflict) || (isEdit && !dirty)}
+                  leftSection={isPending && <Loader size="xs" color="currentColor" />}
+                  aria-busy={isPending}
+                >
+                  {isPending ? 'Spremanje…' : isEdit ? 'Spremi podatke tvrtke' : 'Spremi tvrtku'}
+                </Button>
+              </Flex>
+            </Stack>
+          </Fieldset>
+        </Box>
 
-      {isEdit ? (
-        <>
-          <OwnerSection company={company} onNotice={(msg) => showNotice('success', msg)} />
-          <StatusSection company={company} onNotice={(msg) => showNotice('success', msg)} />
-        </>
-      ) : (
-        <Card>
-          <Stack gap="xs">
-            <Title order={2} size="h3">
-              Vlasnik
-            </Title>
-            <Text c="dimmed">
-              Vlasnik nije dodijeljen. Vlasnika možete dodijeliti nakon spremanja tvrtke. Tvrtka
-              može imati najviše jednog aktivnog vlasnika.
-            </Text>
+        {isEdit ? (
+          <Stack>
+            <OwnerSection company={company} onNotice={(msg) => showNotice('success', msg)} />
+            <StatusSection company={company} onNotice={(msg) => showNotice('success', msg)} />
           </Stack>
-        </Card>
-      )}
+        ) : (
+          <Text c="dimmed">Vlasnika možete dodijeliti nakon spremanja tvrtke.</Text>
+        )}
+      </SimpleGrid>
     </Stack>
   )
 }
@@ -1095,7 +1364,15 @@ function CompanyFormPage() {
   useDocumentTitle(`${pageTitle} – ChartIt`)
 
   const backLink = (
-    <Anchor component={Link} to="/administracija/tvrtke" size="sm" w="fit-content">
+    <Anchor
+      component={Link}
+      to="/administracija/tvrtke"
+      size="sm"
+      w="fit-content"
+      py="sm"
+      px="xs"
+      mih={44}
+    >
       <Group gap={4} wrap="nowrap">
         <IconArrowLeft size={16} aria-hidden />
         <span>Natrag na tvrtke</span>
@@ -1178,7 +1455,7 @@ function CompanyFormPage() {
   ) : null
 
   return (
-    <Stack gap="md" maw={840}>
+    <Stack gap="md">
       {backLink}
       <Title order={1} className={styles.wrap}>
         {companyQuery.data.name}

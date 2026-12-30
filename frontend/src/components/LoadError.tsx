@@ -4,7 +4,7 @@ export function LoadError({
   title,
   retry,
   pending,
-  message = 'Podatke nije moguće učitati. Pokušajte ponovno kasnije.',
+  message = 'Podatke nije moguće učitati.',
 }: {
   title?: string
   retry: () => void

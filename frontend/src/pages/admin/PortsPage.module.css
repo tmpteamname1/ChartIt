@@ -5,7 +5,7 @@
   align-items: start;
 }
 
-@media (min-width: 62em) {
+@media (min-width: 75em) {
   .layout {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   }

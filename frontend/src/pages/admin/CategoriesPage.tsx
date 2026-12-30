@@ -33,11 +33,7 @@ import styles from './CategoriesPage.module.css'
 
 const MAX_NAME_LENGTH = 100
 
-type Dialog = { kind: 'edit' | 'delete'; category: PlatformCategory }
-
-function vesselCountLabel(count: number): string {
-  return `${count} ${count % 10 === 1 && count % 100 !== 11 ? 'plovilo' : 'plovila'}`
-}
+type Dialog = { kind: 'add' } | { kind: 'edit' | 'delete'; category: PlatformCategory }
 
 function validateCategoryName(value: string): string | null {
   if (!value) return 'Unesite naziv kategorije.'
@@ -65,13 +61,11 @@ function CategoriesContent({
   const queryClient = useQueryClient()
   const online = useOnline()
 
-  const [newName, setNewName] = useState('')
-  const [addClientError, setAddClientError] = useState<string | null>(null)
-  const [addErrorSeq, setAddErrorSeq] = useState(0)
-  const handledAddErrorSeq = useRef(0)
-  const addInputRef = useRef<HTMLInputElement>(null)
-
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const dialogRef = useRef<Dialog | null>(null)
+  useEffect(() => {
+    dialogRef.current = dialog
+  }, [dialog])
   const [editName, setEditName] = useState('')
   const [editClientError, setEditClientError] = useState<string | null>(null)
   const [editErrorSeq, setEditErrorSeq] = useState(0)
@@ -81,6 +75,8 @@ function CategoriesContent({
   const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null)
   const handledNoticeSeq = useRef(0)
   const noticeRef = useRef<HTMLDivElement>(null)
+  const [checkNotFound, setCheckNotFound] = useState<string | null>(null)
+  const checkNotFoundRef = useRef<HTMLDivElement>(null)
 
   useFocusReturn({ opened: dialog !== null, shouldReturnFocus: !notice })
 
@@ -92,11 +88,10 @@ function CategoriesContent({
   }, [notice])
 
   useEffect(() => {
-    if (addErrorSeq > 0 && addErrorSeq !== handledAddErrorSeq.current) {
-      handledAddErrorSeq.current = addErrorSeq
-      addInputRef.current?.focus()
+    if (checkNotFound) {
+      checkNotFoundRef.current?.focus({ preventScroll: true })
     }
-  }, [addErrorSeq])
+  }, [checkNotFound])
 
   useEffect(() => {
     if (editErrorSeq > 0 && editErrorSeq !== handledEditErrorSeq.current) {
@@ -109,38 +104,64 @@ function CategoriesContent({
     setNotice((prev) => ({ text, seq: (prev?.seq ?? 0) + 1 }))
   }
 
-  const createMutation = useMutation({
-    networkMode: 'always',
-    mutationFn: (name: string) => createCategory({ name }),
-    onSuccess: async (created) => {
-      setNewName('')
-      setAddClientError(null)
-      showNotice(`Kategorija „${created.name}” je dodana.`)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: platformKeys.categories() }),
-        queryClient.invalidateQueries({ queryKey: catalogKeys.categories() }),
-      ])
-    },
-    onError: (error) => {
-      if (error instanceof ApiError && error.errors?.name?.[0]) {
-        setAddErrorSeq((seq) => seq + 1)
+  const [uncertain, setUncertain] = useState('')
+  const [checking, setChecking] = useState(false)
+  async function checkSaved(name: string) {
+    if (checking) return
+    setChecking(true)
+    const key = platformKeys.categories()
+    await queryClient.cancelQueries({ queryKey: key })
+    try {
+      const rows = await queryClient.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => getPlatformCategories(signal),
+        retry: false,
+        networkMode: 'always',
+      })
+      const found = rows.find((row) => row.name.toLowerCase() === name.toLowerCase())
+      if (found) {
+        if (dialogRef.current?.kind === 'add') setDialog(null)
+        setCheckNotFound(null)
+        showNotice('Kategorija „' + found.name + '” nalazi se na popisu.')
+        void queryClient.invalidateQueries({ queryKey: catalogKeys.categories() })
+      } else if (dialogRef.current?.kind === 'add') {
+        setEditClientError(
+          'Kategorija nije pronađena na osvježenom popisu. Možete pokušati ponovno.',
+        )
+        setEditErrorSeq((seq) => seq + 1)
+      } else {
+        setCheckNotFound(name)
       }
-    },
-  })
+      setUncertain('')
+    } catch {
+      setUncertain(name)
+    } finally {
+      setChecking(false)
+    }
+  }
 
   const updateMutation = useMutation({
     networkMode: 'always',
-    mutationFn: ({ id, name }: { id: number; name: string }) => updateCategory(id, { name }),
-    onSuccess: async (updated) => {
+    mutationFn: ({ id, name }: { id?: number; name: string }) =>
+      id === undefined ? createCategory({ name }) : updateCategory(id, { name }),
+    onSuccess: async (updated, input) => {
       setDialog(null)
       setEditClientError(null)
-      showNotice(`Kategorija je ažurirana („${updated.name}”).`)
+      showNotice(
+        input.id === undefined
+          ? 'Kategorija je dodana („' + updated.name + '”).'
+          : `Kategorija je ažurirana („${updated.name}”).`,
+      )
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: platformKeys.categories() }),
         queryClient.invalidateQueries({ queryKey: catalogKeys.all }),
       ])
     },
-    onError: (error) => {
+    onError: async (error, input) => {
+      if (input.id === undefined && (!(error instanceof ApiError) || error.status >= 500)) {
+        await checkSaved(input.name)
+        return
+      }
       if (error instanceof ApiError && error.errors?.name?.[0]) {
         setEditErrorSeq((seq) => seq + 1)
       }
@@ -165,20 +186,7 @@ function CategoriesContent({
     },
   })
 
-  const dialogBusy = updateMutation.isPending || deleteMutation.isPending
-
-  const addServerFieldError =
-    createMutation.error instanceof ApiError
-      ? (createMutation.error.errors?.name?.[0] ?? null)
-      : null
-  const addGeneralError =
-    createMutation.error && !addServerFieldError
-      ? mutationErrorMessage(
-          createMutation.error,
-          online,
-          'Kategoriju nije moguće dodati. Pokušajte ponovno.',
-        )
-      : null
+  const dialogBusy = updateMutation.isPending || deleteMutation.isPending || checking
 
   const editServerFieldError =
     updateMutation.error instanceof ApiError
@@ -208,32 +216,25 @@ function CategoriesContent({
     setEditClientError(null)
     if (next !== null) {
       setNotice(null)
+      setCheckNotFound(null)
     }
+    if (next?.kind === 'add') setEditName(uncertain)
     if (next?.kind === 'edit') {
       setEditName(next.category.name)
     }
     setDialog(next)
   }
 
-  function handleAddSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (createMutation.isPending) return
-    setNotice(null)
-    createMutation.reset()
-    const trimmed = newName.trim()
-    const validationError = validateCategoryName(trimmed)
-    if (validationError) {
-      setAddClientError(validationError)
-      setAddErrorSeq((seq) => seq + 1)
-      return
-    }
-    setAddClientError(null)
-    createMutation.mutate(trimmed)
-  }
-
   function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!dialog || dialog.kind !== 'edit' || updateMutation.isPending) return
+    if (
+      !dialog ||
+      dialog.kind === 'delete' ||
+      updateMutation.isPending ||
+      checking ||
+      (dialog.kind === 'add' && uncertain)
+    )
+      return
     updateMutation.reset()
     const trimmed = editName.trim()
     const validationError = validateCategoryName(trimmed)
@@ -243,6 +244,10 @@ function CategoriesContent({
       return
     }
     setEditClientError(null)
+    if (dialog.kind === 'add') {
+      updateMutation.mutate({ name: trimmed })
+      return
+    }
     if (trimmed === dialog.category.name) {
       openDialog(null)
       return
@@ -279,50 +284,48 @@ function CategoriesContent({
         </Alert>
       )}
 
-      <Card>
-        <Stack gap="md">
-          <Title order={2} size="h4">
-            Nova kategorija
-          </Title>
-          <form onSubmit={handleAddSubmit} noValidate className={styles.form}>
-            <Fieldset variant="unstyled" disabled={createMutation.isPending}>
-              <Stack gap="sm">
-                <div className={styles.addRow}>
-                  <TextInput
-                    ref={addInputRef}
-                    name="name"
-                    label="Naziv kategorije"
-                    placeholder="npr. Katamaran"
-                    required
-                    maxLength={MAX_NAME_LENGTH}
-                    value={newName}
-                    onChange={(event) => {
-                      setNewName(event.currentTarget.value)
-                      if (addClientError) setAddClientError(null)
-                      if (addServerFieldError) createMutation.reset()
-                    }}
-                    error={addClientError ?? addServerFieldError}
-                    className={styles.addInput}
-                  />
-                  <Button type="submit" mih={44} loading={createMutation.isPending}>
-                    {createMutation.isPending ? 'Dodavanje…' : 'Dodaj kategoriju'}
-                  </Button>
-                </div>
-                {addGeneralError && (
-                  <Alert color="red" role="alert">
-                    {addGeneralError}
-                  </Alert>
-                )}
-              </Stack>
-            </Fieldset>
-          </form>
-        </Stack>
-      </Card>
+      <Button
+        w="fit-content"
+        mih={44}
+        disabled={checking}
+        onClick={() => openDialog({ kind: 'add' })}
+      >
+        Nova kategorija
+      </Button>
+      {checkNotFound && !dialog && (
+        <Alert
+          ref={checkNotFoundRef}
+          tabIndex={-1}
+          color="orange"
+          role="alert"
+          withCloseButton
+          closeButtonLabel="Zatvori obavijest"
+          onClose={() => setCheckNotFound(null)}
+        >
+          Kategorija „{checkNotFound}” nije pronađena na osvježenom popisu. Nije spremljena.
+        </Alert>
+      )}
+      {uncertain && !dialog && (
+        <Alert color="orange" role="alert">
+          <Stack gap="xs">
+            <Text>Ishod spremanja nije poznat.</Text>
+            <Button
+              type="button"
+              w="fit-content"
+              mih={44}
+              loading={checking}
+              onClick={() => void checkSaved(uncertain)}
+            >
+              Provjeri popis
+            </Button>
+          </Stack>
+        </Alert>
+      )}
 
       {categories.length === 0 ? (
         <Card>
           <Text c="gray.7">
-            Nema dodanih kategorija. Dodajte prvu kategoriju putem obrasca iznad.
+            Nema dodanih kategorija. Dodajte prvu kategoriju odabirom „Nova kategorija”.
           </Text>
         </Card>
       ) : (
@@ -339,7 +342,6 @@ function CategoriesContent({
               <Table.Tbody>
                 {categories.map((category) => {
                   const inUse = category.vessel_count > 0
-                  const hintId = `category-in-use-${category.id}`
                   return (
                     <Table.Tr key={category.id}>
                       <Table.Td className={styles.wrap}>
@@ -348,8 +350,8 @@ function CategoriesContent({
                       <Table.Td>
                         <Text>{category.vessel_count}</Text>
                         {inUse && (
-                          <Text id={hintId} size="xs" c="gray.7">
-                            Koristi se na plovilima
+                          <Text size="xs" c="gray.7">
+                            Kategorija u uporabi ne može se obrisati.
                           </Text>
                         )}
                       </Table.Td>
@@ -359,23 +361,24 @@ function CategoriesContent({
                             type="button"
                             variant="light"
                             mih={44}
+                            disabled={checking}
                             onClick={() => openDialog({ kind: 'edit', category })}
                           >
                             Uredi
                           </Button>
-                          <Button
-                            type="button"
-                            variant="light"
-                            color="red"
-                            mih={44}
-                            disabled={inUse}
-                            title={inUse ? 'Kategoriju koristi barem jedno plovilo.' : undefined}
-                            aria-describedby={inUse ? hintId : undefined}
-                            className={inUse ? undefined : styles.deleteButton}
-                            onClick={() => openDialog({ kind: 'delete', category })}
-                          >
-                            Obriši
-                          </Button>
+                          {!inUse && (
+                            <Button
+                              type="button"
+                              variant="light"
+                              color="red"
+                              mih={44}
+                              className={styles.deleteButton}
+                              disabled={checking}
+                              onClick={() => openDialog({ kind: 'delete', category })}
+                            >
+                              Obriši
+                            </Button>
+                          )}
                         </Group>
                       </Table.Td>
                     </Table.Tr>
@@ -388,7 +391,6 @@ function CategoriesContent({
           <Stack gap="sm" hiddenFrom="sm">
             {categories.map((category) => {
               const inUse = category.vessel_count > 0
-              const hintId = `category-in-use-mobile-${category.id}`
               return (
                 <Card key={category.id}>
                   <Stack gap="xs">
@@ -399,9 +401,8 @@ function CategoriesContent({
                       Plovila: {category.vessel_count}
                     </Text>
                     {inUse && (
-                      <Text id={hintId} size="xs" c="gray.7">
-                        Koristi se na plovilima ({vesselCountLabel(category.vessel_count)}) pa se ne
-                        može obrisati.
+                      <Text size="xs" c="gray.7">
+                        Kategorija u uporabi ne može se obrisati.
                       </Text>
                     )}
                     <Group gap="xs" grow>
@@ -409,23 +410,24 @@ function CategoriesContent({
                         type="button"
                         variant="light"
                         mih={44}
+                        disabled={checking}
                         onClick={() => openDialog({ kind: 'edit', category })}
                       >
                         Uredi
                       </Button>
-                      <Button
-                        type="button"
-                        variant="light"
-                        color="red"
-                        mih={44}
-                        disabled={inUse}
-                        title={inUse ? 'Kategoriju koristi barem jedno plovilo.' : undefined}
-                        aria-describedby={inUse ? hintId : undefined}
-                        className={inUse ? undefined : styles.deleteButton}
-                        onClick={() => openDialog({ kind: 'delete', category })}
-                      >
-                        Obriši
-                      </Button>
+                      {!inUse && (
+                        <Button
+                          type="button"
+                          variant="light"
+                          color="red"
+                          mih={44}
+                          className={styles.deleteButton}
+                          disabled={checking}
+                          onClick={() => openDialog({ kind: 'delete', category })}
+                        >
+                          Obriši
+                        </Button>
+                      )}
                     </Group>
                   </Stack>
                 </Card>
@@ -435,11 +437,11 @@ function CategoriesContent({
         </>
       )}
 
-      {dialog?.kind === 'edit' && (
+      {dialog && dialog.kind !== 'delete' && (
         <Modal
           opened
           onClose={() => openDialog(null)}
-          title="Izmjena kategorije"
+          title={dialog.kind === 'add' ? 'Nova kategorija' : 'Izmjena kategorije'}
           classNames={{ title: styles.dialogTitle }}
           closeOnClickOutside={!dialogBusy}
           closeOnEscape={!dialogBusy}
@@ -450,7 +452,31 @@ function CategoriesContent({
           <form onSubmit={handleEditSubmit} noValidate className={styles.form}>
             <Fieldset variant="unstyled" disabled={updateMutation.isPending}>
               <Stack gap="md">
+                {dialog.kind === 'edit' && (
+                  <Text>
+                    Promjena naziva vrijedi za sva povezana plovila. Broj plovila:{' '}
+                    {dialog.category.vessel_count}.
+                  </Text>
+                )}
+                {dialog.kind === 'add' && uncertain && (
+                  <Alert color="orange" role="alert">
+                    <Stack gap="xs">
+                      <Text>Ishod spremanja nije poznat.</Text>
+                      <Button
+                        type="button"
+                        w="fit-content"
+                        mih={44}
+                        loading={checking}
+                        onClick={() => void checkSaved(uncertain)}
+                      >
+                        Provjeri popis
+                      </Button>
+                    </Stack>
+                  </Alert>
+                )}
                 <TextInput
+                  placeholder={dialog.kind === 'add' ? 'Unesite naziv nove kategorije' : undefined}
+                  disabled={dialog.kind === 'add' && !!uncertain}
                   ref={editInputRef}
                   name="name"
                   label="Naziv"
@@ -465,7 +491,7 @@ function CategoriesContent({
                   }}
                   error={editClientError ?? editServerFieldError}
                 />
-                {editGeneralError && (
+                {editGeneralError && !uncertain && !editClientError && (
                   <Alert color="red" role="alert">
                     {editGeneralError}
                   </Alert>
@@ -474,8 +500,17 @@ function CategoriesContent({
                   <Button type="button" variant="default" mih={44} onClick={() => openDialog(null)}>
                     Odustani
                   </Button>
-                  <Button type="submit" mih={44} loading={updateMutation.isPending}>
-                    {updateMutation.isPending ? 'Spremanje…' : 'Spremi'}
+                  <Button
+                    type="submit"
+                    mih={44}
+                    disabled={dialog.kind === 'add' && !!uncertain}
+                    loading={updateMutation.isPending}
+                  >
+                    {updateMutation.isPending
+                      ? 'Spremanje…'
+                      : dialog.kind === 'add'
+                        ? 'Dodaj kategoriju'
+                        : 'Spremi'}
                   </Button>
                 </Group>
               </Stack>
