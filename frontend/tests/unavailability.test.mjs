@@ -79,11 +79,13 @@ test('the owner adds a period, sees it in the list and the form is cleared', asy
   const rows = page.getByRole('table').getByRole('rowgroup').last().getByRole('row')
   await rows.nth(1).waitFor()
   assert.deepEqual(await rows.allInnerTexts(), [
-    '14. lip 2027.\t16. lip 2027.\tPregled opreme',
-    '22. lip 2027.\t24. lip 2027.\tServis motora',
+    'Pregled opreme\t14. lip 2027.\t16. lip 2027.',
+    'Servis motora\t22. lip 2027.\t24. lip 2027.',
   ])
   assert.equal(await reason(page).inputValue(), '')
-  assert.equal(await page.getByText('Odaberite datum', { exact: true }).count(), 2)
+  await field(page, 'Početak').getByText('Početak servisa').waitFor()
+  await field(page, 'Kraj').getByText('Prvi slobodan dan').waitFor()
+  assert.equal(await page.getByRole('columnheader').last().innerText(), 'Ponovno dostupno od')
 })
 
 test('a reservation conflict is shown as in the sketch and keeps the input', async (t) => {
@@ -116,7 +118,7 @@ test('a reservation conflict is shown as in the sketch and keeps the input', asy
   // A later start drops the end that would now come before it.
   await pick(page, 'Početak', '2027-06-17')
   await alert.waitFor({ state: 'detached' })
-  await field(page, 'Kraj').getByText('Odaberite datum').waitFor()
+  await field(page, 'Kraj').getByText('Prvi slobodan dan').waitFor()
   await pick(page, 'Kraj', '2027-06-18')
   await save(page).click()
   await page.getByText('Razdoblje 17. lip 2027. – 18. lip 2027. je dodano.').waitFor()

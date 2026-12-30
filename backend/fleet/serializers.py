@@ -14,6 +14,7 @@ from rest_framework import serializers
 
 from companies.models import Company
 from companies.serializers import COMPANY_MISMATCH_ERROR, matches_company_id
+from config.api import DomainError
 from config.validators import IMAGE_VALIDATORS
 
 from .models import Category, Photo, Port, Service, Unavailability, Vessel
@@ -187,6 +188,12 @@ class VesselDetailSerializer(VesselListSerializer):
         ]
 
 
+class CompanyVesselSearchSerializer(serializers.Serializer):
+    search = serializers.CharField(
+        required=False, allow_blank=True, help_text='Dio naziva plovila u floti tvrtke.'
+    )
+
+
 class CompanyVesselSerializer(serializers.ModelSerializer):
     """Vessel in the company panel ("Flota" screen); includes inactive vessels."""
 
@@ -221,6 +228,9 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
 
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all())
     home_port = serializers.PrimaryKeyRelatedField(queryset=Port.objects.all())
+    name = serializers.CharField(
+        max_length=255, error_messages={'max_length': 'Unesite najviše 255 znakova.'}
+    )
     # Declared explicitly: the model's year validator is a callable (see above).
     year_built = serializers.IntegerField(min_value=1900)
     length_m = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal('0.01'))
@@ -249,7 +259,7 @@ class CompanyVesselCreateSerializer(serializers.ModelSerializer):
 
     def validate_year_built(self, value):
         if value > date.today().year:
-            raise serializers.ValidationError('Godina izgradnje ne može biti u budućnosti.')
+            raise serializers.ValidationError('Godina proizvodnje ne može biti u budućnosti.')
         return value
 
     def to_representation(self, instance):
@@ -279,8 +289,37 @@ class UnavailabilitySerializer(serializers.ModelSerializer):
 class CompanyVesselUpdateSerializer(CompanyVesselCreateSerializer):
     """Input for PATCH /api/company/vessels/<id>/ (UC-04): the create fields plus is_active."""
 
+    expected = serializers.DictField(write_only=True, required=False)
+
     class Meta(CompanyVesselCreateSerializer.Meta):
-        fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active']
+        fields = [*CompanyVesselCreateSerializer.Meta.fields, 'is_active', 'expected']
+
+    def validate(self, attrs):
+        # The view holds the vessel lock through validation and save. Compare only
+        # fields in this edit so that changes to other fields survive.
+        expected = attrs.pop('expected', {})
+        conflicts = {}
+        for key in attrs.keys() - {'is_active'}:
+            if key not in expected:
+                raise serializers.ValidationError(
+                    {'expected': 'Ponovno otvorite plovilo i provjerite podatke prije spremanja.'}
+                )
+            value = getattr(self.instance, key)
+            current = self.fields[key].to_representation(value) if value is not None else None
+            if expected[key] != current:
+                conflicts[key] = current
+        if conflicts:
+            raise DomainError(
+                'Netko je u međuvremenu izmijenio iste podatke plovila.',
+                'vessel_changed',
+                current=conflicts,
+                current_labels={
+                    key: getattr(self.instance, key).name
+                    for key in ('category', 'home_port')
+                    if key in conflicts
+                },
+            )
+        return attrs
 
 
 class BusyPeriodSerializer(serializers.Serializer):
@@ -299,9 +338,13 @@ class PublicServiceSerializer(serializers.ModelSerializer):
 
 
 class CompanyServiceSerializer(serializers.ModelSerializer):
+    reviewed_services = serializers.ListField(
+        child=serializers.DictField(), write_only=True, required=False
+    )
+
     class Meta:
         model = Service
-        fields = ['id', 'name', 'description', 'price', 'is_active']
+        fields = ['id', 'name', 'description', 'price', 'is_active', 'reviewed_services']
         extra_kwargs = {
             'price': {'min_value': Decimal('0.00')},
             'is_active': {'default': True},
@@ -336,7 +379,29 @@ class CompanyServiceSerializer(serializers.ModelSerializer):
 
         return attrs
 
+    @transaction.atomic
+    def create(self, validated_data):
+        # Serialize two simultaneous additions to the same catalogue. A second
+        # submit acknowledges only the exact alternatives displayed to the owner.
+        company = validated_data['company']
+        Company.objects.select_for_update(no_key=True).get(pk=company.pk)
+        reviewed = validated_data.pop('reviewed_services', [])
+        same_name = (
+            Service.objects.select_for_update()
+            .filter(company=company, name__iexact=validated_data['name'])
+            .order_by('pk')
+        )
+        matches = CompanyServiceSerializer(same_name, many=True).data
+        if matches and matches != reviewed:
+            raise DomainError(
+                'U cjeniku već postoji usluga istog naziva.',
+                'service_name_exists',
+                matches=matches,
+            )
+        return super().create(validated_data)
+
     def update(self, instance, validated_data):
+        validated_data.pop('reviewed_services', None)
         if not validated_data:
             return instance
         # A concurrent price edit must not undo a deactivation, or vice versa.

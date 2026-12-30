@@ -96,7 +96,7 @@ class CompanyStatisticsExportView(CompanyStatisticsView):
         filename = f'statistika-{report["from"]}-{report["to"]}.csv'
         response = HttpResponse(content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
-        write_statistics_csv(response, report)
+        write_statistics_csv(response, report, request.user.company)
         return response
 
 
@@ -374,8 +374,9 @@ class CompanyReservationViewSet(
     @extend_schema(
         summary='Evidentiraj preuzimanje plovila',
         description=(
-            'Vrijeme preuzimanja postavlja poslužitelj. Ponovljeno preuzimanje ili '
-            'rezervacija koja nije potvrđena vraća 409, bez promjene stanja.'
+            'Vrijeme preuzimanja postavlja poslužitelj. Preuzimanje je moguće od početka '
+            'potvrđenog najma po vremenu u Zagrebu. Prerani upis, pogrešan status i '
+            'preuzimanje plovila koje još nije vraćeno daju 409, bez promjene stanja.'
         ),
         request=None,
         responses={
@@ -396,7 +397,8 @@ class CompanyReservationViewSet(
         summary='Evidentiraj povrat plovila',
         description=(
             'Vrijeme povrata postavlja poslužitelj, a rezervacija postaje „završeni najam”. '
-            'Povrat bez preuzimanja ili ponovljeni povrat vraća 409, bez promjene stanja.'
+            'Povrat prije početka najma, bez preuzimanja, prije vremena preuzimanja ili '
+            'ponovljeni povrat vraća 409, bez promjene stanja.'
         ),
         request=None,
         responses={

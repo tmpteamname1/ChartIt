@@ -58,6 +58,9 @@ class ReservationRepository(Protocol):
     def pending_for_company(self, company_id) -> list[Reservation]:
         """Requests waiting on the company's vessels, locked until the end of the transaction."""
 
+    def has_open_pickup(self, vessel_id, *, excluding) -> bool:
+        """Whether the vessel is still out on another rental."""
+
     def has_conflict(self, vessel_id, period: RentalPeriod) -> bool:
         """Whether an active reservation or an unavailability period overlaps the period."""
 
@@ -261,7 +264,13 @@ class ReservationService:
     def record_pickup(self, employee, reservation_id):
         with transaction.atomic():
             reservation = self._load_for_staff(employee, reservation_id)
-            domain.record_pickup(reservation, self.now())
+            # Adjacent rentals lock different reservations. Serialize their pickups on
+            # the same vessel, then read the latest committed handoff on that vessel.
+            self.catalog.get_vessel_for_update(reservation.vessel_id)
+            already_out = self.repository.has_open_pickup(
+                reservation.vessel_id, excluding=reservation.pk
+            )
+            domain.record_pickup(reservation, self.now(), already_out=already_out)
             self.repository.save(reservation)
         return reservation
 
@@ -331,6 +340,15 @@ class DjangoReservationRepository:
             .select_related('vessel')
             .filter(vessel__company_id=company_id, status=Status.REQUESTED)
             .order_by('pk')
+        )
+
+    def has_open_pickup(self, vessel_id, *, excluding):
+        return (
+            Reservation.objects.filter(
+                vessel_id=vessel_id, picked_up_at__isnull=False, returned_at__isnull=True
+            )
+            .exclude(pk=excluding)
+            .exists()
         )
 
     def has_conflict(self, vessel_id, period):

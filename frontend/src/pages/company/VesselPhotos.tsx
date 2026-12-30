@@ -15,7 +15,15 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { IconArrowLeft, IconArrowRight, IconPhotoPlus, IconTrash } from '@tabler/icons-react'
+import { useMediaQuery } from '@mantine/hooks'
+import {
+  IconArrowUp,
+  IconArrowDown,
+  IconArrowLeft,
+  IconArrowRight,
+  IconPhotoPlus,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
@@ -96,7 +104,9 @@ export default function VesselPhotos(props: Props) {
     }
   }, [initialFailures, state, navigate, pathname, search, hash])
   const [status, setStatus] = useState('')
-  const busy = props.busy
+  const vertical = useMediaQuery('(width < 36em)', false, { getInitialValueInEffect: false })
+  const [needsRefresh, setNeedsRefresh] = useState(false)
+  const busy = props.busy || needsRefresh
   const [removeTarget, setRemoveTarget] = useState<File | number | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const picker = useRef<HTMLButtonElement>(null)
@@ -125,6 +135,18 @@ export default function VesselPhotos(props: Props) {
     }
   }, [messages])
 
+  async function checkGallery() {
+    if (!vessel) return
+    const queryKey = companyKeys.vessel(vessel.id)
+    void client.invalidateQueries({ queryKey: catalogKeys.all })
+    await client.invalidateQueries({ queryKey })
+    const state = client.getQueryState(queryKey)
+    const verified =
+      state?.status === 'success' && !state.isInvalidated && state.fetchStatus === 'idle'
+    setNeedsRefresh(!verified)
+    return verified
+  }
+
   async function run(action: () => Promise<void>) {
     if (busy) return
     props.onBusy(true)
@@ -133,8 +155,13 @@ export default function VesselPhotos(props: Props) {
     try {
       await action()
     } catch (error) {
-      if (error instanceof ApiError && [403, 404].includes(error.status)) refresh()
-      setMessages([photoError(error)])
+      const missing = error instanceof ApiError && error.status === 404
+      const checked = await checkGallery()
+      setMessages([
+        missing && checked
+          ? 'Fotografija više nije u galeriji. Popis je osvježen.'
+          : photoError(error),
+      ])
       setStatus('')
     } finally {
       props.onBusy(false)
@@ -177,7 +204,8 @@ export default function VesselPhotos(props: Props) {
       if (uploaded.length) updatePhotos([...saved, ...uploaded])
       errors.push(...failures)
       setStatus(uploaded.length ? `Broj prenesenih fotografija: ${uploaded.length}.` : '')
-      if (valid.length) refresh()
+      if (failures.length) await checkGallery()
+      else if (valid.length) refresh()
     }
     setMessages(errors)
     if (!errors.length)
@@ -251,7 +279,7 @@ export default function VesselPhotos(props: Props) {
         <Text size="sm" id="photo-help">
           JPG, PNG ili WebP do 5 MB po fotografiji.{' '}
           {vessel
-            ? 'Promjene fotografija spremaju se odmah.'
+            ? `Plovilo „${vessel.name}”. Fotografije se spremaju odmah, čak i ako odustanete od izmjena obrasca.`
             : 'Fotografije će se prenijeti kad spremite plovilo.'}
         </Text>
         {messages.length > 0 && (
@@ -283,11 +311,31 @@ export default function VesselPhotos(props: Props) {
             </Text>
           </Group>
         )}
-        {!items.length && !busy && (
-          <Text size="sm">Još nema fotografija. Odaberite datoteke za prijenos.</Text>
+        {needsRefresh && (
+          <Alert color="orange" title="Galeriju nije moguće provjeriti">
+            <Text>Prije nastavka provjerite broj i redoslijed fotografija.</Text>
+            <Button
+              type="button"
+              mt="sm"
+              loading={props.busy}
+              onClick={async () => {
+                props.onBusy(true)
+                try {
+                  if (await checkGallery()) {
+                    setMessages([])
+                    setStatus('Galerija je osvježena.')
+                  }
+                } finally {
+                  props.onBusy(false)
+                }
+              }}
+            >
+              Osvježi galeriju
+            </Button>
+          </Alert>
         )}
         {items.length > 0 && (
-          <SimpleGrid cols={{ base: 1, xs: 2, sm: 3 }} spacing="sm">
+          <SimpleGrid cols={{ base: 1, xs: 2, lg: 3 }} spacing="md">
             {items.map((item, index) => {
               const name = item instanceof File ? item.name : `Fotografija ${index + 1}`
               return (
@@ -295,6 +343,9 @@ export default function VesselPhotos(props: Props) {
                   key={item instanceof File ? index : item.id}
                   gap="xs"
                   justify="space-between"
+                  p="xs"
+                  bdrs="sm"
+                  bd="1px solid gray.3"
                   miw={0}
                 >
                   <Box pos="relative">
@@ -325,29 +376,56 @@ export default function VesselPhotos(props: Props) {
                     {item instanceof File ? `${index + 1}. ${name}` : name}
                   </Text>
                   <Group gap={6}>
-                    {([-1, 1] as const).map((offset) => {
-                      const label = offset === -1 ? 'Pomakni lijevo' : 'Pomakni desno'
-                      const Icon = offset === -1 ? IconArrowLeft : IconArrowRight
-                      return (
-                        <ActionIcon
-                          key={offset}
-                          size={44}
-                          type="button"
-                          variant="default"
-                          aria-label={`${label} – fotografija ${index + 1}`}
-                          title={label}
-                          disabled={busy || !items[index + offset]}
-                          onClick={() => void run(() => change(index, offset))}
-                        >
-                          <Icon size={18} aria-hidden />
-                        </ActionIcon>
-                      )
-                    })}
+                    {items.length > 1 &&
+                      ([-1, 1] as const).map((offset) => {
+                        const direction = offset === -1 ? 'Gore' : 'Dolje'
+                        const label = vertical
+                          ? direction
+                          : offset === -1
+                            ? 'Pomakni lijevo'
+                            : 'Pomakni desno'
+                        const Icon = vertical
+                          ? offset === -1
+                            ? IconArrowUp
+                            : IconArrowDown
+                          : offset === -1
+                            ? IconArrowLeft
+                            : IconArrowRight
+                        if (vertical)
+                          return (
+                            <Button
+                              key={offset}
+                              type="button"
+                              size="compact-sm"
+                              variant="default"
+                              leftSection={<Icon size={16} aria-hidden />}
+                              aria-label={`${direction} – fotografija ${index + 1}`}
+                              disabled={busy || !items[index + offset]}
+                              onClick={() => void run(() => change(index, offset))}
+                            >
+                              {direction}
+                            </Button>
+                          )
+                        return (
+                          <ActionIcon
+                            key={offset}
+                            size={44}
+                            type="button"
+                            variant="default"
+                            aria-label={`${label} – fotografija ${index + 1}`}
+                            title={label}
+                            disabled={busy || !items[index + offset]}
+                            onClick={() => void run(() => change(index, offset))}
+                          >
+                            <Icon size={18} aria-hidden />
+                          </ActionIcon>
+                        )
+                      })}
                     <ActionIcon
                       size={44}
                       type="button"
-                      color="red"
-                      variant="light"
+                      color="red.9"
+                      variant="outline"
                       ml="auto"
                       aria-label={`Ukloni fotografiju ${index + 1}`}
                       title="Ukloni fotografiju"
@@ -406,6 +484,19 @@ export default function VesselPhotos(props: Props) {
                 : 'Fotografija'}{' '}
             {vessel ? 'uklonit će se s plovila odmah.' : 'neće se prenijeti pri spremanju plovila.'}
           </Text>
+          {removing === 0 &&
+            (items[1] ? (
+              <Group>
+                <Box w={96}>
+                  <Preview item={items[1]} />
+                </Box>
+                <Text>
+                  Nova naslovna: {items[1] instanceof File ? items[1].name : 'fotografija 2'}
+                </Text>
+              </Group>
+            ) : (
+              <Text>Neće ostati nijedna fotografija.</Text>
+            ))}
           <Group justify="flex-end">
             <Button
               type="button"
@@ -418,8 +509,8 @@ export default function VesselPhotos(props: Props) {
             </Button>
             <Button
               type="button"
-              color="red"
-              loading={busy}
+              color="red.9"
+              loading={props.busy}
               onClick={async () => {
                 if (removing < 0 || busy) return
                 removeTrigger.current = null

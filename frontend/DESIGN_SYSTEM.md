@@ -36,6 +36,8 @@ Na popisima i detaljima rezervacija koristite [ReservationBadge](src/components/
 
 ### Obrazac
 
+Kad bi odlazak sa stranice odbacio unos, koristite [UnsavedChanges](src/components/UnsavedChanges.tsx). Funkcija `isDirty` provjerava ima li nespremljenih promjena pri odlasku. Nakon uspješnog spremanja mora vratiti `false`. Za plovilo dodajte `photos` kako bi potvrda objasnila da fotografije ostaju spremljene.
+
 U [obrascu plovila](src/pages/company/VesselFormPage.tsx) naziv polja ostaje vidljiv i nakon unosa.
 
 ```tsx

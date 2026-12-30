@@ -16,3 +16,16 @@
   outline: 2px solid var(--mantine-color-blue-7);
   outline-offset: 3px;
 }
+
+.page :global(.mantine-Button-root) {
+  max-width: 100%;
+  height: auto;
+  padding-block: 0.5rem;
+}
+.page :global(.mantine-Button-label) {
+  white-space: normal;
+  line-height: 1.35;
+}
+.back {
+  padding-inline: 0.5rem;
+}

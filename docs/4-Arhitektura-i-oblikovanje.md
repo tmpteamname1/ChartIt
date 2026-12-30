@@ -254,7 +254,7 @@ Skice panela za [#55](https://github.com/tmpteamname1/ChartIt/issues/55) dostupn
 | Dodatne usluge | `/tvrtka/usluge` | VLASNIK | UC-04 | F-09 | Katalog usluga tvrtke s cijenama (vrijede za sva plovila tvrtke). |
 | Djelatnici | `/tvrtka/djelatnici` | VLASNIK | UC-08 | F-21 | Popis djelatnika s dijalozima za dodavanje, izmjenu i deaktivaciju. |
 | Podaci o tvrtki | `/tvrtka/podaci` | VLASNIK | UC-16 | F-20 | Obrazac s podacima vlastite tvrtke. OIB je u ovom obrascu samo za čitanje. |
-| Statistika | `/tvrtka/statistika` | VLASNIK | UC-07 | F-15 | Odabir razdoblja, zauzetost, rezervacije, prihod, popularnost usluga i kategorija, izvoz u CSV. |
+| Statistika | `/tvrtka/statistika` | VLASNIK | UC-07 | F-15 | Odabir razdoblja, zauzetost, početci najma, ugovorena vrijednost, popularnost usluga i kategorija, izvoz u CSV. |
 
 Ruta `/tvrtka` preusmjerava na `/tvrtka/zahtjevi`.
 
@@ -582,6 +582,13 @@ Svaki pogled koji vlasnik ili djelatnik koristi u panelu tvrtke nasljeđuje `Com
 - `perform_create()` sam postavlja tvrtku. Serijalizator zato ne smije imati `company` kao polje za pisanje, a tvrtka se nikad ne prima iz tijela ni URL-a zahtjeva.
 - `get_permissions()` nakon klasa iz `permission_classes` dodaje `HasActiveCompany`, koji vraća 403 korisniku bez tvrtke ili s deaktiviranom tvrtkom. Mixin dodatno ne vraća podatke korisniku bez tvrtke.
 - Svaki novi pogled panela treba test s dvije tvrtke: tvrtka A ne vidi popis, detalje ni izmjene tvrtke B (NF-02).
+
+### Izmjene flote i evidencija najma
+
+- Popis `GET /api/company/vessels/?search=Bonaca` traži po nazivu u cijeloj floti vlasnika prije straničenja. Za izmjenu plovila `PATCH /api/company/vessels/{id}/` uz promijenjena polja prima njihove izvorne vrijednosti u `expected`. Za kategoriju i luku šalje se ID, a za decimalne iznose tekst s dvije decimale. Sama promjena aktivnosti ne treba `expected`. Provjera i upis odvijaju se pod zaključanim retkom plovila. Nedostajuća izvorna vrijednost daje 400, a odstupanje od spremljene vrijednosti daje 409 `vessel_changed` s aktualnim vrijednostima spornih polja u `current`. Ako se promijenila luka ili kategorija, `current_labels` daje i njezin naziv kako bi ga mogao prikazati već otvoren obrazac.
+- Pri dodavanju usluge `POST /api/company/services/` provjerava i isključene usluge iste tvrtke. Isti naziv bez obzira na veličinu slova daje 409 `service_name_exists`. Nakon usporedbe vlasnik može ponoviti unos s prikazanim popisom `matches` u `reviewed_services`. Promjena popisa zahtijeva novu usporedbu.
+- Poslužitelj odbija preuzimanje i povrat prije prvog dana najma u Zagrebu. Pri preuzimanju u transakciji zaključava plovilo i provjerava ima li drugi najam bez evidentiranog povrata. U tom slučaju vraća 409 `invalid_status_transition`. Zaključavanje samo rezervacije ne bi spriječilo istodobne predaje dvaju susjednih najmova.
+- `GET /api/company/statistics/` uz postotak vraća zauzete dane plovila (`occupied_days`), broj plovila u ponudi (`active_vessels`) i broj dana razdoblja (`period_days`). Za šest plovila i tjedan dana sedam zauzetih dana daje 7 / 42 ≈ 17 %. Ako je najam počeo ranije, broj početaka i ugovorena vrijednost (`revenue`) u tom tjednu mogu biti nula. Izvoz na `/api/company/statistics/export/` uključuje tvrtku i oba datuma. Iznosi obuhvaćaju i buduće potvrđene najmove.
 
 ### Datumi, vrijeme i iznosi
 

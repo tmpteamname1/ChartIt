@@ -43,6 +43,12 @@ class FakeRepository:
             raise NotFound()
         return self.reservations[reservation_id]
 
+    def has_open_pickup(self, vessel_id, *, excluding):
+        return any(
+            r.pk != excluding and r.vessel_id == vessel_id and r.picked_up_at and not r.returned_at
+            for r in self.reservations.values()
+        )
+
     def has_conflict(self, vessel_id, period):
         return self.conflict
 
@@ -464,7 +470,7 @@ class FakeServiceTests(TestCase):
         self.assertEqual(picked_up.status, Status.CONFIRMED)
 
     def test_pickup_and_return(self):
-        reservation = self.existing(Status.CONFIRMED)
+        reservation = self.existing(Status.CONFIRMED, start=NOW.date())
         with self.captureOnCommitCallbacks(execute=True):
             self.service.record_pickup(self.employee, reservation.pk)
             self.assertEqual(reservation.picked_up_at, NOW)
@@ -633,7 +639,7 @@ class DjangoServiceTests(DjangoFixtureMixin, TestCase):
         self.assertFalse(Reservation.objects.exists())
 
     def test_transitions_are_saved(self):
-        reservation = self.request()
+        reservation = self.request(RentalPeriod(NOW.date(), date(2027, 6, 8)))
         self.service.confirm(self.employee, reservation.pk)
         self.service.record_pickup(self.employee, reservation.pk)
         self.service.record_return(self.employee, reservation.pk)

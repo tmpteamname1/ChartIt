@@ -1,6 +1,6 @@
 .filters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto;
   gap: var(--mantine-spacing-md);
   align-items: start;
 }
@@ -14,8 +14,38 @@
   justify-self: end;
 }
 
-.tableFrame {
-  overflow-x: auto;
+.tableFrame table {
+  table-layout: fixed;
+}
+.tableFrame :is(th, td) {
+  padding-inline: 0.25rem;
+}
+.bar {
+  height: 0.25rem;
+  background: var(--mantine-color-blue-7);
+  margin-top: 0.25rem;
+  border-radius: 1rem;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--mantine-spacing-sm);
+}
+.metrics > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+@media (width < 40em) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .metrics > div {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
 }
 
 .filters [data-dates-input][aria-expanded='true']:not([aria-invalid='true']) {
@@ -32,7 +62,7 @@
   outline-offset: -2px;
 }
 
-@media (width < 48em) {
+@media (width < 68em) {
   .filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

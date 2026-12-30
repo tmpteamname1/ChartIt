@@ -33,6 +33,7 @@ from .serializers import (
     CompanyServiceSerializer,
     CompanyVesselCreateSerializer,
     CompanyVesselDetailSerializer,
+    CompanyVesselSearchSerializer,
     CompanyVesselSerializer,
     CompanyVesselUpdateSerializer,
     PhotoOrderSerializer,
@@ -267,6 +268,7 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
 @extend_schema_view(
     list=extend_schema(
         summary='Popis plovila tvrtke',
+        parameters=[CompanyVesselSearchSerializer],
         description=(
             'Sva plovila tvrtke prijavljenog vlasnika, aktivna i neaktivna (ekran Flota). '
             'Zahtijeva ulogu vlasnika i aktivnu tvrtku.'
@@ -291,12 +293,21 @@ class VesselViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         summary='Izmjena i deaktivacija plovila',
         description=(
             'Vlasnik djelomično mijenja plovilo svoje tvrtke: šalju se samo polja koja se '
-            'mijenjaju. `is_active: false` uklanja plovilo iz javne ponude, a '
+            'mijenjaju i njihove izvorne vrijednosti u `expected` (ID za luku i kategoriju). '
+            'Za samu promjenu statusa `expected` nije potreban. `is_active: false` uklanja plovilo iz javne ponude, a '
             '`is_active: true` ga vraća. Deaktivacija ne mijenja postojeće rezervacije, '
             'a promjena dnevne cijene ne mijenja iznos postojećih rezervacija (ADR-04). '
             '`company` se ne prima. Plovilo druge tvrtke vraća 404.'
         ),
-        responses={200: CompanyVesselSerializer},
+        responses={
+            200: CompanyVesselSerializer,
+            409: OpenApiResponse(
+                description=(
+                    'Polja su promijenjena. U current su nove vrijednosti, '
+                    'a u current_labels nazivi luke i kategorije ako se razlikuju.'
+                )
+            ),
+        },
     ),
 )
 class CompanyVesselViewSet(
@@ -316,8 +327,19 @@ class CompanyVesselViewSet(
     ordering_fields = ['name']
     ordering = ['name', 'id']
 
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.action == 'list':
+            params = CompanyVesselSearchSerializer(data=self.request.query_params)
+            params.is_valid(raise_exception=True)
+            if term := params.validated_data.get('search'):
+                return queryset.filter(name__icontains=term)
+        if self.action == 'partial_update':
+            return queryset.select_for_update(of=('self',))
         if self.action == 'retrieve':
             return queryset.prefetch_related('photos')  # order from Photo.Meta.ordering
         return queryset
@@ -386,7 +408,7 @@ class CompanyVesselViewSet(
     list=extend_schema(
         summary='Cjenik dodatnih usluga tvrtke',
         description=(
-            'Vlasnik vidi aktivne i neaktivne usluge svoje tvrtke poredane po nazivu. '
+            'Vlasnik vidi aktivne i neaktivne usluge svoje tvrtke poredane po aktivnosti pa po nazivu. '
             'Cijena u eurima naplaćuje se jednom po najmu.'
         ),
     ),
@@ -394,8 +416,13 @@ class CompanyVesselViewSet(
         summary='Dodavanje usluge u cjenik',
         description=(
             'Usluga vrijedi za sva plovila tvrtke prijavljenog vlasnika. '
-            'Obvezni su naziv i nenegativna cijena. Nova je usluga zadano aktivna.'
+            'Obvezni su naziv i nenegativna cijena. Nova je usluga zadano aktivna. '
+            'Nakon usporedbe istoimenih usluga pošaljite matches u reviewed_services.'
         ),
+        responses={
+            201: CompanyServiceSerializer,
+            409: OpenApiResponse(description='Istoimene usluge u polju matches.'),
+        },
     ),
     partial_update=extend_schema(
         summary='Izmjena cijene, podataka ili aktivnosti usluge',
@@ -413,7 +440,7 @@ class CompanyServiceViewSet(
     mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    queryset = Service.objects.order_by('name', 'id')
+    queryset = Service.objects.order_by('-is_active', 'name', 'id')
     serializer_class = CompanyServiceSerializer
     permission_classes = [IsCompanyOwner]
     http_method_names = ['get', 'post', 'patch', 'head', 'options']

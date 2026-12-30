@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from django.utils import timezone
+
 from .exceptions import InvalidStatusTransition, invalid
 from .models import Reservation, SelectedService
 
@@ -179,11 +181,17 @@ def _cancel(reservation, reason):
     reservation.status_note = (reason or '').strip()
 
 
-def record_pickup(reservation, at):
+def record_pickup(reservation, at, *, already_out=False):
     if reservation.status != Status.CONFIRMED:
         raise InvalidStatusTransition('Preuzimanje je moguće samo za potvrđenu rezervaciju.')
     if reservation.picked_up_at is not None:
         raise InvalidStatusTransition('Preuzimanje je već evidentirano.')
+    if timezone.localdate(at) < reservation.start_date:
+        raise InvalidStatusTransition('Preuzimanje je moguće od početka najma.')
+    if already_out:
+        raise InvalidStatusTransition(
+            'Plovilo je već preuzeto. Najprije evidentirajte povrat prethodnog najma.'
+        )
     reservation.picked_up_at = at
 
 
@@ -192,5 +200,7 @@ def record_return(reservation, at):
         raise InvalidStatusTransition('Povrat je moguć samo za potvrđenu rezervaciju.')
     if reservation.picked_up_at is None:
         raise InvalidStatusTransition('Povrat nije moguće evidentirati prije preuzimanja.')
+    if timezone.localdate(at) < reservation.start_date or at < reservation.picked_up_at:
+        raise InvalidStatusTransition('Provjerite datum početka najma i vrijeme preuzimanja.')
     reservation.status = Status.COMPLETED
     reservation.returned_at = at

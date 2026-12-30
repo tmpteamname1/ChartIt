@@ -15,6 +15,8 @@ import {
   Stack,
   Table,
   Text,
+  TextInput,
+  Anchor,
   Title,
 } from '@mantine/core'
 import { IconCircleCheck, IconCircleMinus, IconPlus, IconSailboat } from '@tabler/icons-react'
@@ -83,7 +85,7 @@ function VesselStatus({ active }: { active: boolean }) {
       tt="none"
       miw="max-content"
     >
-      {active ? 'Aktivno' : 'Neaktivno'}
+      {active ? 'U ponudi' : 'Izvan ponude'}
     </Badge>
   )
 }
@@ -91,7 +93,19 @@ function VesselStatus({ active }: { active: boolean }) {
 function VesselName({ vessel }: { vessel: CompanyVessel }) {
   return (
     <Box style={WRAP_ANYWHERE}>
-      <Text fw={600}>{vessel.name}</Text>
+      {vessel.is_active ? (
+        <Anchor
+          component={Link}
+          to={`/plovila/${vessel.id}`}
+          fw={600}
+          underline="always"
+          aria-label={`Pregled oglasa – ${vessel.name}`}
+        >
+          {vessel.name}
+        </Anchor>
+      ) : (
+        <Text fw={600}>{vessel.name}</Text>
+      )}
       <Text size="sm" c="dimmed">
         {vessel.category.name}
       </Text>
@@ -124,13 +138,13 @@ function VesselActions({
         to={`/tvrtka/flota/${vessel.id}`}
         state={{ returnTo }}
         size="sm"
-        variant="subtle"
+        variant="light"
       >
         Izmijeni
       </Button>
       <Button
         component={Link}
-        to={`/tvrtka/flota/${vessel.id}/nedostupnost`}
+        to={`/tvrtka/flota/${vessel.id}/nedostupnost${returnTo.includes('?') ? returnTo.slice(returnTo.indexOf('?')) : ''}`}
         size="sm"
         variant="subtle"
       >
@@ -140,8 +154,9 @@ function VesselActions({
         <Button
           type="button"
           size="sm"
-          variant="outline"
+          variant="subtle"
           color="red.9"
+          c="red.9"
           disabled={actionsDisabled}
           onClick={() => onDeactivate(vessel)}
         >
@@ -151,7 +166,7 @@ function VesselActions({
         <Button
           type="button"
           size="sm"
-          variant="light"
+          variant="subtle"
           disabled={actionsDisabled}
           leftSection={activatingThis && <Loader size="xs" color="currentColor" />}
           aria-busy={activatingThis}
@@ -183,12 +198,12 @@ function VesselTable({
 }: ListViewProps) {
   return (
     <Card visibleFrom="md" p={0}>
-      <Table tabularNums aria-labelledby={LIST_HEADING_ID}>
+      <Table tabularNums horizontalSpacing="xs" aria-labelledby={LIST_HEADING_ID}>
         <Table.Thead bg="blue.0">
           <Table.Tr>
             <Table.Th>Plovilo</Table.Th>
             <Table.Th>Matična luka</Table.Th>
-            <Table.Th ta="right">Broj osoba</Table.Th>
+            <Table.Th ta="right">Kapacitet</Table.Th>
             <Table.Th ta="right">Cijena po danu</Table.Th>
             <Table.Th ta="center">Status</Table.Th>
             <Table.Th ta="right">Radnje</Table.Th>
@@ -257,7 +272,7 @@ function VesselCards({
             </div>
             <div>
               <Text size="xs" c="dimmed">
-                Broj osoba
+                Kapacitet
               </Text>
               <Text size="sm">{vessel.max_people}</Text>
             </div>
@@ -288,6 +303,7 @@ function VesselCards({
 
 function VesselList({
   page,
+  search,
   query,
   onPageChange,
   returnTo,
@@ -297,6 +313,7 @@ function VesselList({
   onActivate,
 }: {
   page: number
+  search: string
   query: UseQueryResult<FleetData>
   onPageChange: (page: number) => void
   returnTo: string
@@ -316,13 +333,19 @@ function VesselList({
   if (!data || (error && data.count === 0)) {
     // An edited or outdated link can point past the last page.
     if (error instanceof ApiError && error.status === 404 && page > 1) {
-      return <Navigate to="." replace />
+      return <Navigate to={search ? '?' + new URLSearchParams({ search }) : '.'} replace />
     }
     return (
       <LoadError message="Flotu nije moguće učitati." retry={refetch} pending={query.isFetching} />
     )
   }
 
+  if (data.count === 0 && search)
+    return (
+      <Text role="status">
+        Nema plovila s tim nazivom. Promijenite pretragu ili odaberite sva plovila.
+      </Text>
+    )
   if (data.count === 0) {
     return (
       <EmptyState
@@ -381,6 +404,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   const returnTo = `${pathname}${search}`
   const [searchParams, setSearchParams] = useSearchParams()
   const page = pageFromSearch(searchParams)
+  const term = searchParams.get('search')?.trim() ?? ''
   const queryClient = useQueryClient()
   const toggling = useRef(false)
   const errorSeqRef = useRef(0)
@@ -396,8 +420,8 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   const showModalError = (message: string) => setModalError({ id: ++errorSeqRef.current, message })
 
   const query = useQuery<FleetData>({
-    queryKey: companyKeys.vessels(page),
-    queryFn: ({ signal }) => getCompanyVessels(page, signal),
+    queryKey: companyKeys.vessels(page, term),
+    queryFn: ({ signal }) => getCompanyVessels(page, signal, term),
     // The current page stays on screen while the next one loads.
     placeholderData: keepPreviousData,
     // A 4xx answer, such as a page past the end, would not change on retry.
@@ -487,7 +511,10 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
   }, [modalError])
 
   const changePage = (next: number) => {
-    setSearchParams(next === 1 ? {} : { page: String(next) })
+    const params = new URLSearchParams(searchParams)
+    if (next === 1) params.delete('page')
+    else params.set('page', String(next))
+    setSearchParams(params)
     window.scrollTo({ top: 0 })
   }
 
@@ -548,8 +575,36 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
     <Stack>
       <Group justify="space-between" gap="xs">
         <Title order={1}>Flota</Title>
-        {(query.data?.count !== 0 || query.isError || query.isFetching) && <NewVesselButton />}
+        {(term || query.data?.count !== 0 || query.isError || query.isFetching) && (
+          <NewVesselButton />
+        )}
       </Group>
+      <form
+        key={term}
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const search = String(new FormData(event.currentTarget).get('search') ?? '').trim()
+          setSearchParams(search ? { search } : {})
+        }}
+      >
+        <Group align="end" gap="xs">
+          <TextInput
+            name="search"
+            label="Naziv plovila"
+            defaultValue={term}
+            style={{ flex: '1 1 12rem', minWidth: 0 }}
+          />
+          <Button type="submit" variant="light">
+            Pretraži
+          </Button>
+          {term && (
+            <Button variant="subtle" onClick={() => setSearchParams({})}>
+              Sva plovila
+            </Button>
+          )}
+        </Group>
+      </form>
       {pageError && (
         <Alert
           ref={pageErrorRef}
@@ -571,6 +626,7 @@ function FleetPage({ onNotice }: { onNotice?: (notice: FleetNotice | null) => vo
       )}
       <VesselList
         page={page}
+        search={term}
         query={query}
         onPageChange={changePage}
         returnTo={returnTo}

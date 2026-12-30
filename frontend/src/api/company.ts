@@ -109,7 +109,7 @@ export const companyKeys = {
   employeePage: (page: number, search = '') => [...companyKeys.employees(), page, search] as const,
   profile: () => [...companyKeys.all, 'profile'] as const,
   vesselLists: () => [...companyKeys.all, 'vessels'] as const,
-  vessels: (page: number) => [...companyKeys.vesselLists(), page] as const,
+  vessels: (page: number, search = '') => [...companyKeys.vesselLists(), page, search] as const,
   vessel: (id: number) => [...companyKeys.all, 'vessel', id] as const,
   services: () => [...companyKeys.all, 'services'] as const,
   servicePage: (page: number) => [...companyKeys.services(), page] as const,
@@ -139,8 +139,10 @@ function pageQuery(page: number): string {
 export function getCompanyVessels(
   page = 1,
   signal?: AbortSignal,
+  search = '',
 ): Promise<Paginated<CompanyVessel>> {
-  return apiGet<Paginated<CompanyVessel>>(`/api/company/vessels/${pageQuery(page)}`, signal)
+  const query = toQueryString({ page: page === 1 ? undefined : page, search: search || undefined })
+  return apiGet<Paginated<CompanyVessel>>(`/api/company/vessels/${query}`, signal)
 }
 
 // GET /api/company/vessels/<id>/, also for an inactive vessel.
@@ -154,8 +156,12 @@ export function createVessel(data: VesselCreate): Promise<CompanyVessel> {
 }
 
 // PATCH /api/company/vessels/<id>/ (200). Invalid input answers 400 with per-field errors.
-export function updateVessel(id: number, data: VesselUpdate): Promise<CompanyVessel> {
-  return apiPatch<CompanyVessel>(`/api/company/vessels/${id}/`, data)
+export function updateVessel(
+  id: number,
+  data: VesselUpdate,
+  expected?: Partial<VesselCreate>,
+): Promise<CompanyVessel> {
+  return apiPatch<CompanyVessel>(`/api/company/vessels/${id}/`, { ...data, expected })
 }
 
 // POST /api/company/vessels/<id>/photos/ as multipart/form-data with the field image (201).
@@ -177,7 +183,7 @@ export function reorderVesselPhotos(vesselId: number, ids: number[]): Promise<Ve
   return apiPut<VesselPhoto[]>(`/api/company/vessels/${vesselId}/photos/order/`, { ids })
 }
 
-// GET /api/company/services/?page=N, active and inactive services sorted by name.
+// GET /api/company/services/?page=N, active services first, sorted by name within each group.
 export function getCompanyServices(
   page = 1,
   signal?: AbortSignal,
@@ -186,7 +192,9 @@ export function getCompanyServices(
 }
 
 // POST /api/company/services/ (201). The service is active unless is_active: false is sent.
-export function createService(data: ServiceInput): Promise<CompanyService> {
+export function createService(
+  data: ServiceInput & { reviewed_services?: CompanyService[] },
+): Promise<CompanyService> {
   return apiPost<CompanyService>('/api/company/services/', data)
 }
 

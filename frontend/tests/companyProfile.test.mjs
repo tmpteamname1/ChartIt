@@ -24,6 +24,21 @@ const initialProfile = {
   phone: '+385 21 555 010',
 }
 
+test('leaving a changed profile requires a decision and Escape keeps the draft', async (t) => {
+  const page = await setup(t, { ...owner, [profileApi]: (send) => send(initialProfile) })
+  await page.goto(path)
+  await page.getByLabel('Adresa').fill('Novi trg 12')
+  const browse = page.getByRole('link', { name: 'Pretraga', exact: true })
+  await browse.click()
+  await page.getByRole('button', { name: 'Ostani' }).and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.getByLabel('Adresa').inputValue(), 'Novi trg 12')
+  await browse.click()
+  await page.getByRole('button', { name: 'Odbaci i izađi' }).click()
+  await page.waitForURL('/')
+})
+
 test('Read-only fields, no-op submit, partial PATCH with U-03 guard, O-01 notice and catalogue invalidation', async (t) => {
   let profile = { ...initialProfile }
   const patchRequests = []

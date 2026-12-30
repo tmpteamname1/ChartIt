@@ -272,10 +272,20 @@ class TransitionTests(SimpleTestCase):
                 self.assert_unchanged_on_error(lambda r: domain.cancel_by_staff(r), status)
 
     def test_record_pickup(self):
-        reservation = make_reservation(Status.CONFIRMED)
+        reservation = make_reservation(Status.CONFIRMED, start=NOW.date())
         domain.record_pickup(reservation, NOW)
         self.assertEqual(reservation.status, Status.CONFIRMED)
         self.assertEqual(reservation.picked_up_at, NOW)
+
+    def test_first_local_day_of_rental(self):
+        reservation = make_reservation(Status.CONFIRMED, start=date(2027, 7, 2))
+        with self.assertRaises(InvalidStatusTransition):
+            domain.record_pickup(reservation, NOW)
+        self.assertIsNone(reservation.picked_up_at)
+        # 22:00 UTC is midnight in Zagreb in July.
+        at = datetime.fromisoformat('2027-07-01T22:00:00+00:00')
+        domain.record_pickup(reservation, at)
+        self.assertEqual(reservation.picked_up_at, at)
 
     def test_record_pickup_rejected(self):
         self.assert_unchanged_on_error(
@@ -287,7 +297,7 @@ class TransitionTests(SimpleTestCase):
                     self.assert_unchanged_on_error(lambda r: domain.record_pickup(r, NOW), status)
 
     def test_record_return(self):
-        reservation = make_reservation(Status.CONFIRMED, picked_up_at=NOW)
+        reservation = make_reservation(Status.CONFIRMED, start=NOW.date(), picked_up_at=NOW)
         domain.record_return(reservation, NOW)
         self.assertEqual(reservation.status, Status.COMPLETED)
         self.assertEqual(reservation.returned_at, NOW)

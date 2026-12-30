@@ -70,11 +70,16 @@ test('the price list shows the same data in the table and cards without overflow
     await page.setViewportSize({ width, height: 700 })
     const table = page.getByRole('table')
     const cards = page.getByRole('article')
-    const rows = width < 992 ? cards : table.getByRole('rowgroup').last().getByRole('row')
+    const rows = width < 992 ? cards : table.locator('tbody').getByRole('row')
     await rows.nth(1).waitFor()
     assert.equal(await (width < 992 ? table : cards).count(), 0)
     await rows.first().getByText('99.999.999,99 €').waitFor()
     await rows.first().getByText('Aktivna', { exact: true }).waitFor()
+    if (width < 992) {
+      const title = await rows.first().getByText(name, { exact: true }).first().boundingBox()
+      const status = await rows.first().getByText('Aktivna', { exact: true }).boundingBox()
+      assert(status.y >= title.y + title.height - 1, `Status uz dugačak naziv na ${width}px`)
+    }
     await rows.last().getByText('45,50 €').waitFor()
     await rows.last().getByText('Neaktivna', { exact: true }).waitFor()
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), width)
@@ -87,7 +92,7 @@ test('the owner adds a service and the price stays a string', async (t) => {
   await button(page, 'Dodaj uslugu').click()
   const dialog = page.getByRole('dialog', { name: 'Dodaj uslugu' })
   await dialog.getByText('Usluga vrijedi za sva plovila vaše tvrtke.').waitFor()
-  await dialog.getByText('Nova cijena vrijedi samo za nove zahtjeve.').waitFor()
+  assert.equal(await dialog.getByText(/Nova cijena/).count(), 0)
   await field(page, 'name').fill('  Paket ručnika ')
   await field(page, 'price').fill('0030,5')
   await field(page, 'description').fill('Komplet za posadu')
@@ -481,3 +486,31 @@ for (const status of [200, 403]) {
     assert.equal(await page.getByText('Završno čišćenje').count(), 0)
   })
 }
+
+test('Escape keeps the draft and a duplicate requires a conscious decision', async (t) => {
+  const { page, writes } = await open(t, {
+    write: ({ send, apply, attempt }) =>
+      attempt === 1
+        ? send({ code: 'service_name_exists', detail: 'Isti naziv', matches: [cleaning] }, 409)
+        : send(apply(), 201),
+  })
+  await button(page, 'Dodaj uslugu').click()
+  await field(page, 'name').fill(cleaning.name)
+  await field(page, 'price').fill('50')
+  await page.keyboard.press('Escape')
+  await button(page, 'Nastavi uređivati').click()
+  await page.getByRole('dialog', { name: 'Odbaciti izmjene usluge?' }).waitFor({ state: 'hidden' })
+  assert.equal(await field(page, 'name').inputValue(), cleaning.name)
+  await save(page).click()
+  await page
+    .getByRole('alert')
+    .getByText(/85,00.*Aktivna.*Čišćenje/)
+    .waitFor()
+  assert(await save(page).isDisabled())
+  await field(page, 'name').press('Enter')
+  assert.equal(writes.length, 1)
+  await page.getByRole('checkbox').check()
+  await save(page).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.deepEqual(writes[1].body.reviewed_services, [cleaning])
+})

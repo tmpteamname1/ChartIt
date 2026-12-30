@@ -1408,7 +1408,78 @@ class CompanyVesselApiTests(VesselApiTestCase):
         return f'{self.URL}{vessel.id}/'
 
     def patch(self, vessel, data, client=None):
-        return (client or self.client).patch(self.detail_url(vessel), data, format='json')
+        expected = {}
+        for key in data.keys() - {'is_active', 'company', 'expected'}:
+            value = getattr(vessel, key)
+            if key in ('category', 'home_port'):
+                value = value.pk
+            elif key in ('daily_price', 'length_m'):
+                value = format(Decimal(value), '.2f')
+            expected[key] = value
+        return (client or self.client).patch(
+            self.detail_url(vessel), {'expected': expected, **data}, format='json'
+        )
+
+    def test_edit_checks_original_values_only_for_changed_fields(self):
+        vessel = self.make_vessel(name='Bura')
+        self.client.force_login(self.owner_a)
+        url = self.detail_url(vessel)
+        self.assertEqual(
+            self.client.patch(url, {'daily_price': '99.00'}, format='json').status_code, 400
+        )
+        self.assertEqual(self.patch(vessel, {'daily_price': '175.00'}).status_code, 200)
+        self.assertEqual(self.patch(vessel, {'name': 'Jugo'}).status_code, 200)
+        conflict = self.patch(vessel, {'daily_price': '180.00', 'cabins': 4})
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()['current'], {'daily_price': '175.00'})
+        vessel.refresh_from_db()
+        self.assertEqual(vessel.name, 'Jugo')
+        self.assertEqual(vessel.daily_price, Decimal('175.00'))
+        self.assertNotEqual(vessel.cabins, 4)
+        self.assertEqual(self.patch(vessel, {'daily_price': '180.00'}).status_code, 200)
+
+    def test_change_to_new_port_and_category_returns_their_current_names(self):
+        vessel = self.make_vessel()
+        self.client.force_login(self.owner_a)
+        port = Port.objects.create(name='Luka Krk', latitude='45.0', longitude='14.5')
+        category = Category.objects.create(name='Trimaran')
+        Vessel.objects.filter(pk=vessel.pk).update(home_port=port, category=category)
+        response = self.patch(
+            vessel, {'home_port': vessel.home_port_id, 'category': vessel.category_id}
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()['current'], {'home_port': port.pk, 'category': category.pk}
+        )
+        self.assertEqual(
+            response.json()['current_labels'], {'home_port': 'Luka Krk', 'category': 'Trimaran'}
+        )
+
+    def test_search_filters_own_fleet_before_pagination(self):
+        self.client.force_login(self.owner_a)
+        for i in range(21):
+            self.make_vessel(name=f'Adria {i}')
+        self.make_vessel(name='Zadnji val', is_active=False)
+        self.make_vessel(name='Zadnji val', company=self.company_b)
+        result = self.client.get(self.URL, {'search': 'zadnji'}).json()
+        self.assertEqual(result['count'], 1)
+        self.assertEqual(result['results'][0]['name'], 'Zadnji val')
+
+    def test_search_is_literal_and_does_not_hide_vessel_details_or_unavailability(self):
+        self.client.force_login(self.owner_a)
+        vessel = self.make_vessel(name='Bura, 42')
+        self.make_vessel(name='Bura 42')
+        result = self.client.get(self.URL, {'search': '  bura, 42  '}).json()
+        self.assertEqual([item['id'] for item in result['results']], [vessel.pk])
+        for url in (self.detail_url(vessel), self.detail_url(vessel) + 'unavailabilities/'):
+            self.assertEqual(self.client.get(url, {'search': 'Jugo'}).status_code, 200)
+
+    def test_name_limit_is_localized(self):
+        self.client.force_login(self.owner_a)
+        self.assertEqual(self.post(name='A' * 255).status_code, 201)
+        error = self.post(name='A' * 256)
+        self.assertEqual(error.status_code, 400)
+        self.assertEqual(error.json()['errors']['name'], ['Unesite najviše 255 znakova.'])
 
     def test_partial_update_changes_only_sent_fields(self):
         vessel = self.make_vessel(name='Bonaca', description='Opis')
@@ -1921,8 +1992,10 @@ class CompanyServiceApiTests(VesselApiTestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(first.json()['count'], 2)
         self.assertIsNotNone(first.json()['next'])
+        self.assertEqual(first.json()['results'][0]['id'], self.service.pk)
+        second = self.client.get(self.URL, {'page_size': 1, 'page': 2})
         self.assertEqual(
-            first.json()['results'],
+            second.json()['results'],
             [
                 {
                     'id': inactive.pk,
@@ -1933,8 +2006,23 @@ class CompanyServiceApiTests(VesselApiTestCase):
                 }
             ],
         )
-        second = self.client.get(self.URL, {'page_size': 1, 'page': 2})
-        self.assertEqual(second.json()['results'][0]['id'], self.service.pk)
+
+    def test_duplicate_service_requires_review_of_current_company_matches(self):
+        Service.objects.create(company=self.other_company, name='Skiper', price='95.00')
+        data = {'name': '  skiper ', 'price': '105.00', 'description': 'Druga smjena'}
+        conflict = self.client.post(self.URL, data, format='json')
+        self.assertEqual(conflict.status_code, 409)
+        matches = conflict.json()['matches']
+        self.assertEqual([m['id'] for m in matches], [self.service.pk])
+        self.assertEqual(matches[0]['price'], '85.00')
+        self.service.is_active = False
+        self.service.save()
+        data['reviewed_services'] = matches
+        changed = self.client.post(self.URL, data, format='json')
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(Service.objects.filter(company=self.company).count(), 1)
+        data['reviewed_services'] = changed.json()['matches']
+        self.assertEqual(self.client.post(self.URL, data, format='json').status_code, 201)
 
     def test_create_uses_owner_company_and_defaults_to_active(self):
         response = self.client.post(

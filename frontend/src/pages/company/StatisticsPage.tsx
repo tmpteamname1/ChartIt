@@ -49,31 +49,43 @@ function PopularityTable({
   rows: CompanyStatistics['services']
 }) {
   const id = useId()
+  const maximum = rows[0]?.count ?? 1
   return (
     <Card p="md">
       <Title id={id} order={2} size="h3" mb="sm">
         {title}
       </Title>
-      <div className={styles.tableFrame} role="region" aria-labelledby={id} tabIndex={0}>
-        <Table miw="16.25rem" aria-labelledby={id}>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th scope="col">{nameLabel}</Table.Th>
-              <Table.Th scope="col" ta="right" style={{ whiteSpace: 'nowrap' }}>
-                {countLabel}
-              </Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {rows.map(({ name, count }, index) => (
-              <Table.Tr key={`${index}-${name}`}>
-                <Table.Td>{name}</Table.Td>
-                <Table.Td ta="right">{count}</Table.Td>
+      {rows.length === 0 ? (
+        <Text c="dimmed">Nema podataka za najmove koji počinju u razdoblju.</Text>
+      ) : (
+        <div className={styles.tableFrame} role="region" aria-labelledby={id}>
+          <Table aria-labelledby={id}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th scope="col">{nameLabel}</Table.Th>
+                <Table.Th scope="col" ta="right" w="38%">
+                  {countLabel}
+                </Table.Th>
               </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </div>
+            </Table.Thead>
+            <Table.Tbody>
+              {rows.map(({ name, count }, index) => (
+                <Table.Tr key={`${index}-${name}`}>
+                  <Table.Td>
+                    {name}
+                    <div
+                      aria-hidden
+                      className={styles.bar}
+                      style={{ width: `${(100 * count) / maximum}%` }}
+                    />
+                  </Table.Td>
+                  <Table.Td ta="right">{count}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </div>
+      )}
     </Card>
   )
 }
@@ -81,37 +93,71 @@ function PopularityTable({
 function Results({ report }: { report: CompanyStatistics }) {
   const metrics = [
     ['Zauzetost plovila', `${report.occupancy_percent} %`],
-    ['Broj rezervacija', String(report.reservation_count)],
-    ['Ostvareni prihod', formatPrice(report.revenue)],
+    ['Početci najma', String(report.reservation_count)],
+    ['Ugovorena vrijednost', formatPrice(report.revenue)],
   ]
   return (
     <>
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
+      <Card className={styles.metrics}>
         {metrics.map(([label, value]) => (
-          <Card key={label} p="md">
+          <div key={label}>
             <Text c="dimmed" fw={500}>
               {label}
             </Text>
             <Text size="xl" fw={700}>
               {value}
             </Text>
-          </Card>
+          </div>
         ))}
-      </SimpleGrid>
-      <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <PopularityTable
-          title="Popularnost usluga"
-          nameLabel="Usluga"
-          countLabel="Broj odabira"
-          rows={report.services}
-        />
-        <PopularityTable
-          title="Najpopularnije kategorije plovila"
-          nameLabel="Kategorija"
-          countLabel="Broj rezervacija"
-          rows={report.categories}
-        />
-      </SimpleGrid>
+      </Card>
+      <Stack gap="xs">
+        <Text size="sm">
+          {report.active_vessels ? (
+            <>
+              Zauzeto je{' '}
+              <b>
+                {report.occupied_days} od {report.active_vessels * report.period_days}
+              </b>{' '}
+              dana plovila ({report.active_vessels} u ponudi × {report.period_days} dana). Računaju
+              se i ranije započeti najmovi, bez dana povrata.
+            </>
+          ) : (
+            'Nema plovila u ponudi pa je zauzetost 0 %.'
+          )}
+        </Text>
+        {report.reservation_count ? (
+          <>
+            <Text size="sm">
+              Broj i vrijednost obuhvaćaju potvrđene i završene najmove s početkom u razdoblju.
+              Jedan najam može uključiti više usluga.
+            </Text>
+            <Text size="sm" c="dimmed">
+              Kod jednakog broja odabira ili rezervacija poredak je po nazivu.
+            </Text>
+          </>
+        ) : (
+          <Text size="sm">
+            Nijedan potvrđeni ili završeni najam ne počinje u ovom razdoblju pa je ugovorena
+            vrijednost za nove najmove 0 €.
+          </Text>
+        )}
+      </Stack>
+      {report.reservation_count > 0 && (
+        <SimpleGrid cols={{ base: 1, md: 2 }}>
+          <PopularityTable
+            title="Popularnost usluga"
+            nameLabel="Usluga"
+            countLabel="Broj odabira"
+            rows={report.services}
+          />
+          <PopularityTable
+            title="Najpopularnije kategorije plovila"
+            nameLabel="Kategorija"
+            countLabel="Broj rezervacija"
+            rows={report.categories}
+          />
+        </SimpleGrid>
+      )}
     </>
   )
 }
@@ -140,8 +186,10 @@ function StatisticsReport({ from, to }: Period) {
   const [draftTo, setDraftTo] = useState(to)
   const startDate = draftFrom || draftTo || todayInZagreb()
   const endDate = draftTo || startDate
+  const sharedError = useId()
   const fromError = !draftFrom && 'Odaberite početni datum.'
   const toError = !draftTo ? 'Odaberite završni datum.' : periodError(draftFrom, draftTo)
+  const tooLong = Boolean(draftFrom && draftTo && draftFrom <= draftTo && toError)
   const query = useQuery({
     queryKey: ['companyStatistics', from, to],
     queryFn: ({ signal }) => getCompanyStatistics(from, to, signal),
@@ -152,7 +200,8 @@ function StatisticsReport({ from, to }: Period) {
   const exportController = useRef<AbortController | null>(null)
   useEffect(() => () => exportController.current?.abort(), [from, to])
   const report = query.data
-  const empty = report && !report.reservation_count && !report.occupancy_percent
+  const changed = from !== draftFrom || to !== draftTo
+  const empty = report && !report.reservation_count && !report.occupied_days
 
   return (
     <Stack gap="lg">
@@ -181,7 +230,8 @@ function StatisticsReport({ from, to }: Period) {
             setDraftFrom(value)
             openCalendar(end.current)
           }}
-          error={fromError}
+          error={fromError || tooLong}
+          attributes={tooLong ? { input: { 'aria-describedby': sharedError } } : undefined}
         />
         <DatePickerInput
           {...calendarProps('Do', mobile)}
@@ -195,14 +245,15 @@ function StatisticsReport({ from, to }: Period) {
             setDraftTo(value)
             end.current?.focus()
           }}
-          error={toError}
+          error={tooLong ? true : toError}
+          attributes={tooLong ? { input: { 'aria-describedby': sharedError } } : undefined}
         />
         <Button type="submit">Prikaži razdoblje</Button>
         <Button
           className={styles.export}
           variant="light"
           leftSection={<IconDownload size={18} aria-hidden />}
-          disabled={!report || empty || query.isError || query.isPaused}
+          disabled={changed || !report || empty || query.isError || query.isPaused}
           loading={csv.isPending}
           onClick={() => {
             exportController.current = new AbortController()
@@ -212,6 +263,11 @@ function StatisticsReport({ from, to }: Period) {
           Izvezi CSV
         </Button>
       </form>
+      {tooLong && (
+        <Text id={sharedError} c="red.9" role="alert">
+          {toError}
+        </Text>
+      )}
       {(!from || !to) && (
         <Alert color="orange" role="alert">
           Poveznica ne sadrži valjano razdoblje. Provjerite datume i odaberite „Prikaži razdoblje”.
@@ -222,8 +278,10 @@ function StatisticsReport({ from, to }: Period) {
           Preuzimanje nije uspjelo. Ponovno odaberite „Izvezi CSV”.
         </Alert>
       )}
-      {report && (from !== draftFrom || to !== draftTo) && (
-        <Text role="status">Prikazano razdoblje je {formatDateRange(from, to)}</Text>
+      {report && changed && (
+        <Text role="status">
+          Prikazano razdoblje je {formatDateRange(from, to)} Prije izvoza primijenite nove datume.
+        </Text>
       )}
       {query.isPaused ? (
         <PausedLoad />
@@ -239,7 +297,7 @@ function StatisticsReport({ from, to }: Period) {
             </Text>
             <Text c="dimmed">Odaberite drugo razdoblje za prikaz statistike.</Text>
             <Button variant="light" onClick={() => openCalendar(start.current)}>
-              Promijeni razdoblje
+              Odaberi drugo razdoblje
             </Button>
           </Stack>
         </Card>

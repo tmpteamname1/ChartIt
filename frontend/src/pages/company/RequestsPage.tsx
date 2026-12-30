@@ -39,6 +39,7 @@ import { PAGE_SIZE, type Paginated } from '../../api/catalog'
 import { ApiError } from '../../api/client'
 import {
   confirmReservation,
+  getCompanyReservation,
   getCompanyReservations,
   invalidateBooking,
   rejectReservation,
@@ -325,12 +326,24 @@ function RequestCards({
 
 export default function RequestsPage() {
   const { user } = useAuth()
-  return user && <RequestsPageContent key={user.id} userId={user.id} />
+  const [params] = useSearchParams()
+  return (
+    user && (
+      <RequestsPageContent key={`${user.id}-${params.get('request') ?? ''}`} userId={user.id} />
+    )
+  )
 }
 
 function RequestsPageContent({ userId }: { userId: number }) {
   const [searchParams, setSearchParams] = useSearchParams()
-  const [dialog, setDialog] = useState<{ kind: 'view' | 'reject'; id: number } | null>(null)
+  const rawId = searchParams.get('request') ?? ''
+  const requestId =
+    /^[1-9]\d*$/.test(rawId) && Number.isSafeInteger(Number(rawId)) ? Number(rawId) : null
+  // Select the link only once. If a different dialog is opened while the request
+  // is loading, its response must not change the employee's selection.
+  const [dialog, setDialog] = useState<{ kind: 'view' | 'reject'; id: number } | null>(
+    requestId ? { kind: 'view', id: requestId } : null,
+  )
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState<string | null>(null)
   const [success, setSuccess] = useState<{
@@ -344,13 +357,34 @@ function RequestsPageContent({ userId }: { userId: number }) {
   const rejectErrorRef = useRef<HTMLDivElement>(null)
   const page = pageFromParams(searchParams)
   const queryClient = useQueryClient()
+  const linkedKey = [...reservationKeys.company(), 'linked-request', requestId] as const
+  const listKey = reservationKeys.companyList(REQUEST_FILTERS, page)
+  // The list and the link load in parallel. On denial cancel the other read as well,
+  // so a late success or a failed refresh cannot bring back the guest's data.
+  function denyAccess(otherKey: readonly unknown[]) {
+    void queryClient.cancelQueries({ queryKey: otherKey })
+    queryClient.setQueryData(otherKey, null)
+    removeCompanyReservations(queryClient)
+  }
+  const linked = useQuery({
+    queryKey: linkedKey,
+    enabled: requestId !== null,
+    queryFn: ({ signal }) =>
+      getCompanyReservation(requestId!, signal).catch((error: unknown) => {
+        if (signal.aborted) throw error
+        if (error instanceof ApiError && error.status === 403) denyAccess(listKey)
+        if (error instanceof ApiError && [403, 404].includes(error.status)) return null
+        throw error
+      }),
+    retry: false,
+    gcTime: 0,
+  })
   const requestsQuery = useQuery({
-    queryKey: reservationKeys.companyList(REQUEST_FILTERS, page),
+    queryKey: listKey,
     queryFn: ({ signal }) =>
       getCompanyReservations(REQUEST_FILTERS, page, signal).catch((error: unknown) => {
-        if (!(error instanceof ApiError && error.status === 403)) throw error
-        // A later network failure must not bring back pages from before access was denied.
-        removeCompanyReservations(queryClient)
+        if (signal.aborted || !(error instanceof ApiError && error.status === 403)) throw error
+        denyAccess(linkedKey)
         return null
       }),
     placeholderData: keepPreviousData,
@@ -363,16 +397,30 @@ function RequestsPageContent({ userId }: { userId: number }) {
 
   const isForbidden = requestsQuery.data === null && !requestsQuery.isError
   const showFatalError = isForbidden || (requestsQuery.isError && !requestsQuery.data)
-  const requests = requestsQuery.data?.results ?? []
-  const selected = dialog && requests.find((request) => request.id === dialog.id)
+  const target =
+    linked.data?.status === 'REQUESTED' && requestsQuery.data !== null ? linked.data : null
+  // Only the detail can authorize the linked decision. A cached list can still
+  // contain that ID after another employee has processed it.
+  const rows = requestsQuery.data?.results ?? []
+  const requests = rows.filter(
+    (row) => row.id !== requestId || (target && linked.isSuccess && !linked.isFetching),
+  )
+  const waitingForLink =
+    dialog?.id === requestId && !showFatalError && (linked.isPending || requestsQuery.isPending)
+  const selected =
+    dialog && !waitingForLink && !showFatalError
+      ? dialog.id === requestId
+        ? target
+        : requests.find((request) => request.id === dialog.id)
+      : null
   const viewing = dialog?.kind === 'view' ? selected : null
   const rejecting = dialog?.kind === 'reject' ? selected : null
 
   // The preview and rejection form share the same trigger on the list.
-  useFocusReturn({ opened: !!dialog })
+  useFocusReturn({ opened: !!selected })
 
   // The request may disappear while the dialog is open, including after a lost POST response.
-  if (dialog && !selected) {
+  if (dialog && !waitingForLink && !selected) {
     setDialog(null)
     setReason('')
     setReasonError(null)
@@ -394,6 +442,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
   function removeProcessedRequest(id: number) {
     // A GET started before the decision must not put the request back on a cached page.
     void queryClient.cancelQueries({ queryKey: reservationKeys.company() })
+    if (id === requestId) queryClient.setQueryData(linkedKey, null)
     const lists = { queryKey: reservationKeys.companyLists({ status: 'REQUESTED' }) }
     queryClient.setQueriesData<Paginated<CompanyReservation>>(lists, (current) => {
       if (!current?.results.some((request) => request.id === id)) return undefined
@@ -532,17 +581,32 @@ function RequestsPageContent({ userId }: { userId: number }) {
     return <Navigate to="/tvrtka/zahtjevi" replace />
   }
 
-  const count = requestsQuery.data?.count ?? 0
+  const count = Math.max(0, (requestsQuery.data?.count ?? 0) - (rows.length - requests.length))
   // Keep the way back until the server confirms the last page is gone (404).
   const pageCount = Math.max(page, Math.ceil(count / PAGE_SIZE))
   const busy =
     decisionPending ||
+    (!!selected &&
+      dialog?.id === requestId &&
+      (linked.isFetching || linked.isError || linked.isPaused)) ||
     requestsQuery.isFetching ||
     requestsQuery.isPaused ||
     requestsQuery.isPlaceholderData ||
     requestsQuery.isError
   const pendingId = action.isPending ? action.variables?.id : undefined
 
+  const linkedProblem =
+    !!selected &&
+    dialog?.id === requestId &&
+    (linked.isPaused ? (
+      <PausedLoad previousResults />
+    ) : linked.isError ? (
+      <LoadError
+        retry={linked.refetch}
+        pending={linked.isFetching}
+        message="Nije moguće provjeriti stanje zahtjeva. Ponovno ga učitajte prije odluke."
+      />
+    ) : null)
   const pagination = !isForbidden && pageCount > 1 && (
     <Pagination
       role="navigation"
@@ -561,6 +625,24 @@ function RequestsPageContent({ userId }: { userId: number }) {
           Zahtjevi na čekanju poredani su od najranijeg termina.
         </Text>
       </Stack>
+
+      {requestId &&
+        !linkedProblem &&
+        requestsQuery.data !== null &&
+        !success &&
+        (linked.isError ? (
+          <LoadError retry={linked.refetch} pending={linked.isFetching} />
+        ) : linked.isPaused ? (
+          <PausedLoad />
+        ) : linked.isPending ? (
+          <Text role="status">Učitavanje zahtjeva #{requestId}…</Text>
+        ) : target ? (
+          <Button variant="light" onClick={() => setDialog({ kind: 'view', id: target.id })}>
+            Pregledaj zahtjev #{target.id}
+          </Button>
+        ) : (
+          <Text role="status">Zahtjev #{requestId} više nije na čekanju ili nije dostupan.</Text>
+        ))}
 
       {feedbackKey && !isForbidden && (
         <div ref={feedbackRef} tabIndex={-1} style={{ scrollMarginTop: 76 }}>
@@ -703,6 +785,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
       >
         {viewing && (
           <Stack gap="md">
+            {linkedProblem}
             <ReservationDetails reservation={viewing} />
             <div className={styles.previewActions}>
               <Button variant="default" onClick={() => setDialog(null)}>
@@ -753,6 +836,7 @@ function RequestsPageContent({ userId }: { userId: number }) {
               </Text>
               <Text size="sm">{formatDateRange(rejecting.start_date, rejecting.end_date)}</Text>
             </Paper>
+            {linkedProblem}
             <Textarea
               ref={reasonRef}
               label="Razlog odbijanja"

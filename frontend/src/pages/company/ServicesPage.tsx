@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   Group,
   Modal,
@@ -162,10 +163,16 @@ function ServiceDialog({
   const sending = useRef(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState('')
+  const [discard, setDiscard] = useState(false)
+  const [matches, setMatches] = useState<CompanyService[]>([])
+  const [reviewed, setReviewed] = useState(false)
+  const review = useRef<HTMLDivElement>(null)
 
   const save = useMutation({
     mutationFn: (values: Required<ServiceInput>) =>
-      service ? updateService(service.id, changedFields(values, service)) : createService(values),
+      service
+        ? updateService(service.id, changedFields(values, service))
+        : createService({ ...values, reviewed_services: reviewed ? matches : undefined }),
     // Never queue or repeat a write when the connection drops.
     networkMode: 'always',
     retry: false,
@@ -184,6 +191,15 @@ function ServiceDialog({
         client.setQueriesData({ queryKey: companyKeys.services(), type: 'active' }, () => null)
         removeCompanyData(client)
         onClose()
+        return
+      }
+      if (
+        error instanceof ApiError &&
+        error.code === 'service_name_exists' &&
+        Array.isArray(error.data.matches)
+      ) {
+        setMatches(error.data.matches as CompanyService[])
+        setReviewed(false)
         return
       }
       const { fields, message } = serverErrors(error)
@@ -212,11 +228,13 @@ function ServiceDialog({
     const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
     else if (formError) alertRef.current?.focus()
-  }, [fieldErrors, formError, busy])
+    else if (matches.length) review.current?.focus()
+  }, [fieldErrors, formError, matches, busy])
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending.current || uncertain || !isSameUser()) return
+    if (sending.current || uncertain || discard || (matches.length && !reviewed) || !isSameUser())
+      return
     const { values, errors } = readForm(event.currentTarget)
     setFieldErrors(errors)
     setFormError('')
@@ -234,7 +252,22 @@ function ServiceDialog({
     <Modal
       opened
       onClose={() => {
-        if (!busy) onClose()
+        if (busy) return
+        if (discard) return setDiscard(false)
+        const form = formRef.current
+        if (form && !uncertain) {
+          const data = new FormData(form)
+          const dirty = service
+            ? Object.keys(changedFields(readForm(form).values, service)).length > 0
+            : !!(
+                data.get('name') ||
+                data.get('description') ||
+                data.get('price') ||
+                data.get('is_active') !== 'true'
+              )
+          if (dirty) return setDiscard(true)
+        }
+        onClose()
       }}
       size="lg"
       title={service ? 'Izmijeni uslugu' : 'Dodaj uslugu'}
@@ -245,7 +278,8 @@ function ServiceDialog({
       <form ref={formRef} className={styles.form} onSubmit={submit} noValidate>
         <Stack>
           <Text size="sm">
-            Usluga vrijedi za sva plovila vaše tvrtke. Nova cijena vrijedi samo za nove zahtjeve.
+            Usluga vrijedi za sva plovila vaše tvrtke.
+            {service && ' Nova cijena vrijedi samo za nove zahtjeve.'}
           </Text>
           {formError && (
             <Alert ref={alertRef} tabIndex={-1} color="red" role="alert">
@@ -259,6 +293,10 @@ function ServiceDialog({
               required
               maxLength={255}
               defaultValue={service?.name}
+              onChange={() => {
+                setMatches([])
+                setReviewed(false)
+              }}
               error={fieldErrors.name}
               disabled={busy}
               data-autofocus
@@ -293,16 +331,54 @@ function ServiceDialog({
               disabled={busy}
             />
           </SimpleGrid>
+          {matches.length > 0 && (
+            <Alert color="orange" ref={review} tabIndex={-1} title="Isti naziv već postoji">
+              <Stack gap="xs">
+                <Text>Provjerite razlike. Korisnik može odabrati i platiti obje usluge.</Text>
+                {matches.map((item) => (
+                  <Text key={item.id} className={styles.wrap}>
+                    {item.name} · {formatPrice(item.price)} ·{' '}
+                    {item.is_active ? 'Aktivna' : 'Neaktivna'} · {item.description || 'Bez opisa'}
+                  </Text>
+                ))}
+                <Checkbox
+                  checked={reviewed}
+                  disabled={busy}
+                  onChange={(e) => setReviewed(e.currentTarget.checked)}
+                  label="Želim dodati zasebnu uslugu istog naziva"
+                />
+              </Stack>
+            </Alert>
+          )}
           <Group justify="flex-end">
             <Button type="button" variant="default" disabled={busy} onClick={onClose}>
               Odustani
             </Button>
-            <Button type="submit" loading={busy} disabled={busy || uncertain}>
+            <Button
+              type="submit"
+              loading={busy}
+              disabled={busy || uncertain || (matches.length > 0 && !reviewed)}
+            >
               Spremi uslugu
             </Button>
           </Group>
         </Stack>
       </form>
+      <Modal
+        opened={discard}
+        onClose={() => setDiscard(false)}
+        title="Odbaciti izmjene usluge?"
+        withCloseButton={false}
+      >
+        <Group justify="flex-end">
+          <Button data-autofocus variant="default" onClick={() => setDiscard(false)}>
+            Nastavi uređivati
+          </Button>
+          <Button color="red.9" onClick={onClose}>
+            Odbaci izmjene
+          </Button>
+        </Group>
+      </Modal>
     </Modal>
   )
 }
@@ -330,12 +406,17 @@ function ServiceList({
   return (
     <>
       <Card visibleFrom="md" p={0}>
-        <Table tabularNums aria-label="Dodatne usluge">
+        <Table
+          tabularNums
+          aria-label={
+            services[0]?.is_active ? 'Aktivne dodatne usluge' : 'Isključene dodatne usluge'
+          }
+        >
           <Table.Thead bg="blue.0">
             <Table.Tr>
               <Table.Th>Usluga</Table.Th>
               <Table.Th>Opis</Table.Th>
-              <Table.Th ta="right">Cijena / najam</Table.Th>
+              <Table.Th ta="right">Cijena po najmu</Table.Th>
               <Table.Th>Status</Table.Th>
               <Table.Th>Radnja</Table.Th>
             </Table.Tr>
@@ -367,8 +448,12 @@ function ServiceList({
         {services.map((service) => (
           <Card key={service.id} component="article" aria-label={service.name}>
             <Stack gap="xs" h="100%">
-              <Group justify="space-between" align="flex-start" wrap="nowrap" gap="xs">
-                <Text fw={600} className={styles.wrap}>
+              <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+                <Text
+                  fw={600}
+                  className={styles.wrap}
+                  style={{ flex: '1 1 max-content', minWidth: 0 }}
+                >
                   {service.name}
                 </Text>
                 <ServiceStatus active={service.is_active} />
@@ -381,7 +466,7 @@ function ServiceList({
               <Group justify="space-between" gap="xs" mt="auto">
                 <div>
                   <Text size="xs" c="dimmed">
-                    Cijena / najam
+                    Cijena po najmu
                   </Text>
                   <Text fw={600}>{formatPrice(service.price)}</Text>
                 </div>
@@ -496,7 +581,20 @@ function Services() {
       {data && data.count > 0 && (
         <>
           <Box aria-busy={query.isPlaceholderData} inert={query.isPlaceholderData}>
-            <ServiceList services={data.results} onEdit={open} />
+            <Stack>
+              {[true, false].map((active) => {
+                const services = data.results.filter((item) => item.is_active === active)
+                if (!services.length) return null
+                return (
+                  <Stack key={String(active)} gap="xs">
+                    <Title order={2} size="h3">
+                      {active ? 'U ponudi za najam' : 'Isključeno iz ponude'}
+                    </Title>
+                    <ServiceList services={services} onEdit={open} />
+                  </Stack>
+                )
+              })}
+            </Stack>
           </Box>
           <Pagination
             role="navigation"

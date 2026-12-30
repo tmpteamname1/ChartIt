@@ -7,6 +7,9 @@ const path = '/tvrtka/statistika'
 const statisticsApi = '/api/company/statistics/'
 const exportApi = statisticsApi + 'export/'
 const report = {
+  active_vessels: 5,
+  period_days: 30,
+  occupied_days: 54,
   occupancy_percent: 36,
   reservation_count: 7,
   revenue: '1420.75',
@@ -20,8 +23,8 @@ const report = {
 const csvBody = [
   '\uFEFFPokazatelj;Vrijednost',
   'Zauzetost plovila (%);36',
-  'Broj rezervacija;7',
-  'Ostvareni prihod (EUR);1420,75',
+  'Početci najma;7',
+  'Ugovorena vrijednost (EUR);1420,75',
   '',
   'Usluga;Broj odabira',
   'Završno čišćenje;4',
@@ -43,6 +46,9 @@ const session = (role = 'VLASNIK') => ({
       return send({
         from,
         to,
+        active_vessels: 0,
+        period_days: 30,
+        occupied_days: 0,
         occupancy_percent: 0,
         reservation_count: 0,
         revenue: '0.00',
@@ -69,12 +75,36 @@ async function selectJuneDay(page, label, day, endDay) {
   await page.locator('[data-dates-dropdown]').waitFor({ state: 'hidden' })
 }
 
+test('occupancy with no starts is explained and exportable even if rounded to zero', async (t) => {
+  const page = await setup(t, {
+    ...session(),
+    [statisticsApi]: (send, params) =>
+      send({
+        from: params.get('from'),
+        to: params.get('to'),
+        active_vessels: 50,
+        period_days: 7,
+        occupied_days: 1,
+        reservation_count: 0,
+        occupancy_percent: 0,
+        revenue: '0.00',
+        services: [],
+        categories: [],
+      }),
+  })
+  await page.goto(path + '?from=2027-06-07&to=2027-06-13')
+  await page.getByText('1 od 350').waitFor()
+  await page.getByText(/Nijedan potvrđeni ili završeni najam/).waitFor()
+  assert(await button(page, 'Izvezi CSV').isEnabled())
+  assert.equal(await page.getByRole('table').count(), 0)
+})
+
 test('the current month, URL history and downloaded CSV follow the applied period', async (t) => {
   const page = await setup(t, session())
   await page.goto(path)
   await page.getByText('36 %').waitFor()
   await page
-    .getByText('Broj rezervacija', { exact: true })
+    .getByText('Početci najma', { exact: true })
     .locator('..')
     .getByText('7', { exact: true })
     .first()
@@ -102,14 +132,15 @@ test('the current month, URL history and downloaded CSV follow the applied perio
 
   await selectJuneDay(page, 'Do', 12)
   await error.waitFor({ state: 'hidden' })
+  assert(await button(page, 'Izvezi CSV').isDisabled())
+  await apply.click()
+  await page.waitForURL(path + '?from=2027-06-12&to=2027-06-12')
   const downloading = page.waitForEvent('download')
   await button(page, 'Izvezi CSV').click()
   const file = await downloading
-  assert.equal(file.suggestedFilename(), 'statistika-2027-06-01-2027-06-30.csv')
+  assert.equal(file.suggestedFilename(), 'statistika-2027-06-12-2027-06-12.csv')
   assert.deepEqual(await readFile(await file.path()), Buffer.from(csvBody))
 
-  await apply.click()
-  await page.waitForURL(path + '?from=2027-06-12&to=2027-06-12')
   await page.reload()
   const start = page.getByLabel('Od', { exact: true })
   assert.equal(await start.innerText(), '12. 6. 2027.')
@@ -151,7 +182,6 @@ test('both endpoints use the applied period and failed exports never download an
   failLoad = false
   await retry.click()
   await page.getByText('36 %').waitFor()
-  await selectJuneDay(page, 'Od', 10)
   const download = button(page, 'Izvezi CSV')
   const error = page.getByText(/Preuzimanje nije uspjelo/)
   for (let i = 1; i <= 3; i++) {
@@ -255,7 +285,7 @@ test('changing an empty period opens both calendars in sequence and waits for Ap
   await page.getByText('Nema podataka za odabrano razdoblje.').waitFor()
   assert(await button(page, 'Izvezi CSV').isDisabled())
   assert.equal(await page.getByRole('table').count(), 0)
-  await button(page, 'Promijeni razdoblje').press('Enter')
+  await button(page, 'Odaberi drugo razdoblje').press('Enter')
   const focused = page.locator(':focus')
   await button(page, /^1 siječnja 2027/)
     .and(focused)
@@ -284,13 +314,19 @@ test('only owners can view statistics, for at most 366 days inclusive', async (t
   await staff.getByRole('heading', { name: 'Nemate pristup' }).waitFor()
   const page = await setup(t, session())
   await page.goto(path + '?from=2027-01-01&to=2028-01-02')
-  await page.getByText(/najviše 366 dana/).waitFor()
+  const limit = page.getByText(/najviše 366 dana/)
+  await limit.waitFor()
+  for (const name of ['Od', 'Do'])
+    assert.equal(
+      await dateField(page, name).getAttribute('aria-describedby'),
+      await limit.getAttribute('id'),
+    )
   assert(await button(page, 'Izvezi CSV').isDisabled())
   await page.goto(path + '?from=2027-01-01&to=2028-01-01')
   await page.getByText('36 %').waitFor()
 })
 
-test('at 320 px only the table frames scroll horizontally', async (t) => {
+test('statistics fit the available width on phones and tablets', async (t) => {
   const page = await setup(t, session())
   await page.setViewportSize({ width: 320, height: 680 })
   await page.goto(path)
@@ -298,14 +334,14 @@ test('at 320 px only the table frames scroll horizontally', async (t) => {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   const frames = page.getByRole('region').filter({ has: page.getByRole('table') })
   assert.equal(await frames.count(), 2)
-  for (const frame of await frames.all()) {
-    assert(
-      await frame.evaluate((el) => {
-        el.scrollLeft = 50
-        return el.scrollLeft > 0
-      }),
-    )
+  for (const width of [320, 768, 800, 840]) {
+    await page.setViewportSize({ width, height: 720 })
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    for (const frame of await frames.all()) {
+      assert(await frame.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    }
   }
+  await page.setViewportSize({ width: 320, height: 680 })
   await selectJuneDay(page, 'Od', 15)
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })
